@@ -163,7 +163,3 @@ export function buildEmail(input: {
 export async function deliverEmail(message: ForwardableEmailMessage): Promise<void> {
   await worker.email!(message, env, createExecutionContext());
 }
-
-export async function readJsonBody<T>(response: Response): Promise<T> {
-  return (await response.json()) as T;
-}

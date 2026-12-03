@@ -19,3 +19,43 @@ export async function parseJson<T extends z.ZodType>(
   }
   return parsed.data;
 }
+
+/**
+ * Parse OAuth 2.0 / Bitwarden token endpoint parameters accepting either
+ * `application/x-www-form-urlencoded` or `application/json` payloads.
+ */
+export async function parseOAuthFormOrJson(c: Context<AppEnv>): Promise<Record<string, string>> {
+  const contentType = (c.req.header('content-type') ?? '').toLowerCase();
+  const out: Record<string, string> = {};
+
+  if (contentType.includes('application/json')) {
+    const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (const [k, v] of Object.entries(raw)) {
+        if (typeof v === 'string') out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  const text = await c.req.text();
+  if (!contentType.includes('application/x-www-form-urlencoded') && text.trimStart().startsWith('{')) {
+    try {
+      const raw = JSON.parse(text) as unknown;
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+          if (typeof v === 'string') out[k] = v;
+        }
+        return out;
+      }
+    } catch {
+      // Fall through to form-urlencoded parsing.
+    }
+  }
+
+  const form = new URLSearchParams(text);
+  for (const [k, v] of form.entries()) {
+    out[k] = v;
+  }
+  return out;
+}

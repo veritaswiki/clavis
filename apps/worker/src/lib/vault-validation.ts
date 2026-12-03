@@ -59,12 +59,16 @@ export function assertValidVaultBlob(blob: VaultBlobDTO, errorCode = 'invalid_va
 }
 
 /** Parse a strong or weak numeric ETag (`"4"` or `W/"4"`) into an integer revision. */
-export function parseIfMatchRevision(header: string | undefined): number | null {
+export function parseIfMatchRevision(
+  header: string | undefined,
+  options: { min?: number } = {},
+): number | null {
   if (!header) return null;
+  const min = options.min ?? 1;
   const cleaned = header.replace(/^W\//i, '').replace(/^"|"$/g, '').trim();
   if (/^\d+$/.test(cleaned)) {
     const parsed = Number.parseInt(cleaned, 10);
-    return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
+    return Number.isSafeInteger(parsed) && parsed >= min ? parsed : null;
   }
   return null;
 }

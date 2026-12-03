@@ -2,15 +2,14 @@ import {
   BW_KDF_PBKDF2,
   base64UrlToBytes,
   bytesToBase64Url,
-  bytesToHex,
   timingSafeEqual,
   utf8,
   type BwPreloginResponse,
   type BwTokenResponse,
 } from '@clavis/shared';
+import { hmacSha256Base64Url, hmacSha256Hex } from '../../lib/crypto';
 import { internalError, internalJson } from '../../lib/do';
-import { futureIso, nowIso, randomToken, sha256Hex } from '../../lib/ids';
-import { normalizeEmail } from './cipher-codec';
+import { futureIso, normalizeEmail, nowIso, randomToken, sha256Hex } from '../../lib/ids';
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   MAX_LOGIN_FAILURES,
@@ -26,31 +25,12 @@ import {
  * HS256 sync JWT signing/verification, and salted HMAC-SHA256 master hash helpers.
  */
 
-export async function hmacHex(secret: string, message: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    utf8(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const sig = await crypto.subtle.sign('HMAC', key, utf8(message));
-  return bytesToHex(new Uint8Array(sig));
-}
-
 async function signJwt(claims: BwJwtClaims, secret: string): Promise<string> {
   const header = bytesToBase64Url(utf8(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));
   const payload = bytesToBase64Url(utf8(JSON.stringify(claims)));
   const signingInput = `${header}.${payload}`;
-  const key = await crypto.subtle.importKey(
-    'raw',
-    utf8(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const sig = await crypto.subtle.sign('HMAC', key, utf8(signingInput));
-  return `${signingInput}.${bytesToBase64Url(new Uint8Array(sig))}`;
+  const sigB64 = await hmacSha256Base64Url(secret, signingInput);
+  return `${signingInput}.${sigB64}`;
 }
 
 async function verifyJwt(token: string, secret: string): Promise<BwJwtClaims | null> {
@@ -59,15 +39,7 @@ async function verifyJwt(token: string, secret: string): Promise<BwJwtClaims | n
   const [header, payload, signature] = parts;
   if (!header || !payload || !signature) return null;
   try {
-    const key = await crypto.subtle.importKey(
-      'raw',
-      utf8(secret),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['sign'],
-    );
-    const expectedSig = await crypto.subtle.sign('HMAC', key, utf8(`${header}.${payload}`));
-    const expectedB64 = bytesToBase64Url(new Uint8Array(expectedSig));
+    const expectedB64 = await hmacSha256Base64Url(secret, `${header}.${payload}`);
     if (!timingSafeEqual(signature, expectedB64)) return null;
     const decoded = JSON.parse(new TextDecoder().decode(base64UrlToBytes(payload))) as Partial<BwJwtClaims>;
     if (
@@ -168,7 +140,7 @@ export class BwTokenService {
       }
       const email = normalizeEmail(body.username);
       const hash = typeof body.password === 'string' ? body.password : '';
-      const computed = await hmacHex(acc.master_hash_salt, hash);
+      const computed = await hmacSha256Hex(acc.master_hash_salt, hash);
       const ok = Boolean(email && email === acc.email && timingSafeEqual(computed, acc.master_hash_verifier));
       if (!ok) {
         this.db.rateLimiter.recordFailure(rateKey, MAX_LOGIN_FAILURES);

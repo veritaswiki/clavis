@@ -3,8 +3,8 @@ import type { AliasStatus, IdentityDTO } from '@clavis/shared';
 import type { Env } from '../env';
 import { internalError, internalJson } from '../lib/do';
 import { DoSql } from '../lib/do-sql';
+import { canTransition } from '../lib/domain';
 import { nowIso } from '../lib/ids';
-import { canTransition } from '../lib/status';
 import {
   deleteMail,
   getMail,
@@ -20,9 +20,6 @@ import {
   createVaultItem,
   deleteVaultItem,
   exportLegacyVault,
-  listVault,
-  updateVaultItem,
-  vaultDelta,
   type IdentityRow,
   type IdentityStore,
 } from './identity/vault';
@@ -152,17 +149,13 @@ export class IdentityDO extends DurableObject<Env> {
     const s = this.store;
 
     if (method === 'POST' && path === '/init') return this.init(await request.json());
-    if (method === 'GET' && path === '/identity') return this.getIdentity();
     if (method === 'PATCH' && path === '/identity') return this.updateIdentity(await request.json());
 
-    if (method === 'GET' && path === '/vault') return internalJson(listVault(s));
     if (method === 'GET' && path === '/vault/export') return internalJson(exportLegacyVault(s));
-    if (method === 'GET' && path === '/vault/delta') return internalJson(vaultDelta(s, url));
     if (method === 'POST' && path === '/vault') return createVaultItem(s, await request.json());
     const vaultMatch = /^\/vault\/([^/]+)$/.exec(path);
     if (vaultMatch) {
       const id = decodeURIComponent(vaultMatch[1]);
-      if (method === 'PATCH') return updateVaultItem(s, id, await request.json());
       if (method === 'DELETE') return deleteVaultItem(s, id, url);
     }
 
@@ -207,12 +200,6 @@ export class IdentityDO extends DurableObject<Env> {
       identity.updatedAt,
     );
     return internalJson(this.toIdentity(this.identityRow()));
-  }
-
-  private getIdentity(): Response {
-    const row = this.identityRow();
-    if (!row) return internalError(404, 'identity_not_found', 'Identity is not initialized');
-    return internalJson(this.toIdentity(row));
   }
 
   private updateIdentity(body: { status?: AliasStatus; label?: string }): Response {

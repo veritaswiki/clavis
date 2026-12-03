@@ -60,12 +60,6 @@ export class GatewayInventory {
     return internalJson({ items: rows.map(toCredentialDto) });
   }
 
-  getCredential(id: string): Response {
-    const row = this.sql.one<CredentialRow>('SELECT * FROM service_credentials WHERE id = ?', id);
-    if (!row) return internalError(404, 'credential_not_found', 'Service credential not found');
-    return internalJson(toCredentialDto(row));
-  }
-
   async createCredential(body: unknown): Promise<Response> {
     const input = body as {
       identityId?: string | null;

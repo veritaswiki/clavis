@@ -2,26 +2,16 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import { z } from 'zod';
 import {
   CLAVIS_VERSION,
-  type OidcAuthorizeContextDTO,
   type OidcClientCreatedDTO,
   type OidcClientDTO,
 } from '@clavis/shared';
+import type { AuthorizeValidationResult } from '../durable/account/types';
 import type { AppEnv } from '../env';
 import { getAccountStub, requestIp } from '../lib/account';
 import { DOError, doJson } from '../lib/do';
 import { apiError, extractBearerToken } from '../lib/http';
-import { parseJson } from '../lib/validate';
+import { parseJson, parseOAuthFormOrJson } from '../lib/validate';
 import { requireAuth, requireWeb, resolveAuth } from '../middleware';
-
-interface AuthorizeValidationPayload {
-  ok: boolean;
-  error?: string;
-  errorDescription?: string;
-  canRedirect?: boolean;
-  redirectUri?: string;
-  state?: string | null;
-  context?: OidcAuthorizeContextDTO;
-}
 
 const createClientSchema = z.object({
   name: z.string().min(1).max(80),
@@ -139,7 +129,7 @@ oidcPublicRoutes.get('/oauth/jwks', async (c) => {
 
 oidcPublicRoutes.get('/oauth/authorize', async (c) => {
   const q = c.req.query();
-  const checked = await doJson<AuthorizeValidationPayload>(
+  const checked = await doJson<AuthorizeValidationResult>(
     getAccountStub(c.env),
     '/oidc/authorize/validate',
     {
@@ -197,26 +187,11 @@ oidcPublicRoutes.get('/oauth/authorize', async (c) => {
 });
 
 oidcPublicRoutes.post('/oauth/token', async (c) => {
-  const contentType = (c.req.header('content-type') ?? '').toLowerCase();
-  const params = new Map<string, string>();
-  if (contentType.includes('application/json')) {
-    const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
-    if (raw && typeof raw === 'object') {
-      for (const [k, v] of Object.entries(raw)) {
-        if (typeof v === 'string') params.set(k, v);
-      }
-    }
-  } else {
-    const text = await c.req.text();
-    const form = new URLSearchParams(text);
-    for (const [k, v] of form.entries()) {
-      params.set(k, v);
-    }
-  }
+  const params = await parseOAuthFormOrJson(c);
 
   const basic = parseBasicClientAuth(c.req.header('authorization'));
-  const clientId = basic?.clientId ?? params.get('client_id') ?? '';
-  const clientSecret = basic?.clientSecret ?? params.get('client_secret') ?? null;
+  const clientId = basic?.clientId ?? params.client_id ?? '';
+  const clientSecret = basic?.clientSecret ?? params.client_secret ?? null;
   const issuer = new URL(c.req.url).origin;
 
   try {
@@ -229,12 +204,12 @@ oidcPublicRoutes.post('/oauth/token', async (c) => {
     }>(getAccountStub(c.env), '/oidc/token', {
       method: 'POST',
       body: JSON.stringify({
-        grantType: params.get('grant_type') ?? '',
-        code: params.get('code') ?? '',
-        redirectUri: params.get('redirect_uri') ?? '',
+        grantType: params.grant_type ?? '',
+        code: params.code ?? '',
+        redirectUri: params.redirect_uri ?? '',
         clientId,
         clientSecret,
-        codeVerifier: params.get('code_verifier') ?? '',
+        codeVerifier: params.code_verifier ?? '',
         issuer,
         ip: requestIp(c),
       }),
@@ -342,7 +317,7 @@ oidcAdminRoutes.delete('/clients/:clientId', async (c) => {
 
 oidcAdminRoutes.get('/authorize/context', async (c) => {
   const q = c.req.query();
-  const checked = await doJson<AuthorizeValidationPayload>(
+  const checked = await doJson<AuthorizeValidationResult>(
     getAccountStub(c.env),
     '/oidc/authorize/validate',
     {
@@ -374,7 +349,7 @@ oidcAdminRoutes.post('/authorize/decision', async (c) => {
   const data = await parseJson(c, authorizeDecisionSchema);
 
   if (data.action === 'deny') {
-    const checked = await doJson<AuthorizeValidationPayload>(
+    const checked = await doJson<AuthorizeValidationResult>(
       getAccountStub(c.env),
       '/oidc/authorize/validate',
       {

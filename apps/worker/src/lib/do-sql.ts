@@ -31,6 +31,10 @@ export class DoSql {
       value,
     );
   }
+
+  deleteMeta(table: string, key: string): void {
+    this.exec(`DELETE FROM ${table} WHERE key = ?`, key);
+  }
 }
 
 interface RateLimitRow {

@@ -21,12 +21,13 @@ import {
 import type { AppEnv, Env } from '../env';
 import type { BwJwtClaims } from '../durable/vault';
 import { getAccountStub, getRealtimeStub, getVaultStub, requestIp } from '../lib/account';
-import { DOError, doJson } from '../lib/do';
+import { DOError, doJson, doPost, doUpgrade } from '../lib/do';
 import { broadcastRealtime, recordAudit, syncIdentityVaultCount } from '../lib/effects';
 import { ApiError, extractBearerToken, safeJsonObject } from '../lib/http';
 import { isUuid } from '../lib/ids';
-import { parseJson } from '../lib/validate';
-import { VaultBlobSchema } from '../lib/vault-validation';
+import { bwAttachmentR2Key } from '../lib/r2-keys';
+import { parseJson, parseOAuthFormOrJson } from '../lib/validate';
+import { parseIfMatchRevision, VaultBlobSchema } from '../lib/vault-validation';
 import { requireAuth, requireWeb } from '../middleware';
 
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
@@ -149,11 +150,9 @@ export const bitwardenIdentityRoutes = new Hono<AppEnv>();
 bitwardenIdentityRoutes.post('/accounts/prelogin', (c) => handlePrelogin(c));
 
 bitwardenIdentityRoutes.post('/connect/token', async (c) => {
-  const params = await parseTokenParams(c);
-  const res = await getVaultStub(c.env).fetch('https://clavis.internal/token', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
+  const params = await parseOAuthFormOrJson(c);
+  try {
+    const payload = await doPost<BwTokenResponse>(getVaultStub(c.env), '/token', {
       grantType: params.grant_type ?? params.grantType,
       username: params.username,
       password: params.password,
@@ -161,30 +160,24 @@ bitwardenIdentityRoutes.post('/connect/token', async (c) => {
       deviceIdentifier: params.deviceIdentifier ?? params.device_identifier,
       deviceName: params.deviceName ?? params.device_name,
       ip: requestIp(c),
-    }),
-  });
-  const payload = (await res.json().catch(() => null)) as
-    | BwTokenResponse
-    | { error?: { code?: string; message?: string } }
-    | null;
-
-  if (!res.ok) {
-    const code = (payload && 'error' in payload && payload.error?.code) || 'invalid_grant';
-    const message =
-      (payload && 'error' in payload && payload.error?.message) ||
-      'Invalid username or master password';
-    return c.json(
-      {
-        error: code === 'rate_limited' ? 'too_many_requests' : 'invalid_grant',
-        error_description: message,
-        ErrorModel: { Message: message, Object: 'error' },
-      },
-      res.status as 400 | 401 | 429,
-    );
+    });
+    c.header('Cache-Control', 'no-store');
+    c.header('Pragma', 'no-cache');
+    return c.json(payload);
+  } catch (error) {
+    if (error instanceof DOError) {
+      const message = error.message || 'Invalid username or master password';
+      return c.json(
+        {
+          error: error.code === 'rate_limited' ? 'too_many_requests' : 'invalid_grant',
+          error_description: message,
+          ErrorModel: { Message: message, Object: 'error' },
+        },
+        error.status as 400 | 401 | 429,
+      );
+    }
+    throw error;
   }
-  c.header('Cache-Control', 'no-store');
-  c.header('Pragma', 'no-cache');
-  return c.json(payload as BwTokenResponse);
 });
 
 export const bitwardenApiRoutes = new Hono<AppEnv>();
@@ -425,7 +418,7 @@ bitwardenApiRoutes.post('/ciphers/:id/attachment', async (c) => {
   }
 
   const attachmentId = crypto.randomUUID();
-  const r2Key = `bw-attachments/${cipherId}/${attachmentId}`;
+  const r2Key = bwAttachmentR2Key(cipherId, attachmentId);
   await c.env.MAIL_BUCKET.put(r2Key, bytes, {
     httpMetadata: { contentType: 'application/octet-stream' },
     customMetadata: { cipherId, attachmentId },
@@ -510,9 +503,7 @@ bitwardenNotificationsRoutes.get('/hub', async (c) => {
     exp: String(claims.exp * 1000),
   });
   if (c.req.query('id')) qs.set('protocol', 'signalr');
-  return getRealtimeStub(c.env).fetch(
-    new Request(`https://clavis.internal/ws?${qs.toString()}`, { headers: c.req.raw.headers }),
-  );
+  return doUpgrade(getRealtimeStub(c.env), `/ws?${qs.toString()}`, c.req.raw.headers);
 });
 
 // ------------------------------------------------------------------ helpers
@@ -547,23 +538,6 @@ async function createCipher(c: Context<AppEnv>): Promise<Response> {
   return c.json(res.cipher);
 }
 
-async function parseTokenParams(c: Context<AppEnv>): Promise<Record<string, string>> {
-  const contentType = c.req.header('content-type') ?? '';
-  if (contentType.includes('application/x-www-form-urlencoded')) {
-    const text = new TextDecoder().decode(await c.req.arrayBuffer());
-    const params = new URLSearchParams(text);
-    const out: Record<string, string> = {};
-    for (const [k, v] of params.entries()) out[k] = v;
-    return out;
-  }
-  const body = await safeJsonObject(c);
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(body)) {
-    if (typeof v === 'string') out[k] = v;
-  }
-  return out;
-}
-
 async function verifyBitwardenToken(env: Env, token: string): Promise<BwJwtClaims> {
   try {
     const result = await doJson<{ valid: boolean; claims?: BwJwtClaims }>(
@@ -593,11 +567,14 @@ function preconditionQuery(c: Context<AppEnv>): string {
   if (baseRevision) {
     params.set('baseRevision', baseRevision);
   } else if (ifMatch) {
-    const cleaned = ifMatch.replace(/^W\//i, '').replace(/^"|"$/g, '').trim();
-    if (/^\d+$/.test(cleaned)) {
-      params.set('baseRevision', cleaned);
-    } else if (cleaned && !lastKnownRevisionDate) {
-      params.set('lastKnownRevisionDate', cleaned);
+    const parsedRev = parseIfMatchRevision(ifMatch, { min: 0 });
+    if (parsedRev !== null) {
+      params.set('baseRevision', String(parsedRev));
+    } else {
+      const cleaned = ifMatch.replace(/^W\//i, '').replace(/^"|"$/g, '').trim();
+      if (cleaned && !lastKnownRevisionDate) {
+        params.set('lastKnownRevisionDate', cleaned);
+      }
     }
   }
   if (lastKnownRevisionDate) params.set('lastKnownRevisionDate', lastKnownRevisionDate);

@@ -1,4 +1,7 @@
-import { bytesToBase64Url, bytesToHex, randomBytes, siteLabel, utf8 } from '@clavis/shared';
+import { bytesToBase64Url, randomBytes, siteLabel, utf8 } from '@clavis/shared';
+import { sha256HexBytes } from './crypto';
+
+export { sha256HexBytes };
 
 const BASE32 = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -8,11 +11,6 @@ export function randomToken(bytes = 32): string {
 
 export async function sha256Hex(value: string): Promise<string> {
   return sha256HexBytes(utf8(value));
-}
-
-export async function sha256HexBytes(value: ArrayBuffer | Uint8Array<ArrayBuffer>): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', value);
-  return bytesToHex(new Uint8Array(digest));
 }
 
 /** 32-character alphabet => one random byte maps to one character without bias. */
@@ -38,6 +36,14 @@ export function normalizePairingCode(code: string): string {
 
 export function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+export function normalizeEmail(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const email = value.trim().toLowerCase();
+  if (email.length < 3 || email.length > 254) return null;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+  return email;
 }
 
 export function nowIso(): string {

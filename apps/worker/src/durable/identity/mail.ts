@@ -12,6 +12,7 @@ import {
 import type { InboundMailRecord } from '../../email/types';
 import { internalError, internalJson } from '../../lib/do';
 import { nowIso } from '../../lib/ids';
+import { mailR2Keys } from '../../lib/r2-keys';
 import type { IdentityStore } from './vault';
 
 const MAX_MAIL_PAGE = 50;
@@ -61,11 +62,11 @@ function parseAttachmentsColumn(value: string | null | undefined): MailAttachmen
 function r2KeysForRow(row: Pick<MessageRow, 'identity_id' | 'id' | 'r2_key' | 'images_key' | 'has_html'>): string[] {
   const keys = new Set<string>();
   if (row.r2_key) keys.add(row.r2_key);
-  const base = `mail/${row.identity_id}/${row.id}`;
-  keys.add(`${base}.eml`);
+  const canonical = mailR2Keys(row.identity_id, row.id);
+  keys.add(canonical.raw);
   if (row.has_html === 1) {
-    keys.add(`${base}.html`);
-    keys.add(row.images_key ?? `${base}.images.html`);
+    keys.add(canonical.html);
+    keys.add(row.images_key ?? canonical.imagesHtml);
   }
   return [...keys];
 }

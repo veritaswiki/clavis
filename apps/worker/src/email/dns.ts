@@ -6,41 +6,61 @@ import {
   type MxCheck,
   type SendingDkimCheck,
 } from '@clavis/shared';
+import { fetchWithTimeout, isAbortOrTimeoutError } from '../lib/fetch';
 
 export type { MxCheck, SendingDkimCheck };
 
 export const CLOUDFLARE_SENDING_DKIM_SELECTOR = 'cf-bounce._domainkey';
+const DNS_TIMEOUT_MS = 5_000;
 
 interface DohResponse {
   Status?: number;
   Answer?: Array<{ type?: number; data?: string }>;
 }
 
+type DohQueryResult =
+  | { ok: true; status: number | null; answers: Array<{ type: number; data: string }> }
+  | { ok: false; statusCode?: number; timedOut: boolean; error: string };
+
 async function queryDohRecords(
   domain: string,
-  recordType: 'A' | 'AAAA' | 'MX',
+  recordType: 'A' | 'AAAA' | 'MX' | 'TXT',
   fetchImpl: typeof fetch,
-  signal: AbortSignal,
-): Promise<{ ok: true; status: number; answers: Array<{ type: number; data: string }> } | { ok: false; error: string }> {
-  const response = await fetchImpl(
-    `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=${recordType}`,
-    {
-      headers: { accept: 'application/dns-json' },
-      signal,
-    },
-  );
-  if (!response.ok) {
-    return { ok: false, error: `DNS lookup failed (${response.status})` };
+): Promise<DohQueryResult> {
+  try {
+    const response = await fetchWithTimeout(
+      `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=${recordType}`,
+      {
+        headers: { accept: 'application/dns-json' },
+        timeoutMs: DNS_TIMEOUT_MS,
+        fetchImpl,
+      },
+    );
+    if (!response.ok) {
+      return {
+        ok: false,
+        statusCode: response.status,
+        timedOut: false,
+        error: `DNS lookup failed (${response.status})`,
+      };
+    }
+    const data = (await response.json()) as DohResponse;
+    const status = typeof data.Status === 'number' ? data.Status : null;
+    const answers = (data.Answer ?? [])
+      .map((answer) => ({
+        type: typeof answer.type === 'number' ? answer.type : 0,
+        data: (answer.data ?? '').trim(),
+      }))
+      .filter((answer) => Boolean(answer.data));
+    return { ok: true, status, answers };
+  } catch (error) {
+    const timedOut = isAbortOrTimeoutError(error);
+    return {
+      ok: false,
+      timedOut,
+      error: timedOut ? 'DNS lookup timed out' : 'DNS lookup failed',
+    };
   }
-  const data = (await response.json()) as DohResponse;
-  const status = typeof data.Status === 'number' ? data.Status : -1;
-  const answers = (data.Answer ?? [])
-    .map((answer) => ({
-      type: typeof answer.type === 'number' ? answer.type : 0,
-      data: (answer.data ?? '').trim(),
-    }))
-    .filter((answer) => Boolean(answer.data));
-  return { ok: true, status, answers };
 }
 
 /**
@@ -76,70 +96,11 @@ export async function checkCustomDomainReachability(
   const fetchImpl = options.fetchImpl ?? fetch;
   const currentHost = options.currentHost?.trim().toLowerCase().replace(/\.$/, '') ?? null;
 
-  const dnsController = new AbortController();
-  const dnsTimeout = setTimeout(() => dnsController.abort(), 5000);
-  let records: string[] = [];
-  let hasIpRecord = false;
-  try {
-    const [aRes, aaaaRes] = await Promise.all([
-      queryDohRecords(domain, 'A', fetchImpl, dnsController.signal),
-      queryDohRecords(domain, 'AAAA', fetchImpl, dnsController.signal),
-    ]);
-    if (!aRes.ok && !aaaaRes.ok) {
-      return {
-        checked: false,
-        resolves: false,
-        records: [],
-        httpsReachable: null,
-        clavisDetected: null,
-        checkedAt,
-        error: aRes.error,
-      };
-    }
-
-    const combinedAnswers = [
-      ...(aRes.ok && aRes.status === 0 ? aRes.answers : []),
-      ...(aaaaRes.ok && aaaaRes.status === 0 ? aaaaRes.answers : []),
-    ];
-
-    const seen = new Set<string>();
-    for (const answer of combinedAnswers) {
-      const value = answer.data.replace(/\.$/, '').toLowerCase();
-      if (!value) continue;
-      // DNS type 1 = A, type 28 = AAAA, type 5 = CNAME
-      if (answer.type === 1 || answer.type === 28 || answer.type === 0) {
-        if (isPrivateOrReservedHost(value)) {
-          return {
-            checked: true,
-            resolves: false,
-            records: [],
-            httpsReachable: false,
-            clavisDetected: false,
-            checkedAt,
-            error: 'Domain resolves to a private or reserved IP address',
-          };
-        }
-        hasIpRecord = true;
-      }
-      if (seen.size < 8) seen.add(value);
-    }
-    records = [...seen];
-
-    if (!hasIpRecord && records.length === 0) {
-      const nxdomain = (aRes.ok && aRes.status === 3) || (aaaaRes.ok && aaaaRes.status === 3);
-      return {
-        checked: true,
-        resolves: false,
-        records: [],
-        httpsReachable: currentHost === domain ? true : false,
-        clavisDetected: currentHost === domain ? true : false,
-        checkedAt,
-        error: nxdomain
-          ? 'DNS record not found yet (NXDOMAIN). Deploy with --domain or bind the Custom Domain in Cloudflare.'
-          : 'No A or AAAA DNS records found for this hostname yet',
-      };
-    }
-  } catch (error) {
+  const [aRes, aaaaRes] = await Promise.all([
+    queryDohRecords(domain, 'A', fetchImpl),
+    queryDohRecords(domain, 'AAAA', fetchImpl),
+  ]);
+  if (!aRes.ok && !aaaaRes.ok) {
     return {
       checked: false,
       resolves: false,
@@ -147,10 +108,52 @@ export async function checkCustomDomainReachability(
       httpsReachable: null,
       clavisDetected: null,
       checkedAt,
-      error: error instanceof Error && error.name === 'AbortError' ? 'DNS lookup timed out' : 'DNS lookup failed',
+      error: aRes.error,
     };
-  } finally {
-    clearTimeout(dnsTimeout);
+  }
+
+  const combinedAnswers = [
+    ...(aRes.ok && aRes.status === 0 ? aRes.answers : []),
+    ...(aaaaRes.ok && aaaaRes.status === 0 ? aaaaRes.answers : []),
+  ];
+
+  let hasIpRecord = false;
+  const seen = new Set<string>();
+  for (const answer of combinedAnswers) {
+    const value = answer.data.replace(/\.$/, '').toLowerCase();
+    if (!value) continue;
+    // DNS type 1 = A, type 28 = AAAA, type 5 = CNAME
+    if (answer.type === 1 || answer.type === 28 || answer.type === 0) {
+      if (isPrivateOrReservedHost(value)) {
+        return {
+          checked: true,
+          resolves: false,
+          records: [],
+          httpsReachable: false,
+          clavisDetected: false,
+          checkedAt,
+          error: 'Domain resolves to a private or reserved IP address',
+        };
+      }
+      hasIpRecord = true;
+    }
+    if (seen.size < 8) seen.add(value);
+  }
+  const records = [...seen];
+
+  if (!hasIpRecord && records.length === 0) {
+    const nxdomain = (aRes.ok && aRes.status === 3) || (aaaaRes.ok && aaaaRes.status === 3);
+    return {
+      checked: true,
+      resolves: false,
+      records: [],
+      httpsReachable: currentHost === domain ? true : false,
+      clavisDetected: currentHost === domain ? true : false,
+      checkedAt,
+      error: nxdomain
+        ? 'DNS record not found yet (NXDOMAIN). Deploy with --domain or bind the Custom Domain in Cloudflare.'
+        : 'No A or AAAA DNS records found for this hostname yet',
+    };
   }
 
   // Already serving this request on the target custom domain — avoid loopback self-fetch.
@@ -167,14 +170,13 @@ export async function checkCustomDomainReachability(
   }
 
   // Probe HTTPS /healthz safely (no redirects, no cookies, bounded timeout).
-  const httpController = new AbortController();
-  const httpTimeout = setTimeout(() => httpController.abort(), 5000);
   try {
-    const response = await fetchImpl(`https://${domain}/healthz`, {
+    const response = await fetchWithTimeout(`https://${domain}/healthz`, {
       method: 'GET',
       redirect: 'manual',
       headers: { accept: 'application/json' },
-      signal: httpController.signal,
+      timeoutMs: DNS_TIMEOUT_MS,
+      fetchImpl,
     });
     if (response.status >= 300 && response.status < 400) {
       return {
@@ -224,13 +226,10 @@ export async function checkCustomDomainReachability(
       httpsReachable: false,
       clavisDetected: false,
       checkedAt,
-      error:
-        error instanceof Error && error.name === 'AbortError'
-          ? `DNS resolves, but https://${domain}/healthz timed out`
-          : `DNS resolves, but https://${domain}/healthz is not reachable yet`,
+      error: isAbortOrTimeoutError(error)
+        ? `DNS resolves, but https://${domain}/healthz timed out`
+        : `DNS resolves, but https://${domain}/healthz is not reachable yet`,
     };
-  } finally {
-    clearTimeout(httpTimeout);
   }
 }
 
@@ -256,85 +255,64 @@ export async function checkCloudflareEmailSendingDkim(
 ): Promise<SendingDkimCheck> {
   const cleanDomain = domain.trim().toLowerCase().replace(/\.$/, '');
   const recordName = `${CLOUDFLARE_SENDING_DKIM_SELECTOR}.${cleanDomain}`;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
-  try {
-    const response = await fetchImpl(
-      `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(recordName)}&type=TXT`,
-      {
-        headers: { accept: 'application/dns-json' },
-        signal: controller.signal,
-      },
-    );
-    if (!response.ok) {
-      return {
-        checked: false,
-        configured: false,
-        recordName,
-        records: [],
-        hint: `Could not verify ${recordName} (DNS lookup returned HTTP ${response.status}; non-blocking).`,
-      };
-    }
-    const data = (await response.json()) as DohResponse;
-    if (data.Status === 3) {
-      return {
-        checked: true,
-        configured: false,
-        recordName,
-        records: [],
-        hint: `Optional for native outbound mail: enable Cloudflare Email Sending for ${cleanDomain} to publish ${recordName}, then disable Email preview in Cloudflare Dashboard for zero-retention privacy.`,
-      };
-    }
-    if (data.Status !== 0) {
-      return {
-        checked: false,
-        configured: false,
-        recordName,
-        records: [],
-        hint: `Could not verify ${recordName} (DNS status ${data.Status ?? 'unknown'}; non-blocking).`,
-      };
-    }
-
-    const records: string[] = [];
-    for (const answer of data.Answer ?? []) {
-      const type = typeof answer.type === 'number' ? answer.type : 0;
-      const raw = (answer.data ?? '').trim();
-      if (!raw) continue;
-      if (type === 5) {
-        const target = raw.replace(/\.$/, '').toLowerCase();
-        if (target) records.push(target);
-      } else if (type === 16 || type === 0) {
-        const unquoted = normalizeTxtRecordData(raw);
-        if (isDkimTxtValue(unquoted)) {
-          records.push(unquoted);
-        }
-      }
-    }
-
-    const configured = records.length > 0;
-    return {
-      checked: true,
-      configured,
-      recordName,
-      records,
-      hint: configured
-        ? null
-        : `Optional for native outbound mail: enable Cloudflare Email Sending for ${cleanDomain} to publish ${recordName}, then disable Email preview in Cloudflare Dashboard for zero-retention privacy.`,
-    };
-  } catch (error) {
+  const res = await queryDohRecords(recordName, 'TXT', fetchImpl);
+  if (!res.ok) {
+    const detail =
+      res.statusCode !== undefined
+        ? `DNS lookup returned HTTP ${res.statusCode}`
+        : res.timedOut
+          ? 'DNS lookup timed out'
+          : 'DNS lookup failed';
     return {
       checked: false,
       configured: false,
       recordName,
       records: [],
-      hint:
-        error instanceof Error && error.name === 'AbortError'
-          ? `Could not verify ${recordName} (DNS lookup timed out; non-blocking).`
-          : `Could not verify ${recordName} (DNS lookup failed; non-blocking).`,
+      hint: `Could not verify ${recordName} (${detail}; non-blocking).`,
     };
-  } finally {
-    clearTimeout(timeout);
   }
+
+  const optionalHint = `Optional for native outbound mail: enable Cloudflare Email Sending for ${cleanDomain} to publish ${recordName}, then disable Email preview in Cloudflare Dashboard for zero-retention privacy.`;
+  if (res.status === 3) {
+    return {
+      checked: true,
+      configured: false,
+      recordName,
+      records: [],
+      hint: optionalHint,
+    };
+  }
+  if (res.status !== 0) {
+    return {
+      checked: false,
+      configured: false,
+      recordName,
+      records: [],
+      hint: `Could not verify ${recordName} (DNS status ${res.status ?? 'unknown'}; non-blocking).`,
+    };
+  }
+
+  const records: string[] = [];
+  for (const answer of res.answers) {
+    if (answer.type === 5) {
+      const target = answer.data.replace(/\.$/, '').toLowerCase();
+      if (target) records.push(target);
+    } else if (answer.type === 16 || answer.type === 0) {
+      const unquoted = normalizeTxtRecordData(answer.data);
+      if (isDkimTxtValue(unquoted)) {
+        records.push(unquoted);
+      }
+    }
+  }
+
+  const configured = records.length > 0;
+  return {
+    checked: true,
+    configured,
+    recordName,
+    records,
+    hint: configured ? null : optionalHint,
+  };
 }
 
 /**
@@ -347,64 +325,40 @@ export async function checkCloudflareEmailRouting(
   domain: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<MxCheck> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
-  const dkimPromise = checkCloudflareEmailSendingDkim(domain, fetchImpl);
-  try {
-    const response = await fetchImpl(
-      `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=MX`,
-      {
-        headers: { accept: 'application/dns-json' },
-        signal: controller.signal,
-      },
-    );
-    const sendingDkim = await dkimPromise;
-    if (!response.ok) {
-      return {
-        checked: false,
-        cloudflare: false,
-        records: [],
-        error: `DNS lookup failed (${response.status})`,
-        sendingDkim,
-      };
-    }
-    const data = (await response.json()) as {
-      Status?: number;
-      Answer?: Array<{ data?: string }>;
-    };
-    if (data.Status !== 0) {
-      return {
-        checked: false,
-        cloudflare: false,
-        records: [],
-        error: data.Status === 3 ? 'Domain does not exist' : `DNS status ${data.Status}`,
-        sendingDkim,
-      };
-    }
-    const records = (data.Answer ?? [])
-      .map((answer) => (answer.data ?? '').trim().split(/\s+/).pop() ?? '')
-      .map((host) => host.replace(/\.$/, '').toLowerCase())
-      .filter(Boolean);
-    const cloudflare = records.some(
-      (host) => host === CLOUDFLARE_AUTHSERV_ID || host.endsWith(`.${CLOUDFLARE_AUTHSERV_ID}`),
-    );
-    return {
-      checked: true,
-      cloudflare,
-      records,
-      error: cloudflare ? null : 'No Cloudflare Email Routing MX records found',
-      sendingDkim,
-    };
-  } catch (error) {
-    const sendingDkim = await dkimPromise;
+  const [mxRes, sendingDkim] = await Promise.all([
+    queryDohRecords(domain, 'MX', fetchImpl),
+    checkCloudflareEmailSendingDkim(domain, fetchImpl),
+  ]);
+  if (!mxRes.ok) {
     return {
       checked: false,
       cloudflare: false,
       records: [],
-      error: error instanceof Error && error.name === 'AbortError' ? 'DNS lookup timed out' : 'DNS lookup failed',
+      error: mxRes.error,
       sendingDkim,
     };
-  } finally {
-    clearTimeout(timeout);
   }
+  if (mxRes.status !== 0) {
+    return {
+      checked: false,
+      cloudflare: false,
+      records: [],
+      error: mxRes.status === 3 ? 'Domain does not exist' : `DNS status ${mxRes.status}`,
+      sendingDkim,
+    };
+  }
+  const records = mxRes.answers
+    .map((answer) => answer.data.split(/\s+/).pop() ?? '')
+    .map((host) => host.replace(/\.$/, '').toLowerCase())
+    .filter(Boolean);
+  const cloudflare = records.some(
+    (host) => host === CLOUDFLARE_AUTHSERV_ID || host.endsWith(`.${CLOUDFLARE_AUTHSERV_ID}`),
+  );
+  return {
+    checked: true,
+    cloudflare,
+    records,
+    error: cloudflare ? null : 'No Cloudflare Email Routing MX records found',
+    sendingDkim,
+  };
 }

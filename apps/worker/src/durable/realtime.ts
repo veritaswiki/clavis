@@ -27,7 +27,7 @@ export class RealtimeDO extends DurableObject<Env> {
 
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname.endsWith('/connect') || url.pathname.endsWith('/ws')) {
+    if (url.pathname.endsWith('/ws')) {
       return this.handleConnect(request, url);
     }
     if (url.pathname.endsWith('/sse')) return this.sse();

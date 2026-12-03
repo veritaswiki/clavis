@@ -1,6 +1,7 @@
 import { EmailMessage } from 'cloudflare:email';
-import { bytesToBase64, CLAVIS_VERSION, utf8 } from '@clavis/shared';
+import { bytesToBase64, CLAVIS_VERSION, escapeHtml, utf8 } from '@clavis/shared';
 import type { Env } from '../env';
+import { sanitizeHeaderValue } from '../lib/domain';
 
 export interface WelcomeHandoverInput {
   to: string;
@@ -20,21 +21,8 @@ export interface WelcomeEmailResult {
   error?: string;
 }
 
-function stripHeaderCtl(value: string): string {
-  return value.replace(/[\r\n\u0000-\u001f\u007f]/g, '').trim();
-}
-
 function encodeRfc2047Utf8(value: string): string {
   return `=?UTF-8?B?${bytesToBase64(utf8(value))}?=`;
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 function toBase64MimeBody(content: string): string {
@@ -53,12 +41,14 @@ export function buildWelcomeHandoverEmail(input: WelcomeHandoverInput): {
   subject: string;
   raw: string;
 } {
-  const safeFromDomain = stripHeaderCtl(input.fromDomain).toLowerCase();
+  const safeFromDomain = sanitizeHeaderValue(input.fromDomain, 'strip').toLowerCase();
   const from = `noreply@${safeFromDomain}`;
-  const to = stripHeaderCtl(input.to);
-  const consoleUrl = stripHeaderCtl(input.consoleUrl);
-  const adminEmail = stripHeaderCtl(input.adminEmail);
-  const mailDomain = input.mailDomain ? stripHeaderCtl(input.mailDomain) : safeFromDomain;
+  const to = sanitizeHeaderValue(input.to, 'strip');
+  const consoleUrl = sanitizeHeaderValue(input.consoleUrl, 'strip');
+  const adminEmail = sanitizeHeaderValue(input.adminEmail, 'strip');
+  const mailDomain = input.mailDomain
+    ? sanitizeHeaderValue(input.mailDomain, 'strip')
+    : safeFromDomain;
   const subject = `Clavis Deployed — Admin Credentials & Quick Start (${mailDomain})`;
   const boundary = `clavis-handover-${crypto.randomUUID().replace(/-/g, '')}`;
   const messageId = `<welcome-${crypto.randomUUID()}@${safeFromDomain}>`;

@@ -9,7 +9,9 @@ import {
 import { getIdentityStub, requestIp, requireIdentity } from '../lib/account';
 import { doJson } from '../lib/do';
 import { ApiError, safeJsonObject } from '../lib/http';
+import { isUuid } from '../lib/ids';
 import { deleteIdentityMail, setIdentityMailArchived } from '../lib/mail-ops';
+import { mailR2Keys } from '../lib/r2-keys';
 import { requireAuth, requireWeb } from '../middleware';
 
 const mail = new Hono<AppEnv>();
@@ -195,7 +197,7 @@ function requireIdentityId(c: Parameters<typeof requireIdentity>[0]): string {
 }
 
 function requireMessageId(messageId: string): string {
-  if (!/^[0-9a-f-]{36}$/i.test(messageId)) {
+  if (!isUuid(messageId)) {
     throw new ApiError(400, 'invalid_message_id', 'Message id is invalid');
   }
   return messageId;
@@ -218,13 +220,13 @@ async function getMailDetail(
     getIdentityStub(env, identityId),
     `/mail/${validId}`,
   );
-  const base = `mail/${identityId}/${validId}`;
+  const keys = mailR2Keys(identityId, validId);
   return {
     ...detail,
     attachmentsIndexed: detail.attachmentsIndexed !== false,
-    htmlKey: detail.hasHtml ? `${base}.html` : null,
-    imagesKey: detail.hasHtml ? `${base}.images.html` : null,
-    r2Key: `${base}.eml`,
+    htmlKey: detail.hasHtml ? keys.html : null,
+    imagesKey: detail.hasHtml ? keys.imagesHtml : null,
+    r2Key: keys.raw,
   };
 }
 

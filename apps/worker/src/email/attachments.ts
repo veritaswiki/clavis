@@ -48,20 +48,28 @@ export function toAttachmentBytes(content: Attachment['content']): Uint8Array {
   return new Uint8Array(0);
 }
 
-export function extractAttachmentMetadata(attachments: Attachment[] | undefined): MailAttachmentDTO[] {
-  if (!Array.isArray(attachments) || attachments.length === 0) return [];
-  return attachments.slice(0, MAX_ATTACHMENTS).map((att, index) => {
-    const bytes = toAttachmentBytes(att.content);
-    const disposition = att.disposition === 'inline' ? 'inline' : 'attachment';
-    return {
+function toAttachmentEntry(
+  att: Attachment,
+  index: number,
+): { meta: MailAttachmentDTO; content: Uint8Array } {
+  const content = toAttachmentBytes(att.content);
+  const disposition = att.disposition === 'inline' ? 'inline' : 'attachment';
+  return {
+    meta: {
       index,
       filename: sanitizeFilename(att.filename, index),
       mimeType: normalizeMimeType(att.mimeType),
-      size: bytes.byteLength,
+      size: content.byteLength,
       contentId: att.contentId ? att.contentId.trim().slice(0, 200) : null,
       disposition,
-    };
-  });
+    },
+    content,
+  };
+}
+
+export function extractAttachmentMetadata(attachments: Attachment[] | undefined): MailAttachmentDTO[] {
+  if (!Array.isArray(attachments) || attachments.length === 0) return [];
+  return attachments.slice(0, MAX_ATTACHMENTS).map((att, index) => toAttachmentEntry(att, index).meta);
 }
 
 export async function parseAttachmentsFromRawEmail(
@@ -69,21 +77,7 @@ export async function parseAttachmentsFromRawEmail(
 ): Promise<Array<{ meta: MailAttachmentDTO; content: Uint8Array }>> {
   const parsed = await PostalMime.parse(raw);
   const rawList = Array.isArray(parsed.attachments) ? parsed.attachments.slice(0, MAX_ATTACHMENTS) : [];
-  return rawList.map((att, index) => {
-    const content = toAttachmentBytes(att.content);
-    const disposition = att.disposition === 'inline' ? 'inline' : 'attachment';
-    return {
-      meta: {
-        index,
-        filename: sanitizeFilename(att.filename, index),
-        mimeType: normalizeMimeType(att.mimeType),
-        size: content.byteLength,
-        contentId: att.contentId ? att.contentId.trim().slice(0, 200) : null,
-        disposition,
-      },
-      content,
-    };
-  });
+  return rawList.map((att, index) => toAttachmentEntry(att, index));
 }
 
 export function buildContentDisposition(

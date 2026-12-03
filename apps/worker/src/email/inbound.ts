@@ -13,9 +13,10 @@ import {
 import type { Env } from '../env';
 import { getAccountStub, getIdentityStub } from '../lib/account';
 import { doJson } from '../lib/do';
-import { resolveEffectiveMailDomain } from '../lib/domain';
+import { extractEmailDomain, resolveEffectiveMailDomain } from '../lib/domain';
 import { broadcastRealtime, recordAudit } from '../lib/effects';
 import { nowIso, sha256Hex, sha256HexBytes } from '../lib/ids';
+import { mailR2Keys } from '../lib/r2-keys';
 import { deliverWebPushToOwner } from '../lib/webpush';
 import type { InboundMailRecord } from './types';
 import { extractAttachmentMetadata } from './attachments';
@@ -86,7 +87,7 @@ async function processInbound(message: ForwardableEmailMessage, env: Env): Promi
   const fromAddress = normalizeAddress(from?.address) ?? normalizeAddress(message.from) ?? 'unknown@invalid';
   const fromName = from?.name?.trim().slice(0, 200) || null;
   const replyTo = mailbox(parsed.replyTo?.[0])?.address ?? null;
-  const fromDomain = domainOf(fromAddress);
+  const fromDomain = extractEmailDomain(fromAddress);
   const alignment = senderAlignment(fromDomain ?? '', identity.site);
 
   const subject = sanitizeSubject(parsed.subject);
@@ -105,9 +106,10 @@ async function processInbound(message: ForwardableEmailMessage, env: Env): Promi
     ? await sha256Hex(`message-id:${messageId.toLowerCase()}`)
     : await sha256HexBytes(raw);
 
-  const rawKey = `mail/${identity.id}/${id}.eml`;
-  const htmlKey = html ? `mail/${identity.id}/${id}.html` : null;
-  const imagesKey = html ? `mail/${identity.id}/${id}.images.html` : null;
+  const keys = mailR2Keys(identity.id, id);
+  const rawKey = keys.raw;
+  const htmlKey = html ? keys.html : null;
+  const imagesKey = html ? keys.imagesHtml : null;
   const receivedAt = nowIso();
 
   if (html) {
@@ -274,12 +276,6 @@ function normalizeAddress(value: string | undefined): string | null {
   if (trimmed.length < 3 || trimmed.length > 320) return null;
   if (!/^[^\s@]+@[^\s@]+$/.test(trimmed)) return null;
   return trimmed;
-}
-
-function domainOf(address: string): string | null {
-  const at = address.lastIndexOf('@');
-  if (at < 0 || at === address.length - 1) return null;
-  return address.slice(at + 1).toLowerCase();
 }
 
 function sanitizeSubject(value: string | undefined): string {

@@ -1,4 +1,4 @@
-import type { AliasStatus, IdentityDTO } from '@clavis/shared';
+import type { AliasStatus, IdentityDTO, OidcAuthorizeContextDTO } from '@clavis/shared';
 import type { Env } from '../../env';
 import type { DoSql, SlidingWindowRateLimiter } from '../../lib/do-sql';
 import { nowIso } from '../../lib/ids';
@@ -114,6 +114,16 @@ export interface SessionValidation {
   label?: string | null;
 }
 
+export interface AuthorizeValidationResult {
+  ok: boolean;
+  error?: string;
+  errorDescription?: string;
+  canRedirect?: boolean;
+  redirectUri?: string;
+  state?: string | null;
+  context?: OidcAuthorizeContextDTO;
+}
+
 export interface AccountStore {
   readonly db: DoSql;
   readonly storage: DurableObjectStorage;
@@ -145,14 +155,6 @@ export function recordAudit(
     ip,
     nowIso(),
   );
-}
-
-export function normalizeEmail(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const email = value.trim().toLowerCase();
-  if (email.length < 3 || email.length > 254) return null;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
-  return email;
 }
 
 export function sanitizeLabel(value: unknown): string | null {

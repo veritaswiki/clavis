@@ -2,6 +2,7 @@ import type { VaultBlobDTO, VaultItemDTO, VaultKdf } from '@clavis/shared';
 import { internalError, internalJson } from '../../lib/do';
 import { isUuid, nowIso } from '../../lib/ids';
 import { sanitizeVaultBlob, sanitizeVaultKdf } from '../../lib/vault-validation';
+import { validateCompleteIdSet } from './cipher-codec';
 import type { NativeItemRow, VaultDb } from './context';
 
 /**
@@ -227,40 +228,24 @@ export class NativeVaultMigrations {
     const existing = this.db.sql.all<NativeItemRow>(
       'SELECT * FROM native_vault_items WHERE deleted_at IS NULL',
     );
-    const supplied = Array.isArray(body.items) ? body.items : [];
-    const existingIds = new Set(existing.map((r) => r.id));
-    if (supplied.length !== existingIds.size) {
-      return internalError(
-        409,
-        'incomplete_migration',
-        'KDF migration must include every existing vault item atomically',
-      );
-    }
-    const seenIds = new Set<string>();
-    const validated: Array<{ id: string; blob: VaultBlobDTO }> = [];
-    for (const entry of supplied) {
-      if (!entry || typeof entry.id !== 'string' || !existingIds.has(entry.id)) {
-        return internalError(400, 'invalid_migration_item', 'Unknown or missing vault item ID');
-      }
-      if (seenIds.has(entry.id)) {
-        return internalError(
-          400,
-          'duplicate_migration_id',
-          `Duplicate vault item ID in migration batch: ${entry.id}`,
-        );
-      }
-      seenIds.add(entry.id);
-      const blob = sanitizeVaultBlob(entry.blob);
-      if (!blob) return internalError(400, 'invalid_blob', 'Re-encrypted vault blob is invalid');
-      validated.push({ id: entry.id, blob });
-    }
-    if (seenIds.size !== existingIds.size) {
-      return internalError(
-        409,
-        'incomplete_migration',
-        'KDF migration must include every unique vault item atomically',
-      );
-    }
+    const itemCheck = validateCompleteIdSet({
+      existingIds: new Set(existing.map((r) => r.id)),
+      supplied: Array.isArray(body.items) ? body.items : [],
+      getKey: (entry) => (entry && typeof entry.id === 'string' ? entry.id : null),
+      parseEntry: (entry, id) => {
+        const blob = sanitizeVaultBlob(entry.blob);
+        return blob
+          ? { ok: true, value: { id, blob } }
+          : { ok: false, code: 'invalid_blob', error: 'Re-encrypted vault blob is invalid' };
+      },
+      entityLabel: 'vault item',
+      incompleteMessage: 'KDF migration must include every existing vault item atomically',
+      incompleteUniqueMessage: 'KDF migration must include every unique vault item atomically',
+      invalidCode: 'invalid_migration_item',
+      invalidMessage: 'Unknown or missing vault item ID',
+    });
+    if (!itemCheck.ok) return itemCheck.response;
+    const validated = itemCheck.items;
     let validatedBridge: VaultBlobDTO | null | undefined;
     if (body.bridgeKey !== undefined) {
       if (body.bridgeKey === null) validatedBridge = null;

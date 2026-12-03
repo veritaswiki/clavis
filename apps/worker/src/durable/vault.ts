@@ -207,7 +207,6 @@ export class VaultDO extends DurableObject<Env> {
     }
     if (method === 'GET' && path === '/native/items') return internalJson(this.nativeStore.listNativeItems(url));
     if (method === 'GET' && path === '/native/delta') return internalJson(this.nativeStore.deltaNativeItems(url));
-    if (method === 'GET' && path === '/native/counts') return internalJson(this.nativeStore.nativeCounts());
     if (method === 'POST' && path === '/native/items') return this.nativeStore.createNativeItem(await request.json());
     if (method === 'POST' && path === '/native/migrate-kdf') {
       return this.nativeMigrations.migrateNativeKdf(await request.json());

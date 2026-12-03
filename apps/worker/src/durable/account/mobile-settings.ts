@@ -8,11 +8,10 @@ import {
   type PushSubscriptionSummaryDTO,
 } from '@clavis/shared';
 import { internalError, internalJson } from '../../lib/do';
-import { futureIso, nowIso, randomToken, sha256Hex } from '../../lib/ids';
+import { futureIso, normalizeEmail, nowIso, randomToken, sha256Hex } from '../../lib/ids';
 import { validatePushEndpoint } from '../../lib/webpush';
 import {
   getMeta,
-  normalizeEmail,
   recordAudit,
   sanitizeLabel,
   setMeta,

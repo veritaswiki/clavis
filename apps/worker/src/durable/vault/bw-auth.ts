@@ -11,11 +11,11 @@ import {
   type BwKdfType,
   type VaultBlobDTO,
 } from '@clavis/shared';
+import { hmacSha256Hex } from '../../lib/crypto';
 import { internalError, internalJson } from '../../lib/do';
-import { nowIso } from '../../lib/ids';
+import { clampInt, normalizeEmail, nowIso } from '../../lib/ids';
 import { sanitizeVaultBlob } from '../../lib/vault-validation';
-import { hmacHex } from './bw-tokens';
-import { clamp, isRecord, normalizeEmail, validateCipherInput } from './cipher-codec';
+import { isRecord, validateCipherInput, validateCompleteIdSet } from './cipher-codec';
 import type {
   AccountRow,
   AttachmentRow,
@@ -156,13 +156,13 @@ export class BwAuthService {
     const kdf: BwKdfType = body.kdf === BW_KDF_ARGON2ID ? BW_KDF_ARGON2ID : BW_KDF_PBKDF2;
     const kdfIterations =
       kdf === BW_KDF_ARGON2ID
-        ? clamp(body.kdfIterations, 2, 10, 3)
-        : clamp(body.kdfIterations, 100_000, 2_000_000, 600_000);
-    const kdfMemory = kdf === BW_KDF_ARGON2ID ? clamp(body.kdfMemory, 16, 1024, 64) : null;
-    const kdfParallelism = kdf === BW_KDF_ARGON2ID ? clamp(body.kdfParallelism, 1, 16, 4) : null;
+        ? clampInt(body.kdfIterations, 2, 10, 3)
+        : clampInt(body.kdfIterations, 100_000, 2_000_000, 600_000);
+    const kdfMemory = kdf === BW_KDF_ARGON2ID ? clampInt(body.kdfMemory, 16, 1024, 64) : null;
+    const kdfParallelism = kdf === BW_KDF_ARGON2ID ? clampInt(body.kdfParallelism, 1, 16, 4) : null;
 
     const salt = bytesToBase64(randomBytes(16));
-    const verifier = await hmacHex(salt, body.masterPasswordHash);
+    const verifier = await hmacSha256Hex(salt, body.masterPasswordHash);
     const now = nowIso();
     const userId = crypto.randomUUID();
     const securityStamp = crypto.randomUUID();
@@ -239,7 +239,7 @@ export class BwAuthService {
         'Current sync passphrase verification is required before rotating credentials',
       );
     }
-    const candidateCurrent = await hmacHex(acc.master_hash_salt, body.currentMasterPasswordHash);
+    const candidateCurrent = await hmacSha256Hex(acc.master_hash_salt, body.currentMasterPasswordHash);
     if (!timingSafeEqual(candidateCurrent, acc.master_hash_verifier)) {
       return internalError(401, 'invalid_credentials', 'Current sync passphrase is incorrect');
     }
@@ -307,13 +307,13 @@ export class BwAuthService {
     const kdf: BwKdfType = body.kdf === BW_KDF_ARGON2ID ? BW_KDF_ARGON2ID : BW_KDF_PBKDF2;
     const kdfIterations =
       kdf === BW_KDF_ARGON2ID
-        ? clamp(body.kdfIterations, 2, 10, 3)
-        : clamp(body.kdfIterations, 100_000, 2_000_000, 600_000);
-    const kdfMemory = kdf === BW_KDF_ARGON2ID ? clamp(body.kdfMemory, 16, 1024, 64) : null;
-    const kdfParallelism = kdf === BW_KDF_ARGON2ID ? clamp(body.kdfParallelism, 1, 16, 4) : null;
+        ? clampInt(body.kdfIterations, 2, 10, 3)
+        : clampInt(body.kdfIterations, 100_000, 2_000_000, 600_000);
+    const kdfMemory = kdf === BW_KDF_ARGON2ID ? clampInt(body.kdfMemory, 16, 1024, 64) : null;
+    const kdfParallelism = kdf === BW_KDF_ARGON2ID ? clampInt(body.kdfParallelism, 1, 16, 4) : null;
 
     const salt = bytesToBase64(randomBytes(16));
-    const verifier = await hmacHex(salt, body.newMasterPasswordHash);
+    const verifier = await hmacSha256Hex(salt, body.newMasterPasswordHash);
     const now = nowIso();
     const newStamp = crypto.randomUUID();
     const newJwtSecret = bytesToBase64Url(randomBytes(32));
@@ -486,75 +486,61 @@ export class BwAuthService {
     }
 
     const existingCiphers = this.db.sql.all<CipherRow>('SELECT * FROM bw_ciphers');
-    const suppliedCiphers = Array.isArray(body.ciphers) ? body.ciphers : [];
-    const cipherIds = new Set(existingCiphers.map((c) => c.id));
-    if (suppliedCiphers.length !== cipherIds.size) {
-      return internalError(409, 'incomplete_migration', 'Full key rotation must include every existing cipher atomically');
-    }
-    const seenCipherIds = new Set<string>();
-    for (const raw of suppliedCiphers) {
-      if (!isRecord(raw) || typeof raw.id !== 'string' || !cipherIds.has(raw.id)) {
-        return internalError(400, 'invalid_migration_cipher', 'Unknown or missing cipher in migration batch');
-      }
-      if (seenCipherIds.has(raw.id)) {
-        return internalError(400, 'duplicate_migration_id', `Duplicate cipher ID in migration batch: ${raw.id}`);
-      }
-      seenCipherIds.add(raw.id);
-      const parsed = validateCipherInput(raw);
-      if (!parsed.ok) return internalError(400, 'invalid_cipher', parsed.error);
-      outCiphers.push({ id: raw.id, ...parsed.value });
-    }
-    if (seenCipherIds.size !== cipherIds.size) {
-      return internalError(409, 'incomplete_migration', 'Full key rotation must include every unique cipher');
-    }
+    const cipherCheck = validateCompleteIdSet({
+      existingIds: new Set(existingCiphers.map((c) => c.id)),
+      supplied: Array.isArray(body.ciphers) ? body.ciphers : [],
+      getKey: (raw) => (isRecord(raw) && typeof raw.id === 'string' ? raw.id : null),
+      parseEntry: (raw, id) => {
+        const parsed = validateCipherInput(raw);
+        return parsed.ok
+          ? { ok: true, value: { id, ...parsed.value } }
+          : { ok: false, code: 'invalid_cipher', error: parsed.error };
+      },
+      entityLabel: 'cipher',
+      incompleteMessage: 'Full key rotation must include every existing cipher atomically',
+      incompleteUniqueMessage: 'Full key rotation must include every unique cipher',
+      invalidCode: 'invalid_migration_cipher',
+      invalidMessage: 'Unknown or missing cipher in migration batch',
+    });
+    if (!cipherCheck.ok) return cipherCheck.response;
+    outCiphers.push(...cipherCheck.items);
 
     const existingFolders = this.db.sql.all<FolderRow>('SELECT * FROM bw_folders');
-    const suppliedFolders = Array.isArray(body.folders) ? body.folders : [];
-    const folderIds = new Set(existingFolders.map((f) => f.id));
-    if (suppliedFolders.length !== folderIds.size) {
-      return internalError(409, 'incomplete_migration', 'Full key rotation must include every existing folder atomically');
-    }
-    const seenFolderIds = new Set<string>();
-    for (const f of suppliedFolders) {
-      if (!f || typeof f.id !== 'string' || !folderIds.has(f.id) || !isValidCipherString(f.name)) {
-        return internalError(400, 'invalid_migration_folder', 'Invalid folder in migration batch');
-      }
-      if (seenFolderIds.has(f.id)) {
-        return internalError(400, 'duplicate_migration_id', `Duplicate folder ID in migration batch: ${f.id}`);
-      }
-      seenFolderIds.add(f.id);
-      outFolders.push({ id: f.id, name: f.name });
-    }
-    if (seenFolderIds.size !== folderIds.size) {
-      return internalError(409, 'incomplete_migration', 'Full key rotation must include every unique folder');
-    }
+    const folderCheck = validateCompleteIdSet({
+      existingIds: new Set(existingFolders.map((f) => f.id)),
+      supplied: Array.isArray(body.folders) ? body.folders : [],
+      getKey: (f) => (f && typeof f.id === 'string' ? f.id : null),
+      parseEntry: (f, id) =>
+        isValidCipherString(f.name)
+          ? { ok: true, value: { id, name: f.name } }
+          : { ok: false, error: 'Invalid folder in migration batch' },
+      entityLabel: 'folder',
+      incompleteMessage: 'Full key rotation must include every existing folder atomically',
+      incompleteUniqueMessage: 'Full key rotation must include every unique folder',
+      invalidCode: 'invalid_migration_folder',
+      invalidMessage: 'Invalid folder in migration batch',
+    });
+    if (!folderCheck.ok) return folderCheck.response;
+    outFolders.push(...folderCheck.items);
 
     const existingAttachments = this.db.sql.all<AttachmentRow>('SELECT * FROM bw_attachments');
-    const suppliedAttachments = Array.isArray(body.attachments) ? body.attachments : [];
-    const attIds = new Set(existingAttachments.map((a) => `${a.cipher_id}:${a.id}`));
-    if (suppliedAttachments.length !== attIds.size) {
-      return internalError(409, 'incomplete_migration', 'Full key rotation must include every existing attachment atomically');
-    }
-    const seenAttIds = new Set<string>();
-    for (const a of suppliedAttachments) {
-      const keyId = a ? `${a.cipherId}:${a.id}` : '';
-      if (
-        !a ||
-        !attIds.has(keyId) ||
-        !isValidCipherString(a.fileName) ||
-        (a.key !== undefined && a.key !== null && !isValidCipherString(a.key))
-      ) {
-        return internalError(400, 'invalid_migration_attachment', 'Invalid attachment in migration batch');
-      }
-      if (seenAttIds.has(keyId)) {
-        return internalError(400, 'duplicate_migration_id', `Duplicate attachment ID in migration batch: ${keyId}`);
-      }
-      seenAttIds.add(keyId);
-      outAttachments.push({ id: a.id, cipherId: a.cipherId, fileName: a.fileName, key: a.key ?? null });
-    }
-    if (seenAttIds.size !== attIds.size) {
-      return internalError(409, 'incomplete_migration', 'Full key rotation must include every unique attachment');
-    }
+    const attCheck = validateCompleteIdSet({
+      existingIds: new Set(existingAttachments.map((a) => `${a.cipher_id}:${a.id}`)),
+      supplied: Array.isArray(body.attachments) ? body.attachments : [],
+      getKey: (a) => (a ? `${a.cipherId}:${a.id}` : null),
+      parseEntry: (a) =>
+        isValidCipherString(a.fileName) &&
+        (a.key === undefined || a.key === null || isValidCipherString(a.key))
+          ? { ok: true, value: { id: a.id, cipherId: a.cipherId, fileName: a.fileName, key: a.key ?? null } }
+          : { ok: false, error: 'Invalid attachment in migration batch' },
+      entityLabel: 'attachment',
+      incompleteMessage: 'Full key rotation must include every existing attachment atomically',
+      incompleteUniqueMessage: 'Full key rotation must include every unique attachment',
+      invalidCode: 'invalid_migration_attachment',
+      invalidMessage: 'Invalid attachment in migration batch',
+    });
+    if (!attCheck.ok) return attCheck.response;
+    outAttachments.push(...attCheck.items);
     return null;
   }
 }

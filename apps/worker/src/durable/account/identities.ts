@@ -1,7 +1,7 @@
 import type { AliasStatus, IdentityDTO } from '@clavis/shared';
 import { internalError, internalJson } from '../../lib/do';
 import { nowIso } from '../../lib/ids';
-import { canTransition } from '../../lib/status';
+import { canTransition } from '../../lib/domain';
 import {
   isStatus,
   recordAudit,
@@ -21,6 +21,12 @@ export function getIdentity(store: AccountStore, id: string): Response {
   return internalJson(toIdentity(row));
 }
 
+interface IdentityAuditInput {
+  actor?: string;
+  ip?: string | null;
+  detail?: Record<string, unknown>;
+}
+
 export function createIdentity(
   store: AccountStore,
   body: {
@@ -31,6 +37,9 @@ export function createIdentity(
     registrableDomain?: string;
     alias?: string;
     aliasLocalPart?: string;
+    actor?: string;
+    ip?: string | null;
+    audit?: IdentityAuditInput;
   },
 ): Response {
   const id = body.id;
@@ -65,7 +74,15 @@ export function createIdentity(
   } catch {
     return internalError(409, 'alias_taken', 'That alias is already registered');
   }
-  recordAudit(store, 'identity.created', 'owner', { identityId: id, site, origin }, null);
+  const actor = body.audit?.actor?.trim() || body.actor?.trim() || 'owner';
+  const ip = body.audit?.ip !== undefined ? body.audit.ip : (body.ip ?? null);
+  recordAudit(
+    store,
+    'identity.created',
+    actor,
+    { identityId: id, site, origin, alias, ...(body.audit?.detail ?? {}) },
+    ip,
+  );
   const row = store.db.all<IdentityRow>('SELECT * FROM identities WHERE id = ?', id)[0];
   return internalJson(toIdentity(row), 201);
 }
@@ -73,7 +90,13 @@ export function createIdentity(
 export function updateIdentity(
   store: AccountStore,
   id: string,
-  body: { status?: AliasStatus; label?: string },
+  body: {
+    status?: AliasStatus;
+    label?: string;
+    actor?: string;
+    ip?: string | null;
+    audit?: IdentityAuditInput;
+  },
 ): Response {
   const row = store.db.all<IdentityRow>('SELECT * FROM identities WHERE id = ?', id)[0];
   if (!row) return internalError(404, 'identity_not_found', 'Identity not found');
@@ -91,7 +114,15 @@ export function updateIdentity(
     nowIso(),
     id,
   );
-  recordAudit(store, 'identity.updated', 'owner', { identityId: id, status: nextStatus }, null);
+  const actor = body.audit?.actor?.trim() || body.actor?.trim() || 'owner';
+  const ip = body.audit?.ip !== undefined ? body.audit.ip : (body.ip ?? null);
+  recordAudit(
+    store,
+    'identity.updated',
+    actor,
+    { identityId: id, status: nextStatus, ...(body.audit?.detail ?? {}) },
+    ip,
+  );
   const updated = store.db.all<IdentityRow>('SELECT * FROM identities WHERE id = ?', id)[0];
   return internalJson(toIdentity(updated));
 }

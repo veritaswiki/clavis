@@ -3,13 +3,31 @@ import {
   normalizeCustomDomain,
   normalizeMailDomain,
   suggestMailDomainFromAppDomain,
+  type AliasStatus,
   type CustomDomainSource,
 } from '@clavis/shared';
 import type { Env } from '../env';
 
-/** Normalize and validate the domain used for catch-all aliases. */
-export function normalizeEmailDomain(input: string): string | null {
-  return normalizeMailDomain(input);
+/** Validate whether an alias status transition is permitted. */
+export function canTransition(from: AliasStatus, to: AliasStatus): boolean {
+  if (from === to) return true;
+  if (from === 'revoked') return false;
+  if (to === 'revoked') return true;
+  return (from === 'active' && to === 'paused') || (from === 'paused' && to === 'active');
+}
+
+/** Extract the lowercased domain portion of an email address, or null if malformed. */
+export function extractEmailDomain(email: string): string | null {
+  const at = email.lastIndexOf('@');
+  if (at <= 0 || at === email.length - 1) return null;
+  return email.slice(at + 1).trim().toLowerCase() || null;
+}
+
+/** Strip or replace RFC 5322 control / CR / LF characters in email header values. */
+export function sanitizeHeaderValue(value: string, mode: 'space' | 'strip' = 'space'): string {
+  return mode === 'strip'
+    ? value.replace(/[\r\n\u0000-\u001f\u007f]/g, '').trim()
+    : value.replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ').trim();
 }
 
 /** Read and validate a deploy-time custom app domain from Worker vars. */

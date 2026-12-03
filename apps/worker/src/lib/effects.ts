@@ -85,7 +85,7 @@ export async function provisionIdentity(
   input: {
     buildAttempt: (attempt: number, lastConflict: 'alias_taken' | 'identity_exists' | null) => ProvisionIdentityAttempt;
     retryOnIdentityExists?: boolean;
-    audit?: { actor: string; ip: string; detail?: Record<string, unknown> };
+    audit?: { actor: string; ip: string | null; detail?: Record<string, unknown> };
   },
 ): Promise<IdentityDTO> {
   let lastConflict: 'alias_taken' | 'identity_exists' | null = null;
@@ -94,7 +94,10 @@ export async function provisionIdentity(
     try {
       const created = await doJson<IdentityDTO>(getAccountStub(env), '/identities', {
         method: 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...payload,
+          ...(input.audit ? { audit: input.audit } : {}),
+        }),
       });
       try {
         await doJson(getIdentityStub(env, created.id), '/init', {
@@ -106,18 +109,6 @@ export async function provisionIdentity(
           method: 'DELETE',
         }).catch(() => undefined);
         throw error;
-      }
-      if (input.audit) {
-        await recordAudit(env, {
-          event: 'identity.created',
-          actor: input.audit.actor,
-          detail: {
-            origin: created.origin,
-            alias: created.alias,
-            ...input.audit.detail,
-          },
-          ip: input.audit.ip,
-        });
       }
       await broadcastRealtime(env, { type: 'identity.updated', identity: created });
       return created;

@@ -34,6 +34,11 @@ export async function resolveSecretBinding(binding: SecretBinding): Promise<stri
   return null;
 }
 
+export function isNonProdEnv(env: Pick<Env, 'ENVIRONMENT'>): boolean {
+  const envMode = (env.ENVIRONMENT ?? 'production').toLowerCase();
+  return envMode === 'test' || envMode === 'development';
+}
+
 /**
  * Resolve `env.GATEWAY_KEK` (string secret, Cloudflare Secrets Store binding, or unset)
  * and enforce fail-closed validation (non-empty for explicit Secrets Store bindings,
@@ -47,8 +52,7 @@ export async function resolveGatewayKekSecret(
   if (isStoreBinding && !configured) {
     throw new Error('GATEWAY_KEK Cloudflare Secrets Store binding returned an empty value.');
   }
-  const envMode = (env.ENVIRONMENT ?? 'production').toLowerCase();
-  const isNonProd = envMode === 'test' || envMode === 'development';
+  const isNonProd = isNonProdEnv(env);
   if (!isNonProd && configured && configured.length < 32) {
     throw new Error(
       'GATEWAY_KEK Cloudflare Worker secret or Secrets Store binding must be at least 32 characters.',

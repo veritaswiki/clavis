@@ -37,7 +37,7 @@ export class GatewayDO extends DurableObject<Env> {
     super(ctx, env);
     this.sql = new DoSql(ctx.storage.sql);
     this.initSchema();
-    this.secrets = new SecretBox(this.sql, env);
+    this.secrets = new SecretBox(this.sql, env, ctx.storage);
     this.quotas = new QuotasAuditStore(this.sql);
     this.inventory = new GatewayInventory(this.sql, this.secrets);
     this.authorizer = new CustodyAuthorizer(this.sql, this.secrets, this.quotas);
@@ -286,7 +286,6 @@ export class GatewayDO extends DurableObject<Env> {
     const credMatch = path.match(/^\/credentials\/([^/]+)$/);
     if (credMatch) {
       const id = decodeURIComponent(credMatch[1]);
-      if (method === 'GET') return this.inventory.getCredential(id);
       if (method === 'PATCH') return this.inventory.updateCredential(id, await request.json());
       if (method === 'DELETE') return this.inventory.deleteCredential(id);
     }
@@ -323,7 +322,7 @@ export class GatewayDO extends DurableObject<Env> {
 
     // 4-Step Pipeline Authorize + Unwrap & Execution Recording
     if (path === '/authorize' && method === 'POST') return this.authorizer.authorizeAndUnwrap(await request.json());
-    if (path === '/owner-probe' && method === 'POST') return this.authorizer.ownerProbeUnwrap(await request.json());
+    if (path === '/owner-unwrap' && method === 'POST') return this.authorizer.ownerUnwrap(await request.json());
     if (path === '/record-execution' && method === 'POST') {
       return this.authorizer.recordExecution(await request.json());
     }

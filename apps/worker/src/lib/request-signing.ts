@@ -9,6 +9,7 @@ import {
   type HmacKeyEncoding,
   type HmacTimestampFormat,
 } from '@clavis/shared';
+import { bodyToBytes, hmacBytes, sha256HexBytes } from './crypto';
 
 /**
  * Pure WebCrypto Edge Request Signing (`hmac-sha256`, `hmac-sha512`, `aws-sigv4`).
@@ -213,39 +214,10 @@ function formatHmacTimestamp(date: Date, format: HmacTimestampFormat = 'unix-sec
   return String(Math.floor(date.getTime() / 1000));
 }
 
-function bodyToBytes(body: string | Uint8Array | null | undefined): Uint8Array<ArrayBuffer> {
-  if (body === null || body === undefined) return new Uint8Array(new ArrayBuffer(0));
-  if (typeof body === 'string') return utf8(body);
-  const copy = new Uint8Array(new ArrayBuffer(body.byteLength));
-  copy.set(body);
-  return copy;
-}
-
 function bodyToUtf8String(body: string | Uint8Array | null | undefined): string {
   if (body === null || body === undefined) return '';
   if (typeof body === 'string') return body;
   return new TextDecoder().decode(body);
-}
-
-async function hmacBytes(
-  algorithm: 'SHA-256' | 'SHA-512',
-  keyBytes: Uint8Array<ArrayBuffer>,
-  message: Uint8Array<ArrayBuffer>,
-): Promise<Uint8Array<ArrayBuffer>> {
-  const cryptoKey = await crypto.subtle.importKey(
-    'raw',
-    keyBytes,
-    { name: 'HMAC', hash: { name: algorithm } },
-    false,
-    ['sign'],
-  );
-  const sig = await crypto.subtle.sign('HMAC', cryptoKey, message);
-  return new Uint8Array(sig);
-}
-
-async function sha256HexBytes(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return bytesToHex(new Uint8Array(digest));
 }
 
 /**

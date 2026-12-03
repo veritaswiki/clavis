@@ -7,7 +7,7 @@ import {
   type TraceSenderDTO,
 } from '@clavis/shared';
 import type { AppEnv } from '../env';
-import { getAccountStub, getIdentityStub, requireIdentity } from '../lib/account';
+import { getAccountStub, getIdentityStub, requestIp, requireIdentity } from '../lib/account';
 import { doJson } from '../lib/do';
 import { resolveEffectiveMailDomain } from '../lib/domain';
 import { broadcastRealtime, provisionIdentity } from '../lib/effects';
@@ -55,9 +55,12 @@ identities.post('/', async (c) => {
     });
   }
 
+  const auth = c.get('auth');
+  const actor = auth.scope === 'extension' ? `extension:${auth.tokenId}` : 'owner';
   const id = crypto.randomUUID();
   const label = body.label?.trim() || site.registrableDomain;
   const created = await provisionIdentity(c.env, {
+    audit: { actor, ip: requestIp(c) },
     buildAttempt: () => {
       const localPart = generateAliasLocalPart(site.site);
       return {
@@ -99,9 +102,11 @@ identities.patch('/:id', async (c) => {
     throw new ApiError(400, 'invalid_request', 'Provide a status or label');
   }
 
+  const auth = c.get('auth');
+  const actor = auth.scope === 'extension' ? `extension:${auth.tokenId}` : 'owner';
   const registry = await doJson<IdentityDTO>(getAccountStub(c.env), `/identities/${encodeURIComponent(id)}`, {
     method: 'PATCH',
-    body: JSON.stringify({ status: body.status, label: body.label }),
+    body: JSON.stringify({ status: body.status, label: body.label, actor, ip: requestIp(c) }),
   });
   let updated = registry;
   try {

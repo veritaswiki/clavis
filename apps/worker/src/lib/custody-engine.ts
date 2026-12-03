@@ -14,15 +14,14 @@ import type { AgentPrincipal } from '../durable/gateway';
 import { getGatewayStub } from './account';
 import { doJson } from './do';
 import { broadcastRealtime } from './effects';
+import { fetchWithTimeout } from './fetch';
 import { extractBearerToken } from './http';
 import { futureIso } from './ids';
 import {
-  applyAuthInjection,
   collectDerivedSecretsToScrub,
   prepareOutboundRequestAuth,
 } from './request-signing';
-
-export { applyAuthInjection };
+import { isNonProdEnv } from './secret-env';
 
 /**
  * Edge Custody Execution Engine ("No Keys in the AI").
@@ -142,7 +141,7 @@ async function runUpstreamProbe(
       secretValue,
       allowLocalhostHttp,
     });
-    const resp = await fetch(reqUrl.toString(), {
+    const resp = await fetchWithTimeout(reqUrl.toString(), {
       method: 'GET',
       headers: outHeaders,
       redirect: 'manual',
@@ -200,7 +199,7 @@ export async function executeCustodyHttp(
     body: input.body ?? null,
     actionSummary,
   });
-  const allowLocalhostHttp = env.ENVIRONMENT === 'test' || env.ENVIRONMENT === 'development';
+  const allowLocalhostHttp = isNonProdEnv(env);
 
   // Step 1: Atomically check connection, ownership, method/SSRF, semantic tier, approval & daily quota
   const authz = await doJson<AuthorizeResponse>(getGatewayStub(env), '/authorize', {
@@ -289,7 +288,6 @@ export async function executeCustodyHttp(
           httpStatus,
           costEstimateUsd,
           latencyMs: Date.now() - startedAt,
-          countQuota: false,
         }),
       },
     );
@@ -332,7 +330,7 @@ export async function executeCustodyHttp(
 
   let upstreamResponse: Response;
   try {
-    upstreamResponse = await fetch(upstreamUrl.toString(), {
+    upstreamResponse = await fetchWithTimeout(upstreamUrl.toString(), {
       method,
       headers: outHeaders,
       body: outboundBody,
@@ -370,7 +368,6 @@ export async function executeCustodyHttp(
         httpStatus: upstreamResponse.status,
         costEstimateUsd: input.costEstimateUsd ?? 0,
         latencyMs,
-        countQuota: true,
       }),
     },
   );
@@ -410,7 +407,7 @@ export async function executeCustodyProbe(
   input: { credentialId?: string; service?: string; url?: string },
 ): Promise<{ status: number; probe?: GatewayProbeResultDTO; error?: string; auditId?: string }> {
   const startedAt = Date.now();
-  const allowLocalhostHttp = env.ENVIRONMENT === 'test' || env.ENVIRONMENT === 'development';
+  const allowLocalhostHttp = isNonProdEnv(env);
   // M3: Pass targetUrl into /authorize so SSRF/whitelist validation runs (and audits refusals) before unwrapping
   const authz = await doJson<AuthorizeResponse>(getGatewayStub(env), '/authorize', {
     method: 'POST',
@@ -467,7 +464,6 @@ export async function executeCustodyProbe(
       httpStatus: outcome.httpStatus,
       costEstimateUsd: 0,
       latencyMs,
-      countQuota: true,
     }),
   });
 
@@ -500,7 +496,7 @@ export async function executeOwnerProbe(
   | { ok: false; status: number; error: string; auditId?: string }
 > {
   const startedAt = Date.now();
-  const allowLocalhostHttp = env.ENVIRONMENT === 'test' || env.ENVIRONMENT === 'development';
+  const allowLocalhostHttp = isNonProdEnv(env);
   const prep = await doJson<{
     authorized: boolean;
     status?: number;
@@ -510,9 +506,15 @@ export async function executeOwnerProbe(
     secretValue?: string;
     targetUrl?: string;
     targetHost?: string;
-  }>(getGatewayStub(env), '/owner-probe', {
+  }>(getGatewayStub(env), '/owner-unwrap', {
     method: 'POST',
-    body: JSON.stringify({ credentialId, url: probeUrl, allowLocalhostHttp }),
+    body: JSON.stringify({
+      credentialId,
+      toolName: 'credential.probe',
+      httpMethod: 'GET',
+      url: probeUrl,
+      allowLocalhostHttp,
+    }),
   });
   if (!prep.authorized || !prep.credential || !prep.secretValue || !prep.targetUrl || !prep.targetHost) {
     return {
@@ -556,7 +558,6 @@ export async function executeOwnerProbe(
       httpStatus: outcome.httpStatus,
       costEstimateUsd: 0,
       latencyMs,
-      countQuota: false,
     }),
   });
 

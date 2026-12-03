@@ -1,10 +1,16 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { SESSION_TTL_SECONDS, type SessionDTO, type SetupStateDTO } from '@clavis/shared';
+import {
+  normalizeMailDomain,
+  SESSION_TTL_SECONDS,
+  type SessionDTO,
+  type SetupStateDTO,
+} from '@clavis/shared';
 import type { AppEnv } from '../env';
 import { getAccountStub, getVaultStub } from '../lib/account';
 import { getAccountState } from '../lib/setup-state';
 import { doJson } from '../lib/do';
+import { recordAudit } from '../lib/effects';
 import { ApiError, setSessionCookie } from '../lib/http';
 import { parseJson } from '../lib/validate';
 import {
@@ -13,7 +19,7 @@ import {
   assertValidVaultBlob,
   assertValidVaultKdf,
 } from '../lib/vault-validation';
-import { normalizeEmailDomain, resolveEnvCustomDomain } from '../lib/domain';
+import { resolveEnvCustomDomain } from '../lib/domain';
 import { checkCloudflareEmailRouting } from '../email/dns';
 import { sendWelcomeHandoverEmail, type WelcomeEmailResult } from '../email/welcome';
 import { requireAuth, requireWeb } from '../middleware';
@@ -40,7 +46,7 @@ const DomainSchema = z.object({
 });
 
 setup.get('/status', async (c) => {
-  const setupState = await getAccountState(c.env, c.req.url);
+  const { setup: setupState } = await getAccountState(c.env, c.req.url);
   return c.json({ setup: setupState satisfies SetupStateDTO });
 });
 
@@ -50,7 +56,7 @@ setup.post('/', async (c) => {
   // Pre-validate optional bundled domain & vault payloads before creating owner
   let normalizedDomain: string | null = null;
   if (body.domain !== undefined) {
-    normalizedDomain = normalizeEmailDomain(body.domain);
+    normalizedDomain = normalizeMailDomain(body.domain);
     if (!normalizedDomain) {
       throw new ApiError(400, 'invalid_domain', 'Enter a valid domain you control');
     }
@@ -161,7 +167,7 @@ setup.post('/', async (c) => {
     });
   }
 
-  const setupState = await getAccountState(c.env, c.req.url);
+  const { setup: setupState } = await getAccountState(c.env, c.req.url);
 
   let welcomeEmail: WelcomeEmailResult | undefined;
   if (body.notifyEmail) {
@@ -189,20 +195,17 @@ setup.post('/', async (c) => {
         vaultInitialized: Boolean(body.vault),
       });
     }
-    await doJson(getAccountStub(c.env), '/audit', {
-      method: 'POST',
-      body: JSON.stringify({
-        event: welcomeEmail.sent ? 'setup.welcome_email_sent' : 'setup.welcome_email_failed',
-        actor: 'owner',
-        detail: {
-          to: welcomeEmail.to,
-          from: welcomeEmail.from,
-          sent: welcomeEmail.sent,
-          ...(welcomeEmail.error ? { error: welcomeEmail.error.slice(0, 200) } : {}),
-        },
-        ip: null,
-      }),
-    }).catch(() => undefined);
+    await recordAudit(c.env, {
+      event: welcomeEmail.sent ? 'setup.welcome_email_sent' : 'setup.welcome_email_failed',
+      actor: 'owner',
+      detail: {
+        to: welcomeEmail.to,
+        from: welcomeEmail.from,
+        sent: welcomeEmail.sent,
+        ...(welcomeEmail.error ? { error: welcomeEmail.error.slice(0, 200) } : {}),
+      },
+      ip: null,
+    });
   }
 
   return c.json(
@@ -220,20 +223,20 @@ setup.post('/', async (c) => {
 
 setup.post('/domain', requireAuth, requireWeb, async (c) => {
   const body = await parseJson(c, DomainSchema);
-  const domain = normalizeEmailDomain(body.domain);
+  const domain = normalizeMailDomain(body.domain);
   if (!domain) throw new ApiError(400, 'invalid_domain', 'Enter a valid domain you control');
   const mx = await checkCloudflareEmailRouting(domain);
   await doJson<SetupStateDTO>(getAccountStub(c.env), '/domain', {
     method: 'POST',
     body: JSON.stringify({ domain, mxOk: mx.cloudflare }),
   });
-  const setupState = await getAccountState(c.env, c.req.url);
+  const { setup: setupState } = await getAccountState(c.env, c.req.url);
   return c.json({ setup: setupState, mx });
 });
 
 setup.post('/verify-domain', requireAuth, requireWeb, async (c) => {
   const body = await parseJson(c, DomainSchema);
-  const domain = normalizeEmailDomain(body.domain);
+  const domain = normalizeMailDomain(body.domain);
   if (!domain) throw new ApiError(400, 'invalid_domain', 'Enter a valid domain you control');
   return c.json({ mx: await checkCloudflareEmailRouting(domain) });
 });
@@ -259,7 +262,7 @@ setup.post('/vault', requireAuth, requireWeb, async (c) => {
       seedIfMissing: true,
     }),
   });
-  const setupState = await getAccountState(c.env, c.req.url);
+  const { setup: setupState } = await getAccountState(c.env, c.req.url);
   return c.json({ setup: setupState });
 });
 
@@ -267,7 +270,7 @@ setup.post('/complete', requireAuth, requireWeb, async (c) => {
   await doJson<SetupStateDTO>(getAccountStub(c.env), '/setup/complete', {
     method: 'POST',
   });
-  const setupState = await getAccountState(c.env, c.req.url);
+  const { setup: setupState } = await getAccountState(c.env, c.req.url);
   return c.json({ setup: setupState });
 });
 

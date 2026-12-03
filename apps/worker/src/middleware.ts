@@ -1,18 +1,11 @@
 import { getCookie } from 'hono/cookie';
 import type { Context, MiddlewareHandler } from 'hono';
 import { API_PREFIX, SESSION_COOKIE } from '@clavis/shared';
+import type { SessionValidation } from './durable/account/types';
 import type { AppEnv, AuthContext } from './env';
 import { getAccountStub } from './lib/account';
 import { doJson } from './lib/do';
 import { apiError, extractBearerToken, forbidden, unauthorized } from './lib/http';
-
-interface ValidationResult {
-  valid: boolean;
-  kind?: 'web' | 'extension';
-  scope?: 'web' | 'extension';
-  tokenId?: string;
-  label?: string | null;
-}
 
 const WEB_CSP = [
   "default-src 'self'",
@@ -135,7 +128,7 @@ export async function resolveAuth(c: Context<AppEnv>): Promise<AuthContext | nul
   const token = bearer || cookie;
   if (!token) return null;
 
-  const result = await doJson<ValidationResult>(getAccountStub(c.env), '/sessions/validate', {
+  const result = await doJson<SessionValidation>(getAccountStub(c.env), '/sessions/validate', {
     method: 'POST',
     body: JSON.stringify({ token }),
   });

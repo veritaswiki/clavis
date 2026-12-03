@@ -13,6 +13,7 @@ import { safeJsonParse } from '../../lib/http';
 import {
   futureIso,
   generatePairingCode,
+  normalizeEmail,
   normalizePairingCode,
   nowIso,
   randomToken,
@@ -21,7 +22,6 @@ import {
 import { burnPasswordCheck, hashPassword, verifyPassword } from '../../lib/owner-auth';
 import {
   getMeta,
-  normalizeEmail,
   recordAudit,
   sanitizeLabel,
   SESSION_LIMIT,
@@ -96,7 +96,6 @@ export async function setupOwner(
         now,
         expiresAt,
       );
-      setMeta(store, 'owner_created_at', now);
       recordAudit(store, 'setup.owner_created', 'owner', { email }, null);
     });
   } catch (error) {
@@ -140,7 +139,6 @@ export function setVaultKey(
     JSON.stringify(body.check),
     now,
   );
-  setMeta(store, 'vault_configured_at', now);
   recordAudit(store, 'setup.vault_configured', 'owner', { kdf: body.kdf.name }, null);
   return internalJson(getAccountStateSnapshot(store));
 }

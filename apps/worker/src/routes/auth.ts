@@ -42,19 +42,15 @@ const ChangePasswordSchema = z.object({
 });
 
 auth.get('/session', optionalAuth, async (c) => {
-  const setup = await getAccountState(c.env, c.req.url);
+  const { raw, setup } = await getAccountState(c.env, c.req.url);
   const current = c.get('auth');
   if (!current) {
     if (getCookie(c, SESSION_COOKIE)) clearSessionCookie(c);
     return c.json({ authenticated: false, owner: null, setup } satisfies SessionDTO);
   }
-  const state = await doJson<{ email: string | null; ownerId?: string | null }>(
-    getAccountStub(c.env),
-    '/state',
-  );
   return c.json({
     authenticated: true,
-    owner: { id: state.ownerId ?? undefined, email: state.email ?? '' },
+    owner: { id: raw.ownerId ?? undefined, email: raw.email ?? '' },
     setup,
   } satisfies SessionDTO);
 });
@@ -75,7 +71,7 @@ auth.post('/login', async (c) => {
     },
   );
   setSessionCookie(c, result.token, SESSION_TTL_SECONDS);
-  const setup = await getAccountState(c.env, c.req.url);
+  const { setup } = await getAccountState(c.env, c.req.url);
   return c.json({
     session: {
       authenticated: true,
@@ -90,7 +86,7 @@ auth.get('/passkey/options', async (c) => {
     method: 'POST',
     body: JSON.stringify({ ip: requestIp(c) }),
   });
-  const setup = await getAccountState(c.env, c.req.url);
+  const { setup } = await getAccountState(c.env, c.req.url);
   if (!setup.ownerCreated) {
     return c.json({ enabled: false } satisfies PasskeyLoginOptionsDTO);
   }
@@ -168,7 +164,7 @@ auth.post('/passkey/login', async (c) => {
     },
   );
   setSessionCookie(c, result.token, SESSION_TTL_SECONDS);
-  const setup = await getAccountState(c.env, c.req.url);
+  const { setup } = await getAccountState(c.env, c.req.url);
   return c.json({
     session: {
       authenticated: true,

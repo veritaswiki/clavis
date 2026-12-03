@@ -7,6 +7,7 @@ import {
 } from '@clavis/shared';
 import { internalError, internalJson } from '../../lib/do';
 import { isUuid, nowIso } from '../../lib/ids';
+import { bwAttachmentR2Key } from '../../lib/r2-keys';
 import {
   checkCipherPrecondition,
   toCipherDto,
@@ -459,7 +460,7 @@ export class BwStoreService {
     }
     const id = typeof body.id === 'string' && isUuid(body.id) ? body.id : crypto.randomUUID();
     const size = typeof body.size === 'number' && body.size >= 0 ? Math.trunc(body.size) : 0;
-    const r2Key = typeof body.r2Key === 'string' ? body.r2Key : `bw-attachments/${cipherId}/${id}`;
+    const r2Key = typeof body.r2Key === 'string' ? body.r2Key : bwAttachmentR2Key(cipherId, id);
     const now = nowIso();
     let rev = 0;
     this.db.transaction(() => {

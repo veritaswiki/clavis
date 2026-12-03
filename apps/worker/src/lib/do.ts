@@ -1,5 +1,7 @@
 export type Binding = string | number | null;
 
+const DO_INTERNAL_ORIGIN = 'https://clavis.internal';
+
 export class DOError extends Error {
   readonly status: number;
   readonly code: string;
@@ -14,6 +16,22 @@ export class DOError extends Error {
   }
 }
 
+export async function doRawFetch(
+  stub: DurableObjectStub,
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  return stub.fetch(`${DO_INTERNAL_ORIGIN}${path}`, init);
+}
+
+export async function doUpgrade(
+  stub: DurableObjectStub,
+  path: string,
+  headers: HeadersInit,
+): Promise<Response> {
+  return stub.fetch(new Request(`${DO_INTERNAL_ORIGIN}${path}`, { headers }));
+}
+
 export async function doJson<T>(
   stub: DurableObjectStub,
   path: string,
@@ -23,7 +41,7 @@ export async function doJson<T>(
   if (init.body !== undefined && !headers.has('content-type')) {
     headers.set('content-type', 'application/json');
   }
-  const response = await stub.fetch(`https://clavis.internal${path}`, { ...init, headers });
+  const response = await doRawFetch(stub, path, { ...init, headers });
   const body = (await response.json().catch(() => null)) as
     | { error?: Record<string, unknown> }
     | null;
@@ -45,6 +63,58 @@ export async function doJson<T>(
     throw new DOError(response.status, code, message, details);
   }
   return body as T;
+}
+
+export async function doPost<T = unknown>(
+  stub: DurableObjectStub,
+  path: string,
+  body?: unknown,
+  init: Omit<RequestInit, 'method' | 'body'> = {},
+): Promise<T> {
+  return doJson<T>(stub, path, {
+    ...init,
+    method: 'POST',
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+}
+
+export async function doPut<T = unknown>(
+  stub: DurableObjectStub,
+  path: string,
+  body?: unknown,
+  init: Omit<RequestInit, 'method' | 'body'> = {},
+): Promise<T> {
+  return doJson<T>(stub, path, {
+    ...init,
+    method: 'PUT',
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+}
+
+export async function doPatch<T = unknown>(
+  stub: DurableObjectStub,
+  path: string,
+  body?: unknown,
+  init: Omit<RequestInit, 'method' | 'body'> = {},
+): Promise<T> {
+  return doJson<T>(stub, path, {
+    ...init,
+    method: 'PATCH',
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+}
+
+export async function doDelete<T = unknown>(
+  stub: DurableObjectStub,
+  path: string,
+  body?: unknown,
+  init: Omit<RequestInit, 'method' | 'body'> = {},
+): Promise<T> {
+  return doJson<T>(stub, path, {
+    ...init,
+    method: 'DELETE',
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
 }
 
 export function internalJson(data: unknown, status = 200): Response {

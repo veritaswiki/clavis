@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { normalizeMailDomain } from '@clavis/shared';
 import {
   CLOUDFLARE_SENDING_DKIM_SELECTOR,
   checkCloudflareEmailRouting,
   checkCloudflareEmailSendingDkim,
 } from '../src/email/dns';
-import { normalizeEmailDomain } from '../src/lib/domain';
 
 describe('Cloudflare Email Routing MX check', () => {
   it('accepts route*.mx.cloudflare.net records', async () => {
@@ -157,15 +157,15 @@ describe('Cloudflare Email Sending DKIM check (cf-bounce._domainkey)', () => {
 
 describe('email domain normalization', () => {
   it('accepts registrable and subdomains', () => {
-    expect(normalizeEmailDomain('Example.COM.')).toBe('example.com');
-    expect(normalizeEmailDomain('mail.example.com')).toBe('mail.example.com');
+    expect(normalizeMailDomain('Example.COM.')).toBe('example.com');
+    expect(normalizeMailDomain('mail.example.com')).toBe('mail.example.com');
   });
 
   it('rejects IPs, localhost, public suffixes, and malformed labels', () => {
-    expect(normalizeEmailDomain('127.0.0.1')).toBeNull();
-    expect(normalizeEmailDomain('localhost')).toBeNull();
-    expect(normalizeEmailDomain('com')).toBeNull();
-    expect(normalizeEmailDomain('-bad.example.com')).toBeNull();
-    expect(normalizeEmailDomain('exa mple.com')).toBeNull();
+    expect(normalizeMailDomain('127.0.0.1')).toBeNull();
+    expect(normalizeMailDomain('localhost')).toBeNull();
+    expect(normalizeMailDomain('com')).toBeNull();
+    expect(normalizeMailDomain('-bad.example.com')).toBeNull();
+    expect(normalizeMailDomain('exa mple.com')).toBeNull();
   });
 });

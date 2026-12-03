@@ -15,7 +15,7 @@ import type { AuthorizeResponse } from './custody-engine';
 import { DOError, doJson } from './do';
 import { broadcastRealtime } from './effects';
 import { createMailDraftSchema } from './gateway-schemas';
-import { futureIso } from './ids';
+import { futureIso, isUuid } from './ids';
 import { deleteIdentityMail, setIdentityMailArchived } from './mail-ops';
 
 /**
@@ -23,7 +23,6 @@ import { deleteIdentityMail, setIdentityMailArchived } from './mail-ops';
  * and controlled JIT environment-variable leasing (`jit.lease`).
  */
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAIL_MANAGE_ACTIONS = new Set<MailManageAction>([
   'mark_read',
   'archive',
@@ -57,10 +56,10 @@ export async function executeCustodyMail(
   },
 ): Promise<{ status: number; data?: unknown; error?: string; auditId?: string; stoppedForToday?: boolean }> {
   const startedAt = Date.now();
-  if (input.identityId && !UUID_RE.test(input.identityId)) {
+  if (input.identityId && !isUuid(input.identityId)) {
     return { status: 400, error: 'identityId must be a valid UUID' };
   }
-  if (input.messageId && !UUID_RE.test(input.messageId)) {
+  if (input.messageId && !isUuid(input.messageId)) {
     return { status: 400, error: 'messageId must be a valid UUID' };
   }
   if (input.toolName === 'mail.draft') {
@@ -144,7 +143,6 @@ export async function executeCustodyMail(
             httpStatus: 404,
             costEstimateUsd: 0,
             latencyMs: Date.now() - startedAt,
-            countQuota: false,
           }),
         });
         return { status: 404, error: 'Mail identity not found', auditId: rec.auditId };
@@ -216,7 +214,7 @@ export async function executeCustodyMail(
         `/identities/${encodeURIComponent(identityId)}`,
         {
           method: 'PATCH',
-          body: JSON.stringify({ status: nextStatus }),
+          body: JSON.stringify({ status: nextStatus, actor, ip: null }),
         },
       );
       await doJson(getIdentityStub(env, identityId), '/identity', {
@@ -246,7 +244,6 @@ export async function executeCustodyMail(
         httpStatus: 200,
         costEstimateUsd: 0,
         latencyMs: Date.now() - startedAt,
-        countQuota: true,
       }),
     },
   );
@@ -339,7 +336,6 @@ export async function executeCustodyJitLease(
       httpStatus: 200,
       costEstimateUsd: 0,
       latencyMs: Date.now() - startedAt,
-      countQuota: true,
     }),
   });
 

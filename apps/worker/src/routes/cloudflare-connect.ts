@@ -41,7 +41,7 @@ const ConnectSchema = z.object({
  * Never persists the user's Cloudflare API token anywhere.
  */
 async function assertSetupOrOwnerWeb(c: Context<AppEnv>): Promise<void> {
-  const setup = await getAccountState(c.env, c.req.url);
+  const { setup } = await getAccountState(c.env, c.req.url);
   if (!setup.ownerCreated) {
     return;
   }

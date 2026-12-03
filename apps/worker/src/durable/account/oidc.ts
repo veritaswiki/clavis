@@ -1,8 +1,8 @@
 import {
   bytesToBase64Url,
+  isLocalhost,
   timingSafeEqual,
   utf8,
-  type OidcAuthorizeContextDTO,
   type OidcClientCreatedDTO,
   type OidcClientDTO,
 } from '@clavis/shared';
@@ -13,11 +13,13 @@ import {
   recordAudit,
   sanitizeLabel,
   type AccountStore,
+  type AuthorizeValidationResult,
   type IdentityRow,
   type OwnerRow,
 } from './types';
 
 export { getOidcJwks };
+export type { AuthorizeValidationResult };
 
 const SUPPORTED_SCOPES = ['openid', 'email', 'profile'] as const;
 const AUTH_CODE_TTL_SECONDS = 60;
@@ -74,16 +76,6 @@ export interface AuthorizeParamsInput {
   codeChallengeMethod?: string | null;
 }
 
-export interface AuthorizeValidationResult {
-  ok: boolean;
-  error?: string;
-  errorDescription?: string;
-  canRedirect?: boolean;
-  redirectUri?: string;
-  state?: string | null;
-  context?: OidcAuthorizeContextDTO;
-}
-
 function validateRedirectUri(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
@@ -95,9 +87,7 @@ function validateRedirectUri(raw: unknown): string | null {
     return null;
   }
   if (parsed.hash || parsed.username || parsed.password) return null;
-  const host = parsed.hostname.toLowerCase();
-  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
-  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopback)) {
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocalhost(parsed.hostname))) {
     return null;
   }
   return trimmed;

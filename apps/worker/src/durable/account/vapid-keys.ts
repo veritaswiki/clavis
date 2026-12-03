@@ -1,12 +1,6 @@
 import { bytesToBase64Url } from '@clavis/shared';
 import { internalJson } from '../../lib/do';
-import {
-  DEFAULT_VAPID_SUBJECT,
-  getVapidConfig,
-  normalizeVapidDomain,
-  normalizeVapidOrigin,
-  type VapidConfig,
-} from '../../lib/webpush';
+import { getVapidConfig, resolveVapidSubject, type VapidConfig } from '../../lib/webpush';
 import { getMeta, setMeta, type AccountStore } from './types';
 
 const VAPID_PUBLIC_META_KEY = 'vapid_public_key_v1';
@@ -22,23 +16,13 @@ export function deriveDefaultVapidSubject(
   store: AccountStore,
   requestOrigin?: string | null,
 ): string {
-  const explicit = store.env.VAPID_SUBJECT?.trim();
-  if (explicit) {
-    return explicit.startsWith('mailto:') || explicit.startsWith('https://')
-      ? explicit
-      : `mailto:${explicit}`;
-  }
-  const mailDomain =
-    normalizeVapidDomain(getMeta(store, 'domain')) || normalizeVapidDomain(store.env.MAIL_DOMAIN);
-  if (mailDomain) return `mailto:noreply@${mailDomain}`;
-  const customDomain =
-    normalizeVapidDomain(getMeta(store, 'custom_domain')) ||
-    normalizeVapidDomain(store.env.APP_DOMAIN) ||
-    normalizeVapidDomain(store.env.CUSTOM_DOMAIN);
-  if (customDomain) return `https://${customDomain}`;
-  const origin = normalizeVapidOrigin(requestOrigin);
-  if (origin) return origin;
-  return DEFAULT_VAPID_SUBJECT;
+  return resolveVapidSubject({
+    env: store.env,
+    storedMailDomain: getMeta(store, 'domain'),
+    storedCustomDomain: getMeta(store, 'custom_domain'),
+    customDomainClearedEnv: getMeta(store, 'custom_domain_cleared_env'),
+    requestOrigin,
+  });
 }
 
 async function resolveOrGenerateManagedVapid(

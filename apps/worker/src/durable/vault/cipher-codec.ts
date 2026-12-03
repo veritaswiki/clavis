@@ -7,6 +7,7 @@ import {
   type VaultBlobDTO,
   type VaultItemDTO,
 } from '@clavis/shared';
+import { internalError } from '../../lib/do';
 import { isUuid } from '../../lib/ids';
 import type {
   AttachmentRow,
@@ -75,18 +76,71 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
-export function normalizeEmail(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const email = value.trim().toLowerCase();
-  if (email.length < 3 || email.length > 254) return null;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
-  return email;
+export interface CompleteIdSetOptions<TInput, TOutput> {
+  existingIds: ReadonlySet<string>;
+  supplied: readonly TInput[];
+  getKey: (entry: TInput) => string | null;
+  parseEntry: (
+    entry: TInput,
+    key: string,
+  ) => { ok: true; value: TOutput } | { ok: false; code?: string; error: string };
+  entityLabel: string;
+  incompleteMessage: string;
+  incompleteUniqueMessage: string;
+  invalidCode: string;
+  invalidMessage: string;
 }
 
-export function clamp(value: unknown, min: number, max: number, fallback: number): number {
-  const n = typeof value === 'number' ? value : Number(value);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, Math.trunc(n)));
+/**
+ * Validate that an atomic migration/rekey batch covers every existing ID exactly once
+ * with zero missing, unknown, or duplicate entries.
+ */
+export function validateCompleteIdSet<TInput, TOutput>(
+  opts: CompleteIdSetOptions<TInput, TOutput>,
+): { ok: true; items: TOutput[] } | { ok: false; response: Response } {
+  if (opts.supplied.length !== opts.existingIds.size) {
+    return {
+      ok: false,
+      response: internalError(409, 'incomplete_migration', opts.incompleteMessage),
+    };
+  }
+  const seen = new Set<string>();
+  const items: TOutput[] = [];
+  for (const entry of opts.supplied) {
+    const key = opts.getKey(entry);
+    if (!key || !opts.existingIds.has(key)) {
+      return {
+        ok: false,
+        response: internalError(400, opts.invalidCode, opts.invalidMessage),
+      };
+    }
+    if (seen.has(key)) {
+      return {
+        ok: false,
+        response: internalError(
+          400,
+          'duplicate_migration_id',
+          `Duplicate ${opts.entityLabel} ID in migration batch: ${key}`,
+        ),
+      };
+    }
+    seen.add(key);
+    const parsed = opts.parseEntry(entry, key);
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        response: internalError(400, parsed.code ?? opts.invalidCode, parsed.error),
+      };
+    }
+    items.push(parsed.value);
+  }
+  if (seen.size !== opts.existingIds.size) {
+    return {
+      ok: false,
+      response: internalError(409, 'incomplete_migration', opts.incompleteUniqueMessage),
+    };
+  }
+  return { ok: true, items };
 }
 
 export function checkCipherPrecondition(

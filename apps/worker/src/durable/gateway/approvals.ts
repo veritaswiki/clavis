@@ -28,8 +28,66 @@ export function expireStaleApprovals(sql: DoSql): void {
   );
 }
 
+interface PasskeyAssertionInput {
+  credentialId: string;
+  authenticatorData: string;
+  clientDataJSON: string;
+  signature: string;
+}
+
 export class ApprovalService {
   constructor(private readonly sql: DoSql) {}
+
+  private async verifyAndAdvancePasskey(input: {
+    assertion: PasskeyAssertionInput;
+    expectedChallenge: string;
+    expectedOrigin?: string;
+    expectedRpId?: string;
+    now: string;
+    unknownStatus: number;
+    unknownMessage: string;
+    failureStatus: number;
+    failureCode: string;
+    failureFallback: string;
+  }): Promise<{ ok: true; cred: WebAuthnRow; signCount: number } | { ok: false; response: Response }> {
+    const waCred = this.sql.one<WebAuthnRow>(
+      'SELECT * FROM webauthn_credentials WHERE credential_id = ?',
+      input.assertion.credentialId,
+    );
+    if (!waCred) {
+      return {
+        ok: false,
+        response: internalError(input.unknownStatus, 'unknown_passkey', input.unknownMessage),
+      };
+    }
+    const check = await verifyWebAuthnAssertion({
+      publicKeySpkiBase64: waCred.public_key_spki,
+      authenticatorDataBase64: input.assertion.authenticatorData,
+      clientDataJsonBase64: input.assertion.clientDataJSON,
+      signatureBase64: input.assertion.signature,
+      expectedChallenge: input.expectedChallenge,
+      expectedOrigin: input.expectedOrigin ?? '',
+      expectedRpId: input.expectedRpId ?? '',
+      previousSignCount: waCred.sign_count,
+    });
+    if (!check.ok) {
+      return {
+        ok: false,
+        response: internalError(
+          input.failureStatus,
+          input.failureCode,
+          check.reason ?? input.failureFallback,
+        ),
+      };
+    }
+    this.sql.exec(
+      'UPDATE webauthn_credentials SET sign_count = ?, last_used_at = ? WHERE id = ?',
+      check.signCount,
+      input.now,
+      waCred.id,
+    );
+    return { ok: true, cred: waCred, signCount: check.signCount };
+  }
 
   issueWebAuthnChallenge(body: unknown): Response {
     const input = (body ?? {}) as { purpose?: 'register' | 'delete' | 'login'; targetId?: string | null };
@@ -120,41 +178,24 @@ export class ApprovalService {
     // Single-use: consume challenge before signature verification
     this.sql.exec('DELETE FROM webauthn_challenges WHERE id = ?', ch.id);
 
-    const waCred = this.sql.one<WebAuthnRow>(
-      'SELECT * FROM webauthn_credentials WHERE credential_id = ?',
-      input.assertion.credentialId,
-    );
-    if (!waCred) {
-      return internalError(401, 'unknown_passkey', 'Passkey is not registered on this instance');
-    }
-    const check = await verifyWebAuthnAssertion({
-      publicKeySpkiBase64: waCred.public_key_spki,
-      authenticatorDataBase64: input.assertion.authenticatorData,
-      clientDataJsonBase64: input.assertion.clientDataJSON,
-      signatureBase64: input.assertion.signature,
+    const verified = await this.verifyAndAdvancePasskey({
+      assertion: input.assertion,
       expectedChallenge: ch.challenge,
-      expectedOrigin: input.expectedOrigin ?? '',
-      expectedRpId: input.expectedRpId ?? '',
-      previousSignCount: waCred.sign_count,
-    });
-    if (!check.ok) {
-      return internalError(
-        401,
-        'passkey_verification_failed',
-        check.reason ?? 'Passkey verification failed',
-      );
-    }
-    this.sql.exec(
-      'UPDATE webauthn_credentials SET sign_count = ?, last_used_at = ? WHERE id = ?',
-      check.signCount,
+      expectedOrigin: input.expectedOrigin,
+      expectedRpId: input.expectedRpId,
       now,
-      waCred.id,
-    );
+      unknownStatus: 401,
+      unknownMessage: 'Passkey is not registered on this instance',
+      failureStatus: 401,
+      failureCode: 'passkey_verification_failed',
+      failureFallback: 'Passkey verification failed',
+    });
+    if (!verified.ok) return verified.response;
     return internalJson({
       ok: true,
-      passkeyId: waCred.id,
-      label: waCred.label,
-      signCount: check.signCount,
+      passkeyId: verified.cred.id,
+      label: verified.cred.label,
+      signCount: verified.signCount,
     });
   }
 
@@ -266,36 +307,19 @@ export class ApprovalService {
       }
       this.sql.exec('DELETE FROM webauthn_challenges WHERE id = ?', ch.id);
 
-      const waCred = this.sql.one<WebAuthnRow>(
-        'SELECT * FROM webauthn_credentials WHERE credential_id = ?',
-        input.assertion.credentialId,
-      );
-      if (!waCred) {
-        return internalError(403, 'unknown_passkey', 'WebAuthn credential is not registered');
-      }
-      const check = await verifyWebAuthnAssertion({
-        publicKeySpkiBase64: waCred.public_key_spki,
-        authenticatorDataBase64: input.assertion.authenticatorData,
-        clientDataJsonBase64: input.assertion.clientDataJSON,
-        signatureBase64: input.assertion.signature,
+      const verified = await this.verifyAndAdvancePasskey({
+        assertion: input.assertion,
         expectedChallenge: ch.challenge,
-        expectedOrigin: input.expectedOrigin ?? '',
-        expectedRpId: input.expectedRpId ?? '',
-        previousSignCount: waCred.sign_count,
-      });
-      if (!check.ok) {
-        return internalError(
-          403,
-          'biometric_verification_failed',
-          check.reason ?? 'Biometric verification failed',
-        );
-      }
-      this.sql.exec(
-        'UPDATE webauthn_credentials SET sign_count = ?, last_used_at = ? WHERE id = ?',
-        check.signCount,
+        expectedOrigin: input.expectedOrigin,
+        expectedRpId: input.expectedRpId,
         now,
-        waCred.id,
-      );
+        unknownStatus: 403,
+        unknownMessage: 'WebAuthn credential is not registered',
+        failureStatus: 403,
+        failureCode: 'biometric_verification_failed',
+        failureFallback: 'Biometric verification failed',
+      });
+      if (!verified.ok) return verified.response;
       authorized = true;
     }
 
@@ -377,37 +401,20 @@ export class ApprovalService {
     let verifiedWithBiometric = false;
 
     if (input.assertion) {
-      const waCred = this.sql.one<WebAuthnRow>(
-        'SELECT * FROM webauthn_credentials WHERE credential_id = ?',
-        input.assertion.credentialId,
-      );
-      if (!waCred) {
-        return internalError(400, 'unknown_passkey', 'WebAuthn credential is not registered');
-      }
-      const check = await verifyWebAuthnAssertion({
-        publicKeySpkiBase64: waCred.public_key_spki,
-        authenticatorDataBase64: input.assertion.authenticatorData,
-        clientDataJsonBase64: input.assertion.clientDataJSON,
-        signatureBase64: input.assertion.signature,
+      const verified = await this.verifyAndAdvancePasskey({
+        assertion: input.assertion,
         expectedChallenge: row.challenge,
-        expectedOrigin: input.expectedOrigin ?? '',
-        expectedRpId: input.expectedRpId ?? '',
-        previousSignCount: waCred.sign_count,
-      });
-      if (!check.ok) {
-        return internalError(
-          403,
-          'biometric_verification_failed',
-          check.reason ?? 'Biometric verification failed',
-        );
-      }
-      verifiedWithBiometric = true;
-      this.sql.exec(
-        'UPDATE webauthn_credentials SET sign_count = ?, last_used_at = ? WHERE id = ?',
-        check.signCount,
+        expectedOrigin: input.expectedOrigin,
+        expectedRpId: input.expectedRpId,
         now,
-        waCred.id,
-      );
+        unknownStatus: 400,
+        unknownMessage: 'WebAuthn credential is not registered',
+        failureStatus: 403,
+        failureCode: 'biometric_verification_failed',
+        failureFallback: 'Biometric verification failed',
+      });
+      if (!verified.ok) return verified.response;
+      verifiedWithBiometric = true;
     } else if (registeredCount > 0) {
       return internalError(
         403,

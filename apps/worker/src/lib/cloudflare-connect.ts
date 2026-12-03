@@ -7,7 +7,10 @@ import {
   type CloudflareWorkerOptionDTO,
   type CloudflareZoneOptionDTO,
 } from '@clavis/shared';
+import { fetchWithTimeout, type FetchLike } from './fetch';
 import { ApiError } from './http';
+
+export type { FetchLike };
 
 const CF_API_BASE = 'https://api.cloudflare.com/client/v4';
 const CF_ID_RE = /^[0-9a-f]{32}$/i;
@@ -29,8 +32,6 @@ interface CfFetchResult<T> {
   errorText: string;
   errorCodes: number[];
 }
-
-export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 function scrubToken(text: string, token: string): string {
   if (!token) return text;
@@ -81,11 +82,12 @@ async function cfRequest<T>(
 
   let res: Response;
   try {
-    res = await fetchImpl(`${CF_API_BASE}${path}`, {
+    res = await fetchWithTimeout(`${CF_API_BASE}${path}`, {
       method: init.method ?? 'GET',
       headers,
       body,
-      signal: AbortSignal.timeout(12_000),
+      timeoutMs: 12_000,
+      fetchImpl,
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Network error reaching Cloudflare API';

@@ -38,22 +38,56 @@ export class CustodyAuthorizer {
   ) {}
 
   /**
-   * Owner-initiated plaintext-free probe path (M1): bypasses AI ownership/tier/quota
-   * gates so the owner can probe Human-Only and agent-assigned keys, while preserving
-   * strict anti-SSRF validation and audit logging.
+   * Owner-initiated credential unwrap path (`credential.probe` or `mail.send`):
+   * bypasses AI ownership/tier/quota gates so the owner can probe Human-Only keys
+   * or send mail drafts via BYO providers, while enforcing active credential status,
+   * strict anti-SSRF validation, and accurate tool-attributed audit logging.
    */
-  async ownerProbeUnwrap(body: unknown): Promise<Response> {
+  async ownerUnwrap(body: unknown): Promise<Response> {
     const input = body as {
       credentialId: string;
+      toolName?: 'credential.probe' | 'mail.send';
+      httpMethod?: string;
       url?: string;
       allowLocalhostHttp?: boolean;
     };
+    const toolName = input.toolName === 'mail.send' ? 'mail.send' : 'credential.probe';
+    const httpMethod =
+      typeof input.httpMethod === 'string' && input.httpMethod.trim()
+        ? input.httpMethod.trim().toUpperCase()
+        : toolName === 'mail.send'
+          ? 'POST'
+          : 'GET';
     const cred = this.sql.one<CredentialRow>(
       'SELECT * FROM service_credentials WHERE id = ?',
       input.credentialId,
     );
     if (!cred) {
       return internalError(404, 'credential_not_found', 'Service credential not found');
+    }
+    const refuseOwner = (reason: string, actionSummary: string): Response => {
+      const auditId = this.quotas.insertAudit({
+        outcome: 'refused',
+        refusalReason: reason,
+        agentId: 'owner-console',
+        agentName: 'Owner Console',
+        credentialId: cred.id,
+        service: cred.service,
+        toolName,
+        actionSummary,
+        targetHost: null,
+        httpMethod,
+        httpStatus: 403,
+        costEstimateUsd: 0,
+        latencyMs: 0,
+      });
+      return internalJson({ authorized: false, status: 403, error: reason, auditId });
+    };
+    if (cred.status !== 'active') {
+      return refuseOwner(
+        `Credential "${cred.label}" is ${cred.status}`,
+        `Owner ${toolName} blocked (credential ${cred.status})`,
+      );
     }
     const allowedDomains = JSON.parse(cred.allowed_domains_json) as string[];
     const targetUrl =
@@ -62,27 +96,7 @@ export class CustodyAuthorizer {
       allowLocalhostHttp: input.allowLocalhostHttp,
     });
     if (!targetCheck.ok) {
-      const auditId = this.quotas.insertAudit({
-        outcome: 'refused',
-        refusalReason: targetCheck.reason,
-        agentId: 'owner-console',
-        agentName: 'Owner Console',
-        credentialId: cred.id,
-        service: cred.service,
-        toolName: 'credential.probe',
-        actionSummary: `Owner probe blocked (${targetUrl})`,
-        targetHost: null,
-        httpMethod: 'GET',
-        httpStatus: 403,
-        costEstimateUsd: 0,
-        latencyMs: 0,
-      });
-      return internalJson({
-        authorized: false,
-        status: 403,
-        error: targetCheck.reason,
-        auditId,
-      });
+      return refuseOwner(targetCheck.reason, `Owner ${toolName} blocked (${targetUrl})`);
     }
     const secretValue = await this.secrets.decryptSecret(cred);
     this.sql.exec('UPDATE service_credentials SET last_used_at = ? WHERE id = ?', nowIso(), cred.id);
@@ -555,7 +569,6 @@ export class CustodyAuthorizer {
       httpStatus: number | null;
       costEstimateUsd: number;
       latencyMs: number;
-      countQuota?: boolean;
     };
 
     const today = todayUtc();

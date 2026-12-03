@@ -5,13 +5,17 @@ import {
   isIpAddress,
   isPrivateOrReservedHost,
   matchesDomainWhitelist,
+  normalizeMailDomain,
   randomBytes,
   utf8,
   type PushTestResultDTO,
 } from '@clavis/shared';
 import type { Env } from '../env';
 import { getAccountStub } from './account';
+import { hmacSha256, toByteView } from './crypto';
 import { doJson } from './do';
+import { resolveEffectiveCustomDomain } from './domain';
+import { fetchWithTimeout } from './fetch';
 
 export interface StoredPushSubscription {
   id: string;
@@ -98,14 +102,11 @@ export function validatePushEndpoint(
 
 export const DEFAULT_VAPID_SUBJECT = 'https://clavis.example';
 
-const RESERVED_VAPID_SUFFIXES = ['.local', '.localhost', '.internal', '.lan', '.home.arpa'];
-
 export function normalizeVapidDomain(raw: string | null | undefined): string | null {
   const value = raw?.trim().toLowerCase().replace(/\.$/, '') ?? '';
   if (!value || !value.includes('.') || /[/?#:@\s]/.test(value)) return null;
-  if (value === 'localhost' || /^\d{1,3}(\.\d{1,3}){3}$/.test(value)) return null;
-  if (RESERVED_VAPID_SUFFIXES.some((suffix) => value.endsWith(suffix))) return null;
-  return value;
+  if (isIpAddress(value) || isPrivateOrReservedHost(value)) return null;
+  return normalizeMailDomain(value);
 }
 
 export function normalizeVapidOrigin(raw: string | null | undefined): string | null {
@@ -120,6 +121,35 @@ export function normalizeVapidOrigin(raw: string | null | undefined): string | n
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
   if (!normalizeVapidDomain(parsed.hostname)) return null;
   return parsed.origin;
+}
+
+export function resolveVapidSubject(input: {
+  env?: Pick<Env, 'VAPID_SUBJECT' | 'MAIL_DOMAIN' | 'APP_DOMAIN' | 'CUSTOM_DOMAIN'>;
+  storedMailDomain?: string | null;
+  storedCustomDomain?: string | null;
+  customDomainClearedEnv?: string | null;
+  requestOrigin?: string | null;
+}): string {
+  const explicit = input.env?.VAPID_SUBJECT?.trim();
+  if (explicit) {
+    return explicit.startsWith('mailto:') || explicit.startsWith('https://')
+      ? explicit
+      : `mailto:${explicit}`;
+  }
+  const mailDomain =
+    normalizeVapidDomain(input.storedMailDomain) || normalizeVapidDomain(input.env?.MAIL_DOMAIN);
+  if (mailDomain) return `mailto:noreply@${mailDomain}`;
+
+  const effectiveCustom = resolveEffectiveCustomDomain(input.env ?? {}, {
+    customDomain: input.storedCustomDomain ?? null,
+    customDomainClearedEnv: input.customDomainClearedEnv ?? null,
+  }).customDomain;
+  const customDomain = normalizeVapidDomain(effectiveCustom);
+  if (customDomain) return `https://${customDomain}`;
+
+  const origin = normalizeVapidOrigin(input.requestOrigin);
+  if (origin) return origin;
+  return DEFAULT_VAPID_SUBJECT;
 }
 
 export function getVapidConfig(
@@ -138,28 +168,7 @@ export function getVapidConfig(
   } catch {
     return null;
   }
-  const explicit = env.VAPID_SUBJECT?.trim();
-  const mailDomain = normalizeVapidDomain(env.MAIL_DOMAIN);
-  const customDomain = normalizeVapidDomain(env.APP_DOMAIN) || normalizeVapidDomain(env.CUSTOM_DOMAIN);
-  const rawSubject =
-    explicit ||
-    (mailDomain ? `mailto:noreply@${mailDomain}` : null) ||
-    (customDomain ? `https://${customDomain}` : null) ||
-    DEFAULT_VAPID_SUBJECT;
-  const subject =
-    rawSubject.startsWith('mailto:') || rawSubject.startsWith('https://')
-      ? rawSubject
-      : `mailto:${rawSubject}`;
-  return { publicKey, privateKey, subject };
-}
-
-export function isWebPushConfigured(
-  env: Pick<
-    Env,
-    'VAPID_PUBLIC_KEY' | 'VAPID_PRIVATE_KEY' | 'VAPID_SUBJECT' | 'MAIL_DOMAIN' | 'APP_DOMAIN' | 'CUSTOM_DOMAIN'
-  >,
-): boolean {
-  return getVapidConfig(env) !== null;
+  return { publicKey, privateKey, subject: resolveVapidSubject({ env }) };
 }
 
 /**
@@ -203,24 +212,6 @@ export async function resolveVapidPublicKey(
   }
 }
 
-function toView(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(new ArrayBuffer(bytes.length));
-  out.set(bytes);
-  return out;
-}
-
-async function hmacSha256(keyBytes: Uint8Array, data: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    toView(keyBytes),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const sig = await crypto.subtle.sign('HMAC', key, toView(data));
-  return new Uint8Array(sig);
-}
-
 async function hkdfExtract(salt: Uint8Array, ikm: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
   return hmacSha256(salt, ikm);
 }
@@ -232,7 +223,7 @@ async function hkdfExpand(
 ): Promise<Uint8Array<ArrayBuffer>> {
   if (length > 32) throw new Error('HKDF expand length exceeds 32 bytes');
   const full = await hmacSha256(prk, concatBytes(info, new Uint8Array([0x01])));
-  return toView(full.subarray(0, length));
+  return toByteView(full.subarray(0, length));
 }
 
 /** Build RFC 8292 `Authorization: vapid t=<jwt>, k=<pubkey>` header. */
@@ -366,7 +357,7 @@ export async function decryptWebPushPayload(
 
   const asPubKey = await crypto.subtle.importKey(
     'raw',
-    toView(asPub),
+    toByteView(asPub),
     { name: 'ECDH', namedCurve: 'P-256' },
     false,
     [],
@@ -388,7 +379,7 @@ export async function decryptWebPushPayload(
   const plainBuf = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: nonce, tagLength: 128 },
     aesKey,
-    toView(ciphertext),
+    toByteView(ciphertext),
   );
   const plain = new Uint8Array(plainBuf);
   let end = plain.length;
@@ -414,7 +405,7 @@ export async function sendWebPush(
     buildVapidAuthorization(endpointCheck.url.toString(), vapid),
     encryptWebPushPayload(payload, sub.p256dh, sub.auth),
   ]);
-  const response = await fetchImpl(endpointCheck.url.toString(), {
+  const response = await fetchWithTimeout(endpointCheck.url.toString(), {
     method: 'POST',
     redirect: 'manual',
     headers: {
@@ -425,6 +416,7 @@ export async function sendWebPush(
       Urgency: 'high',
     },
     body,
+    fetchImpl,
   });
   if (response.status >= 300 && response.status < 400) {
     return {

@@ -110,15 +110,6 @@ export class NativeVaultStore {
     };
   }
 
-  nativeCounts(): Record<string, number> {
-    const rows = this.db.sql.all<{ identity_id: string; count: number }>(
-      'SELECT identity_id, COUNT(*) AS count FROM native_vault_items WHERE deleted_at IS NULL GROUP BY identity_id',
-    );
-    const out: Record<string, number> = {};
-    for (const row of rows) out[row.identity_id] = row.count;
-    return out;
-  }
-
   createNativeItem(body: {
     id?: string;
     identityId?: string;

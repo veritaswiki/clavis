@@ -6,8 +6,11 @@ import {
 } from '@clavis/shared';
 import type { Env } from '../env';
 import { getAccountStub, getGatewayStub } from './account';
-import { applyAuthInjection } from './custody-engine';
 import { doJson } from './do';
+import { extractEmailDomain, sanitizeHeaderValue } from './domain';
+import { fetchWithTimeout } from './fetch';
+import { applyAuthInjection } from './request-signing';
+import { isNonProdEnv } from './secret-env';
 
 /**
  * Zero-plaintext outbound email sending and RFC 5322 `.eml` export for
@@ -111,16 +114,6 @@ export function detectOutboundMailProvider(
     }
   }
   return null;
-}
-
-function sanitizeHeaderValue(value: string): string {
-  return value.replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ').trim();
-}
-
-function extractDomain(email: string): string | null {
-  const at = email.lastIndexOf('@');
-  if (at <= 0 || at === email.length - 1) return null;
-  return email.slice(at + 1).trim().toLowerCase() || null;
 }
 
 export function buildNativeEmailPayload(input: NativeEmailInput): EmailMessageBuilder {
@@ -249,12 +242,14 @@ async function sendViaByoProvider(
     secretValue?: string;
     targetUrl?: string;
     targetHost?: string;
-  }>(gateway, '/owner-probe', {
+  }>(gateway, '/owner-unwrap', {
     method: 'POST',
     body: JSON.stringify({
       credentialId: chosenCred.id,
+      toolName: 'mail.send',
+      httpMethod: 'POST',
       url: adapter.url,
-      allowLocalhostHttp: env.ENVIRONMENT === 'test',
+      allowLocalhostHttp: isNonProdEnv(env),
     }),
   });
 
@@ -281,7 +276,7 @@ async function sendViaByoProvider(
   let sendError: string | null = null;
 
   try {
-    const res = await fetch(url.toString(), {
+    const res = await fetchWithTimeout(url.toString(), {
       method: 'POST',
       headers,
       redirect: 'manual',
@@ -323,7 +318,6 @@ async function sendViaByoProvider(
       httpStatus,
       costEstimateUsd: 0,
       latencyMs: Date.now() - startedAt,
-      countQuota: false,
     }),
   });
 
@@ -443,7 +437,6 @@ export async function sendMailDraft(
           httpStatus: 200,
           costEstimateUsd: 0,
           latencyMs: Date.now() - startedAt,
-          countQuota: false,
         }),
       }).catch(() => undefined);
 
@@ -468,7 +461,7 @@ export async function sendMailDraft(
         ...(messageId ? { messageId } : {}),
       };
     } catch (err) {
-      const classified = classifyCloudflareSendError(err, extractDomain(identity.alias));
+      const classified = classifyCloudflareSendError(err, extractEmailDomain(identity.alias));
 
       await doJson(gateway, '/record-execution', {
         method: 'POST',
@@ -486,7 +479,6 @@ export async function sendMailDraft(
           httpStatus: classified.status,
           costEstimateUsd: 0,
           latencyMs: Date.now() - startedAt,
-          countQuota: false,
         }),
       }).catch(() => undefined);
 
