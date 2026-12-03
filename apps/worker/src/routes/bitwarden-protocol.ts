@@ -1,16 +1,6 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
-import { z } from 'zod';
 import {
-  BW_KDF_ARGON2ID,
-  BW_KDF_PBKDF2,
-  MAX_ARGON2_MEMORY_MIB,
-  MAX_ARGON2_PARALLELISM,
-  MAX_VAULT_KDF_ITERATIONS,
-  MIN_ARGON2_MEMORY_MIB,
-  MIN_ARGON2_PARALLELISM,
   isValidCipherString,
-  type BitwardenKeyMaterialDTO,
-  type BitwardenStatusDTO,
   type BwAttachmentDTO,
   type BwCipherDTO,
   type BwFolderDTO,
@@ -18,132 +8,24 @@ import {
   type BwSyncResponse,
   type BwTokenResponse,
 } from '@clavis/shared';
-import type { AppEnv, Env } from '../env';
-import type { BwJwtClaims } from '../durable/vault';
-import { getAccountStub, getRealtimeStub, getVaultStub, requestIp } from '../lib/account';
-import { DOError, doJson, doPost, doUpgrade } from '../lib/do';
-import { broadcastRealtime, recordAudit, syncIdentityVaultCount } from '../lib/effects';
+import type { AppEnv } from '../env';
+import { getRealtimeStub, getVaultStub, requestIp } from '../lib/account';
+import {
+  broadcastBwVaultChange,
+  extractBitwardenNotificationToken,
+  preconditionQuery,
+  verifyBitwardenToken,
+} from '../lib/bitwarden-http';
+import { DOError, doDelete, doJson, doPost, doPut, doUpgrade } from '../lib/do';
+import { syncIdentityVaultCount } from '../lib/effects';
 import { ApiError, extractBearerToken, safeJsonObject } from '../lib/http';
 import { isUuid } from '../lib/ids';
 import { bwAttachmentR2Key } from '../lib/r2-keys';
-import { parseJson, parseOAuthFormOrJson } from '../lib/validate';
-import { parseIfMatchRevision, VaultBlobSchema } from '../lib/vault-validation';
-import { requireAuth, requireWeb } from '../middleware';
+import { parseOAuthFormOrJson } from '../lib/validate';
 
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
-const ConfigureSchema = z.object({
-  email: z.string().trim().email().max(254).optional(),
-  name: z.string().trim().max(120).optional().nullable(),
-  masterPasswordHash: z.string().min(16).max(512),
-  key: z.string().refine(isValidCipherString, 'Encrypted symmetric key must be a valid CipherString'),
-  privateKey: z
-    .string()
-    .refine(isValidCipherString, 'Encrypted private key must be a valid CipherString')
-    .optional()
-    .nullable(),
-  publicKey: z.string().max(4096).optional().nullable(),
-  kdf: z.union([z.literal(BW_KDF_PBKDF2), z.literal(BW_KDF_ARGON2ID)]),
-  kdfIterations: z.number().int().min(1).max(MAX_VAULT_KDF_ITERATIONS),
-  kdfMemory: z.number().int().min(MIN_ARGON2_MEMORY_MIB).max(MAX_ARGON2_MEMORY_MIB).optional().nullable(),
-  kdfParallelism: z.number().int().min(MIN_ARGON2_PARALLELISM).max(MAX_ARGON2_PARALLELISM).optional().nullable(),
-  bridgeKey: VaultBlobSchema.optional().nullable(),
-});
-
-const RotateSchema = z.object({
-  mode: z.enum(['rewrap', 'rekey']).default('rewrap'),
-  currentMasterPasswordHash: z.string().min(16).max(512),
-  newMasterPasswordHash: z.string().min(16).max(512),
-  email: z.string().trim().email().max(254).optional(),
-  name: z.string().trim().max(120).optional().nullable(),
-  key: z.string().refine(isValidCipherString, 'Encrypted symmetric key must be a valid CipherString'),
-  privateKey: z
-    .string()
-    .refine(isValidCipherString, 'Encrypted private key must be a valid CipherString')
-    .optional()
-    .nullable(),
-  publicKey: z.string().max(4096).optional().nullable(),
-  kdf: z.union([z.literal(BW_KDF_PBKDF2), z.literal(BW_KDF_ARGON2ID)]),
-  kdfIterations: z.number().int().min(1).max(MAX_VAULT_KDF_ITERATIONS),
-  kdfMemory: z.number().int().min(MIN_ARGON2_MEMORY_MIB).max(MAX_ARGON2_MEMORY_MIB).optional().nullable(),
-  kdfParallelism: z.number().int().min(MIN_ARGON2_PARALLELISM).max(MAX_ARGON2_PARALLELISM).optional().nullable(),
-  bridgeKey: VaultBlobSchema.optional().nullable(),
-  expectedRevision: z.number().int().min(0).optional(),
-  ciphers: z.array(z.record(z.string(), z.unknown())).optional(),
-  folders: z.array(z.object({ id: z.string().uuid(), name: z.string() })).optional(),
-  attachments: z
-    .array(
-      z.object({
-        id: z.string().uuid(),
-        cipherId: z.string().uuid(),
-        fileName: z.string(),
-        key: z.string().nullable().optional(),
-      }),
-    )
-    .optional(),
-});
-
-// ------------------------------------------------------------------ management routes (/api/v1/bitwarden)
-
-export const bitwardenAdminRoutes = new Hono<AppEnv>();
-bitwardenAdminRoutes.use('*', requireAuth, requireWeb);
-
-bitwardenAdminRoutes.get('/status', async (c) => {
-  const status = await doJson<BitwardenStatusDTO>(getVaultStub(c.env), '/status');
-  return c.json(status);
-});
-
-bitwardenAdminRoutes.get('/key-material', async (c) => {
-  const material = await doJson<BitwardenKeyMaterialDTO>(getVaultStub(c.env), '/key-material');
-  return c.json(material);
-});
-
-bitwardenAdminRoutes.post('/configure', async (c) => {
-  const body = await parseJson(c, ConfigureSchema);
-  const accountState = await doJson<{ email: string | null }>(getAccountStub(c.env), '/state');
-  const email = body.email ?? accountState.email;
-  if (!email) {
-    throw new ApiError(400, 'email_required', 'Complete owner setup or provide an email address');
-  }
-  const status = await doJson<BitwardenStatusDTO>(getVaultStub(c.env), '/configure', {
-    method: 'POST',
-    body: JSON.stringify({ ...body, email }),
-  });
-  await recordAudit(c.env, {
-    event: 'bitwarden.configured',
-    detail: { kdf: body.kdf, kdfIterations: body.kdfIterations, hasBridgeKey: Boolean(body.bridgeKey) },
-    ip: requestIp(c),
-  });
-  return c.json(status);
-});
-
-bitwardenAdminRoutes.post('/rotate', async (c) => {
-  const body = await parseJson(c, RotateSchema);
-  const res = await doJson<{
-    status: BitwardenStatusDTO;
-    previousSecurityStamp: string;
-    securityStamp: string;
-  }>(getVaultStub(c.env), '/rotate', {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
-  await disconnectBitwardenSockets(c.env, `sstamp:${res.previousSecurityStamp}`, 'credentials rotated');
-  await recordAudit(c.env, {
-    event: 'bitwarden.credentials_rotated',
-    detail: { mode: body.mode, kdf: body.kdf, kdfIterations: body.kdfIterations },
-    ip: requestIp(c),
-  });
-  return c.json(res.status);
-});
-
-bitwardenAdminRoutes.post('/revoke-sessions', async (c) => {
-  await doJson(getVaultStub(c.env), '/revoke-sessions', { method: 'POST' });
-  await disconnectBitwardenSockets(c.env, 'scope:bitwarden', 'sessions revoked');
-  await recordAudit(c.env, { event: 'bitwarden.sessions_revoked', detail: {}, ip: requestIp(c) });
-  return c.json({ ok: true });
-});
-
-// ------------------------------------------------------------------ protocol routes (/identity/* & /api/*)
+// ------------------------------------------------------------------ identity routes (/identity/*)
 
 export const bitwardenIdentityRoutes = new Hono<AppEnv>();
 
@@ -179,6 +61,8 @@ bitwardenIdentityRoutes.post('/connect/token', async (c) => {
     throw error;
   }
 });
+
+// ------------------------------------------------------------------ vault API routes (/api/*)
 
 export const bitwardenApiRoutes = new Hono<AppEnv>();
 
@@ -244,10 +128,10 @@ bitwardenApiRoutes.get('/folders', async (c) => {
 
 bitwardenApiRoutes.post('/folders', async (c) => {
   const body = await safeJsonObject(c);
-  const res = await doJson<{ folder: BwFolderDTO; revision: number }>(
+  const res = await doPost<{ folder: BwFolderDTO; revision: number }>(
     getVaultStub(c.env),
     '/folders',
-    { method: 'POST', body: JSON.stringify(body) },
+    body,
   );
   await broadcastBwVaultChange(c.env);
   return c.json(res.folder);
@@ -263,19 +147,17 @@ bitwardenApiRoutes.get('/folders/:id', async (c) => {
 
 bitwardenApiRoutes.put('/folders/:id', async (c) => {
   const body = await safeJsonObject(c);
-  const res = await doJson<{ folder: BwFolderDTO; revision: number }>(
+  const res = await doPut<{ folder: BwFolderDTO; revision: number }>(
     getVaultStub(c.env),
     `/folders/${encodeURIComponent(c.req.param('id'))}`,
-    { method: 'PUT', body: JSON.stringify(body) },
+    body,
   );
   await broadcastBwVaultChange(c.env);
   return c.json(res.folder);
 });
 
 bitwardenApiRoutes.delete('/folders/:id', async (c) => {
-  await doJson(getVaultStub(c.env), `/folders/${encodeURIComponent(c.req.param('id'))}`, {
-    method: 'DELETE',
-  });
+  await doDelete(getVaultStub(c.env), `/folders/${encodeURIComponent(c.req.param('id'))}`);
   await broadcastBwVaultChange(c.env);
   return c.body(null, 200);
 });
@@ -307,10 +189,10 @@ bitwardenApiRoutes.put('/ciphers/:id', async (c) => {
   const body = await safeJsonObject(c);
   const origin = new URL(c.req.url).origin;
   const qs = preconditionQuery(c);
-  const res = await doJson<{ cipher: BwCipherDTO; revision: number }>(
+  const res = await doPut<{ cipher: BwCipherDTO; revision: number }>(
     getVaultStub(c.env),
     `/ciphers/${encodeURIComponent(id)}${qs}`,
-    { method: 'PUT', body: JSON.stringify({ ...body, origin }) },
+    { ...body, origin },
   );
   await broadcastBwVaultChange(c.env, res.cipher.id);
   return c.json(res.cipher);
@@ -320,15 +202,12 @@ bitwardenApiRoutes.put('/ciphers/:id/delete', async (c) => {
   const id = c.req.param('id');
   const body = await safeJsonObject(c);
   const qs = preconditionQuery(c);
-  const res = await doJson<{
+  const res = await doPut<{
     ok: boolean;
     revision: number;
     affectedIdentityId?: string | null;
     nativeCount?: number | null;
-  }>(getVaultStub(c.env), `/ciphers/${encodeURIComponent(id)}/delete${qs}`, {
-    method: 'PUT',
-    body: JSON.stringify(body),
-  });
+  }>(getVaultStub(c.env), `/ciphers/${encodeURIComponent(id)}/delete${qs}`, body);
   if (res.affectedIdentityId && typeof res.nativeCount === 'number') {
     await syncIdentityVaultCount(c.env, res.affectedIdentityId, res.nativeCount);
   }
@@ -341,14 +220,14 @@ bitwardenApiRoutes.put('/ciphers/:id/restore', async (c) => {
   const body = await safeJsonObject(c);
   const origin = new URL(c.req.url).origin;
   const qs = preconditionQuery(c);
-  const res = await doJson<{
+  const res = await doPut<{
     cipher: BwCipherDTO;
     revision: number;
     affectedIdentityId?: string | null;
     nativeCount?: number | null;
   }>(getVaultStub(c.env), `/ciphers/${encodeURIComponent(id)}/restore${qs}`, {
-    method: 'PUT',
-    body: JSON.stringify({ ...body, origin }),
+    ...body,
+    origin,
   });
   if (res.affectedIdentityId && typeof res.nativeCount === 'number') {
     await syncIdentityVaultCount(c.env, res.affectedIdentityId, res.nativeCount);
@@ -361,15 +240,12 @@ bitwardenApiRoutes.delete('/ciphers/:id', async (c) => {
   const id = c.req.param('id');
   const body = await safeJsonObject(c);
   const qs = preconditionQuery(c);
-  const result = await doJson<{
+  const result = await doDelete<{
     ok: boolean;
     removedR2Keys: string[];
     affectedIdentityId?: string | null;
     nativeCount?: number | null;
-  }>(getVaultStub(c.env), `/ciphers/${encodeURIComponent(id)}${qs}`, {
-    method: 'DELETE',
-    body: JSON.stringify(body),
-  });
+  }>(getVaultStub(c.env), `/ciphers/${encodeURIComponent(id)}${qs}`, body);
   for (const r2Key of result.removedR2Keys ?? []) {
     await c.env.MAIL_BUCKET.delete(r2Key).catch(() => undefined);
   }
@@ -426,13 +302,10 @@ bitwardenApiRoutes.post('/ciphers/:id/attachment', async (c) => {
 
   try {
     const origin = new URL(c.req.url).origin;
-    const result = await doJson<{ attachment: BwAttachmentDTO; cipher: BwCipherDTO }>(
+    const result = await doPost<{ attachment: BwAttachmentDTO; cipher: BwCipherDTO }>(
       getVaultStub(c.env),
       `/ciphers/${encodeURIComponent(cipherId)}/attachments`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ id: attachmentId, fileName, key, size: bytes.byteLength, r2Key, origin }),
-      },
+      { id: attachmentId, fileName, key, size: bytes.byteLength, r2Key, origin },
     );
     await broadcastBwVaultChange(c.env, cipherId);
     return c.json(result.cipher, 200);
@@ -463,10 +336,9 @@ bitwardenApiRoutes.get('/ciphers/:id/attachment/:attachmentId', async (c) => {
 bitwardenApiRoutes.delete('/ciphers/:id/attachment/:attachmentId', async (c) => {
   const cipherId = c.req.param('id');
   const attachmentId = c.req.param('attachmentId');
-  const res = await doJson<{ ok: boolean; r2Key: string }>(
+  const res = await doDelete<{ ok: boolean; r2Key: string }>(
     getVaultStub(c.env),
     `/ciphers/${encodeURIComponent(cipherId)}/attachments/${encodeURIComponent(attachmentId)}`,
-    { method: 'DELETE' },
   );
   await c.env.MAIL_BUCKET.delete(res.r2Key).catch(() => undefined);
   await broadcastBwVaultChange(c.env, cipherId);
@@ -506,17 +378,12 @@ bitwardenNotificationsRoutes.get('/hub', async (c) => {
   return doUpgrade(getRealtimeStub(c.env), `/ws?${qs.toString()}`, c.req.raw.headers);
 });
 
-// ------------------------------------------------------------------ helpers
-
-function extractBitwardenNotificationToken(c: Context<AppEnv>): string | null {
-  return c.req.query('access_token') ?? extractBearerToken(c.req.header('authorization'));
-}
+// ------------------------------------------------------------------ route-local handlers
 
 async function handlePrelogin(c: Context<AppEnv>): Promise<Response> {
   const body = await safeJsonObject(c);
-  const res = await doJson<BwPreloginResponse>(getVaultStub(c.env), '/prelogin', {
-    method: 'POST',
-    body: JSON.stringify({ email: body.email }),
+  const res = await doPost<BwPreloginResponse>(getVaultStub(c.env), '/prelogin', {
+    email: body.email,
   });
   return c.json(res);
 }
@@ -529,80 +396,11 @@ async function createCipher(c: Context<AppEnv>): Promise<Response> {
       ? (body.cipher as Record<string, unknown>)
       : body;
   const origin = new URL(c.req.url).origin;
-  const res = await doJson<{ cipher: BwCipherDTO; revision: number }>(
+  const res = await doPost<{ cipher: BwCipherDTO; revision: number }>(
     getVaultStub(c.env),
     '/ciphers',
-    { method: 'POST', body: JSON.stringify({ ...payload, origin }) },
+    { ...payload, origin },
   );
   await broadcastBwVaultChange(c.env, res.cipher.id);
   return c.json(res.cipher);
-}
-
-async function verifyBitwardenToken(env: Env, token: string): Promise<BwJwtClaims> {
-  try {
-    const result = await doJson<{ valid: boolean; claims?: BwJwtClaims }>(
-      getVaultStub(env),
-      '/verify-token',
-      { method: 'POST', body: JSON.stringify({ token }) },
-    );
-    if (!result.valid || !result.claims) {
-      throw new ApiError(401, 'unauthorized', 'Bitwarden token is invalid or expired');
-    }
-    return result.claims;
-  } catch (error) {
-    if (error instanceof ApiError) throw error;
-    if (error instanceof DOError) {
-      throw new ApiError(error.status, error.code, error.message);
-    }
-    throw new ApiError(401, 'unauthorized', 'Bitwarden token validation failed');
-  }
-}
-
-function preconditionQuery(c: Context<AppEnv>): string {
-  const params = new URLSearchParams();
-  const baseRevision = c.req.query('baseRevision');
-  const lastKnownRevisionDate =
-    c.req.query('lastKnownRevisionDate') ?? c.req.header('x-last-known-revision-date');
-  const ifMatch = c.req.header('if-match');
-  if (baseRevision) {
-    params.set('baseRevision', baseRevision);
-  } else if (ifMatch) {
-    const parsedRev = parseIfMatchRevision(ifMatch, { min: 0 });
-    if (parsedRev !== null) {
-      params.set('baseRevision', String(parsedRev));
-    } else {
-      const cleaned = ifMatch.replace(/^W\//i, '').replace(/^"|"$/g, '').trim();
-      if (cleaned && !lastKnownRevisionDate) {
-        params.set('lastKnownRevisionDate', cleaned);
-      }
-    }
-  }
-  if (lastKnownRevisionDate) params.set('lastKnownRevisionDate', lastKnownRevisionDate);
-  const str = params.toString();
-  return str ? `?${str}` : '';
-}
-
-async function disconnectBitwardenSockets(env: Env, tag: string, reason: string): Promise<void> {
-  try {
-    await doJson(getRealtimeStub(env), '/disconnect', {
-      method: 'POST',
-      body: JSON.stringify({ tag, reason }),
-    });
-  } catch {
-    // Best-effort socket teardown.
-  }
-}
-
-async function broadcastBwVaultChange(env: Env, itemId?: string): Promise<void> {
-  try {
-    const info = await doJson<{ revision: number }>(getVaultStub(env), '/revision');
-    await broadcastRealtime(env, {
-      type: 'vault.changed',
-      revision: info.revision,
-      scope: 'bitwarden',
-      itemId,
-    });
-  } catch {
-    // Best-effort realtime notification.
-  }
 }

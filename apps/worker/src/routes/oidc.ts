@@ -8,7 +8,7 @@ import {
 import type { AuthorizeValidationResult } from '../durable/account/types';
 import type { AppEnv } from '../env';
 import { getAccountStub, requestIp } from '../lib/account';
-import { DOError, doJson } from '../lib/do';
+import { DOError, doDelete, doJson, doPost } from '../lib/do';
 import { apiError, extractBearerToken } from '../lib/http';
 import { parseJson, parseOAuthFormOrJson } from '../lib/validate';
 import { requireAuth, requireWeb, resolveAuth } from '../middleware';
@@ -129,21 +129,18 @@ oidcPublicRoutes.get('/oauth/jwks', async (c) => {
 
 oidcPublicRoutes.get('/oauth/authorize', async (c) => {
   const q = c.req.query();
-  const checked = await doJson<AuthorizeValidationResult>(
+  const checked = await doPost<AuthorizeValidationResult>(
     getAccountStub(c.env),
     '/oidc/authorize/validate',
     {
-      method: 'POST',
-      body: JSON.stringify({
-        clientId: q.client_id ?? null,
-        redirectUri: q.redirect_uri ?? null,
-        responseType: q.response_type ?? null,
-        scope: q.scope ?? null,
-        state: q.state ?? null,
-        nonce: q.nonce ?? null,
-        codeChallenge: q.code_challenge ?? null,
-        codeChallengeMethod: q.code_challenge_method ?? null,
-      }),
+      clientId: q.client_id ?? null,
+      redirectUri: q.redirect_uri ?? null,
+      responseType: q.response_type ?? null,
+      scope: q.scope ?? null,
+      state: q.state ?? null,
+      nonce: q.nonce ?? null,
+      codeChallenge: q.code_challenge ?? null,
+      codeChallengeMethod: q.code_challenge_method ?? null,
     },
   );
 
@@ -195,24 +192,21 @@ oidcPublicRoutes.post('/oauth/token', async (c) => {
   const issuer = new URL(c.req.url).origin;
 
   try {
-    const tokenResponse = await doJson<{
+    const tokenResponse = await doPost<{
       access_token: string;
       token_type: string;
       expires_in: number;
       id_token: string;
       scope: string;
     }>(getAccountStub(c.env), '/oidc/token', {
-      method: 'POST',
-      body: JSON.stringify({
-        grantType: params.grant_type ?? '',
-        code: params.code ?? '',
-        redirectUri: params.redirect_uri ?? '',
-        clientId,
-        clientSecret,
-        codeVerifier: params.code_verifier ?? '',
-        issuer,
-        ip: requestIp(c),
-      }),
+      grantType: params.grant_type ?? '',
+      code: params.code ?? '',
+      redirectUri: params.redirect_uri ?? '',
+      clientId,
+      clientSecret,
+      codeVerifier: params.code_verifier ?? '',
+      issuer,
+      ip: requestIp(c),
     });
     return c.json(tokenResponse, 200, {
       'Cache-Control': 'no-store',
@@ -253,13 +247,10 @@ async function handleUserInfo(c: Parameters<MiddlewareHandler<AppEnv>>[0]) {
     );
   }
   try {
-    const claims = await doJson<Record<string, unknown>>(
+    const claims = await doPost<Record<string, unknown>>(
       getAccountStub(c.env),
       '/oidc/userinfo',
-      {
-        method: 'POST',
-        body: JSON.stringify({ accessToken: token }),
-      },
+      { accessToken: token },
     );
     return c.json(claims, 200, { 'Cache-Control': 'no-store' });
   } catch (error) {
@@ -293,12 +284,9 @@ oidcAdminRoutes.get('/clients', async (c) => {
 
 oidcAdminRoutes.post('/clients', async (c) => {
   const data = await parseJson(c, createClientSchema);
-  const created = await doJson<OidcClientCreatedDTO>(getAccountStub(c.env), '/oidc/clients', {
-    method: 'POST',
-    body: JSON.stringify({
-      ...data,
-      ip: requestIp(c),
-    }),
+  const created = await doPost<OidcClientCreatedDTO>(getAccountStub(c.env), '/oidc/clients', {
+    ...data,
+    ip: requestIp(c),
   });
   return c.json(created, 201);
 });
@@ -307,31 +295,27 @@ oidcAdminRoutes.delete('/clients/:clientId', async (c) => {
   const clientId = c.req.param('clientId');
   const ip = requestIp(c);
   const query = ip ? `?ip=${encodeURIComponent(ip)}` : '';
-  const result = await doJson<{ ok: true }>(
+  const result = await doDelete<{ ok: true }>(
     getAccountStub(c.env),
     `/oidc/clients/${encodeURIComponent(clientId)}${query}`,
-    { method: 'DELETE' },
   );
   return c.json(result);
 });
 
 oidcAdminRoutes.get('/authorize/context', async (c) => {
   const q = c.req.query();
-  const checked = await doJson<AuthorizeValidationResult>(
+  const checked = await doPost<AuthorizeValidationResult>(
     getAccountStub(c.env),
     '/oidc/authorize/validate',
     {
-      method: 'POST',
-      body: JSON.stringify({
-        clientId: q.client_id ?? null,
-        redirectUri: q.redirect_uri ?? null,
-        responseType: q.response_type ?? null,
-        scope: q.scope ?? null,
-        state: q.state ?? null,
-        nonce: q.nonce ?? null,
-        codeChallenge: q.code_challenge ?? null,
-        codeChallengeMethod: q.code_challenge_method ?? null,
-      }),
+      clientId: q.client_id ?? null,
+      redirectUri: q.redirect_uri ?? null,
+      responseType: q.response_type ?? null,
+      scope: q.scope ?? null,
+      state: q.state ?? null,
+      nonce: q.nonce ?? null,
+      codeChallenge: q.code_challenge ?? null,
+      codeChallengeMethod: q.code_challenge_method ?? null,
     },
   );
   if (!checked.ok || !checked.context) {
@@ -349,21 +333,18 @@ oidcAdminRoutes.post('/authorize/decision', async (c) => {
   const data = await parseJson(c, authorizeDecisionSchema);
 
   if (data.action === 'deny') {
-    const checked = await doJson<AuthorizeValidationResult>(
+    const checked = await doPost<AuthorizeValidationResult>(
       getAccountStub(c.env),
       '/oidc/authorize/validate',
       {
-        method: 'POST',
-        body: JSON.stringify({
-          clientId: data.clientId,
-          redirectUri: data.redirectUri,
-          responseType: data.responseType,
-          scope: data.scope,
-          state: data.state ?? null,
-          nonce: data.nonce ?? null,
-          codeChallenge: data.codeChallenge,
-          codeChallengeMethod: data.codeChallengeMethod,
-        }),
+        clientId: data.clientId,
+        redirectUri: data.redirectUri,
+        responseType: data.responseType,
+        scope: data.scope,
+        state: data.state ?? null,
+        nonce: data.nonce ?? null,
+        codeChallenge: data.codeChallenge,
+        codeChallengeMethod: data.codeChallengeMethod,
       },
     );
     if (!checked.ok || !checked.context) {
@@ -383,23 +364,20 @@ oidcAdminRoutes.post('/authorize/decision', async (c) => {
     });
   }
 
-  const approved = await doJson<{ code: string; redirectUri: string; state: string | null }>(
+  const approved = await doPost<{ code: string; redirectUri: string; state: string | null }>(
     getAccountStub(c.env),
     '/oidc/authorize/approve',
     {
-      method: 'POST',
-      body: JSON.stringify({
-        clientId: data.clientId,
-        redirectUri: data.redirectUri,
-        responseType: data.responseType,
-        scope: data.scope,
-        state: data.state ?? null,
-        nonce: data.nonce ?? null,
-        codeChallenge: data.codeChallenge,
-        codeChallengeMethod: data.codeChallengeMethod,
-        identityId: data.identityId ?? null,
-        ip: requestIp(c),
-      }),
+      clientId: data.clientId,
+      redirectUri: data.redirectUri,
+      responseType: data.responseType,
+      scope: data.scope,
+      state: data.state ?? null,
+      nonce: data.nonce ?? null,
+      codeChallenge: data.codeChallenge,
+      codeChallengeMethod: data.codeChallengeMethod,
+      identityId: data.identityId ?? null,
+      ip: requestIp(c),
     },
   );
   return c.json({

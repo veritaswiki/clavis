@@ -3,10 +3,11 @@ import type { Env } from '../env';
 import { internalError } from '../lib/do';
 import { DoSql } from '../lib/do-sql';
 import { safeJsonRequest } from '../lib/http';
+import { GatewayAccessStore } from './gateway/agents-access';
 import { ApprovalService } from './gateway/approvals';
 import { CustodyAuthorizer } from './gateway/authorizer';
+import { GatewayCredentialStore } from './gateway/credentials';
 import { MailDraftStore } from './gateway/drafts';
-import { GatewayInventory } from './gateway/inventory';
 import { QuotasAuditStore } from './gateway/quotas-audit';
 import { SecretBox } from './gateway/secret-box';
 import { SecretShareStore } from './gateway/shares';
@@ -27,7 +28,8 @@ export class GatewayDO extends DurableObject<Env> {
   private readonly sql: DoSql;
   private readonly secrets: SecretBox;
   private readonly quotas: QuotasAuditStore;
-  private readonly inventory: GatewayInventory;
+  private readonly credentials: GatewayCredentialStore;
+  private readonly access: GatewayAccessStore;
   private readonly authorizer: CustodyAuthorizer;
   private readonly approvals: ApprovalService;
   private readonly shares: SecretShareStore;
@@ -39,7 +41,8 @@ export class GatewayDO extends DurableObject<Env> {
     this.initSchema();
     this.secrets = new SecretBox(this.sql, env, ctx.storage);
     this.quotas = new QuotasAuditStore(this.sql);
-    this.inventory = new GatewayInventory(this.sql, this.secrets);
+    this.credentials = new GatewayCredentialStore(this.sql, this.secrets);
+    this.access = new GatewayAccessStore(this.sql);
     this.authorizer = new CustodyAuthorizer(this.sql, this.secrets, this.quotas);
     this.approvals = new ApprovalService(this.sql);
     this.shares = new SecretShareStore(this.sql);
@@ -281,37 +284,37 @@ export class GatewayDO extends DurableObject<Env> {
     const method = request.method;
 
     // Service Credentials
-    if (path === '/credentials' && method === 'GET') return this.inventory.listCredentials();
-    if (path === '/credentials' && method === 'POST') return this.inventory.createCredential(await request.json());
+    if (path === '/credentials' && method === 'GET') return this.credentials.listCredentials();
+    if (path === '/credentials' && method === 'POST') return this.credentials.createCredential(await request.json());
     const credMatch = path.match(/^\/credentials\/([^/]+)$/);
     if (credMatch) {
       const id = decodeURIComponent(credMatch[1]);
-      if (method === 'PATCH') return this.inventory.updateCredential(id, await request.json());
-      if (method === 'DELETE') return this.inventory.deleteCredential(id);
+      if (method === 'PATCH') return this.credentials.updateCredential(id, await request.json());
+      if (method === 'DELETE') return this.credentials.deleteCredential(id);
     }
 
     // Agent Connections
-    if (path === '/agents' && method === 'GET') return this.inventory.listAgents();
-    if (path === '/agents' && method === 'POST') return this.inventory.createAgent(await request.json());
+    if (path === '/agents' && method === 'GET') return this.access.listAgents();
+    if (path === '/agents' && method === 'POST') return this.access.createAgent(await request.json());
     if (path === '/agents/authenticate' && method === 'POST') {
-      return this.inventory.authenticateToken(await request.json());
+      return this.access.authenticateToken(await request.json());
     }
     const agentMatch = path.match(/^\/agents\/([^/]+)$/);
     if (agentMatch) {
       const id = decodeURIComponent(agentMatch[1]);
-      if (method === 'PATCH') return this.inventory.updateAgent(id, await request.json());
-      if (method === 'DELETE') return this.inventory.deleteAgent(id);
+      if (method === 'PATCH') return this.access.updateAgent(id, await request.json());
+      if (method === 'DELETE') return this.access.deleteAgent(id);
     }
     const agentKillMatch = path.match(/^\/agents\/([^/]+)\/kill$/);
     if (agentKillMatch && method === 'POST') {
-      return this.inventory.toggleAgentKill(decodeURIComponent(agentKillMatch[1]), await request.json());
+      return this.access.toggleAgentKill(decodeURIComponent(agentKillMatch[1]), await request.json());
     }
 
     // Semantic Permission Rules
-    if (path === '/rules' && method === 'GET') return this.inventory.listRules(url.searchParams.get('agentId'));
-    if (path === '/rules' && method === 'PUT') return this.inventory.upsertRule(await request.json());
+    if (path === '/rules' && method === 'GET') return this.access.listRules(url.searchParams.get('agentId'));
+    if (path === '/rules' && method === 'PUT') return this.access.upsertRule(await request.json());
     const ruleMatch = path.match(/^\/rules\/([^/]+)$/);
-    if (ruleMatch && method === 'DELETE') return this.inventory.deleteRule(decodeURIComponent(ruleMatch[1]));
+    if (ruleMatch && method === 'DELETE') return this.access.deleteRule(decodeURIComponent(ruleMatch[1]));
 
     // Daily Tool Quotas & Usage
     if (path === '/quotas' && method === 'GET') return this.quotas.listQuotas();
@@ -324,7 +327,7 @@ export class GatewayDO extends DurableObject<Env> {
     if (path === '/authorize' && method === 'POST') return this.authorizer.authorizeAndUnwrap(await request.json());
     if (path === '/owner-unwrap' && method === 'POST') return this.authorizer.ownerUnwrap(await request.json());
     if (path === '/record-execution' && method === 'POST') {
-      return this.authorizer.recordExecution(await request.json());
+      return this.quotas.recordExecution(await request.json());
     }
 
     // Immutable Custody Audit & Cost Ledger
@@ -370,13 +373,15 @@ export class GatewayDO extends DurableObject<Env> {
     if (shareClaim && method === 'POST') return this.shares.claimShare(decodeURIComponent(shareClaim[1]));
 
     // Scoped Capability Tokens
-    if (path === '/capabilities' && method === 'GET') return this.inventory.listCapabilities();
-    if (path === '/capabilities' && method === 'POST') return this.inventory.createCapability(await request.json());
+    if (path === '/capabilities' && method === 'GET') return this.access.listCapabilities();
+    if (path === '/capabilities' && method === 'POST') return this.access.createCapability(await request.json());
     const capDel = path.match(/^\/capabilities\/([^/]+)$/);
-    if (capDel && method === 'DELETE') return this.inventory.revokeCapability(decodeURIComponent(capDel[1]));
+    if (capDel && method === 'DELETE') return this.access.revokeCapability(decodeURIComponent(capDel[1]));
 
-    // Summary KPIs & Mail Drafts
-    if (path === '/summary' && method === 'GET') return this.inventory.summary();
+    // Summary KPIs
+    if (path === '/summary' && method === 'GET') return this.access.summary();
+
+    // Mail Drafts
     if (path === '/mail-drafts' && method === 'GET') {
       return this.drafts.listDrafts(url.searchParams.get('status'));
     }

@@ -4,7 +4,7 @@ import { API_PREFIX, SESSION_COOKIE } from '@clavis/shared';
 import type { SessionValidation } from './durable/account/types';
 import type { AppEnv, AuthContext } from './env';
 import { getAccountStub } from './lib/account';
-import { doJson } from './lib/do';
+import { doPost } from './lib/do';
 import { apiError, extractBearerToken, forbidden, unauthorized } from './lib/http';
 
 const WEB_CSP = [
@@ -128,9 +128,8 @@ export async function resolveAuth(c: Context<AppEnv>): Promise<AuthContext | nul
   const token = bearer || cookie;
   if (!token) return null;
 
-  const result = await doJson<SessionValidation>(getAccountStub(c.env), '/sessions/validate', {
-    method: 'POST',
-    body: JSON.stringify({ token }),
+  const result = await doPost<SessionValidation>(getAccountStub(c.env), '/sessions/validate', {
+    token,
   });
   if (!result.valid || !result.scope || !result.kind || !result.tokenId) return null;
   return {

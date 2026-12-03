@@ -12,7 +12,7 @@ import type { Env } from '../env';
 import type { AgentPrincipal } from '../durable/gateway';
 import { getAccountStub, getGatewayStub, getIdentityStub } from './account';
 import type { AuthorizeResponse } from './custody-engine';
-import { DOError, doJson } from './do';
+import { DOError, doJson, doPatch, doPost } from './do';
 import { broadcastRealtime } from './effects';
 import { createMailDraftSchema } from './gateway-schemas';
 import { futureIso, isUuid } from './ids';
@@ -98,16 +98,13 @@ export async function executeCustodyMail(
       ? `${input.toolName}:${input.action} (${input.identityId}${input.messageId ? `/${input.messageId}` : ''})`
       : `${input.toolName}${input.identityId ? ` (${input.identityId})` : ''}`;
 
-  const authz = await doJson<AuthorizeResponse>(getGatewayStub(env), '/authorize', {
-    method: 'POST',
-    body: JSON.stringify({
-      principal,
-      connectorFamily: 'mail',
-      service: 'Clavis Mail',
-      toolName: input.toolName,
-      actionSummary: actionLabel,
-      needSecret: false,
-    }),
+  const authz = await doPost<AuthorizeResponse>(getGatewayStub(env), '/authorize', {
+    principal,
+    connectorFamily: 'mail',
+    service: 'Clavis Mail',
+    toolName: input.toolName,
+    actionSummary: actionLabel,
+    needSecret: false,
   });
   if (!authz.authorized) {
     return {
@@ -127,23 +124,20 @@ export async function executeCustodyMail(
       );
     } catch (err) {
       if (err instanceof DOError && err.status === 404) {
-        const rec = await doJson<{ auditId: string }>(getGatewayStub(env), '/record-execution', {
-          method: 'POST',
-          body: JSON.stringify({
-            outcome: 'refused',
-            refusalReason: `Mail identity ${input.identityId} not found`,
-            principal,
-            credentialId: null,
-            quotaCredKey: 'mail',
-            service: 'Clavis Mail',
-            toolName: input.toolName,
-            actionSummary: `${input.toolName} (${input.identityId}) not found`,
-            targetHost: 'clavis.mail',
-            httpMethod: 'INTERNAL',
-            httpStatus: 404,
-            costEstimateUsd: 0,
-            latencyMs: Date.now() - startedAt,
-          }),
+        const rec = await doPost<{ auditId: string }>(getGatewayStub(env), '/record-execution', {
+          outcome: 'refused',
+          refusalReason: `Mail identity ${input.identityId} not found`,
+          principal,
+          credentialId: null,
+          quotaCredKey: 'mail',
+          service: 'Clavis Mail',
+          toolName: input.toolName,
+          actionSummary: `${input.toolName} (${input.identityId}) not found`,
+          targetHost: 'clavis.mail',
+          httpMethod: 'INTERNAL',
+          httpStatus: 404,
+          costEstimateUsd: 0,
+          latencyMs: Date.now() - startedAt,
         });
         return { status: 404, error: 'Mail identity not found', auditId: rec.auditId };
       }
@@ -172,25 +166,21 @@ export async function executeCustodyMail(
       };
     }
   } else if (input.toolName === 'mail.draft') {
-    data = await doJson(getGatewayStub(env), '/mail-drafts', {
-      method: 'POST',
-      body: JSON.stringify({
-        agentId: principal.id,
-        identityId: input.identityId,
-        toAddress: input.toAddress,
-        subject: input.subject,
-        body: input.body ?? '',
-      }),
+    data = await doPost(getGatewayStub(env), '/mail-drafts', {
+      agentId: principal.id,
+      identityId: input.identityId,
+      toAddress: input.toAddress,
+      subject: input.subject,
+      body: input.body ?? '',
     });
   } else {
     const identityId = input.identityId!;
     const action = input.action!;
     const actor = `agent:${principal.id}`;
     if (action === 'mark_read') {
-      data = await doJson<MailSummaryDTO>(
+      data = await doPost<MailSummaryDTO>(
         getIdentityStub(env, identityId),
         `/mail/${encodeURIComponent(input.messageId!)}/read`,
-        { method: 'POST' },
       );
     } else if (action === 'archive' || action === 'unarchive') {
       data = await setIdentityMailArchived(env, {
@@ -209,42 +199,33 @@ export async function executeCustodyMail(
       });
     } else {
       const nextStatus = action === 'pause_alias' ? 'paused' : 'active';
-      const updated = await doJson<IdentityDTO>(
+      const updated = await doPatch<IdentityDTO>(
         getAccountStub(env),
         `/identities/${encodeURIComponent(identityId)}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({ status: nextStatus, actor, ip: null }),
-        },
+        { status: nextStatus, actor, ip: null },
       );
-      await doJson(getIdentityStub(env, identityId), '/identity', {
-        method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
-      });
+      await doPatch(getIdentityStub(env, identityId), '/identity', { status: nextStatus });
       await broadcastRealtime(env, { type: 'identity.updated', identity: updated });
       data = { identity: updated };
     }
   }
 
-  const rec = await doJson<{ auditId: string; stoppedForToday: boolean }>(
+  const rec = await doPost<{ auditId: string; stoppedForToday: boolean }>(
     getGatewayStub(env),
     '/record-execution',
     {
-      method: 'POST',
-      body: JSON.stringify({
-        outcome: 'worked',
-        principal,
-        credentialId: null,
-        quotaCredKey: 'mail',
-        service: 'Clavis Mail',
-        toolName: input.toolName,
-        actionSummary: `${input.toolName} succeeded`,
-        targetHost: 'clavis.mail',
-        httpMethod: 'INTERNAL',
-        httpStatus: 200,
-        costEstimateUsd: 0,
-        latencyMs: Date.now() - startedAt,
-      }),
+      outcome: 'worked',
+      principal,
+      credentialId: null,
+      quotaCredKey: 'mail',
+      service: 'Clavis Mail',
+      toolName: input.toolName,
+      actionSummary: `${input.toolName} succeeded`,
+      targetHost: 'clavis.mail',
+      httpMethod: 'INTERNAL',
+      httpStatus: 200,
+      costEstimateUsd: 0,
+      latencyMs: Date.now() - startedAt,
     },
   );
   return {
@@ -283,19 +264,16 @@ export async function executeCustodyJitLease(
     body: String(input.ttlSeconds),
     actionSummary,
   });
-  const authz = await doJson<AuthorizeResponse>(getGatewayStub(env), '/authorize', {
-    method: 'POST',
-    body: JSON.stringify({
-      principal,
-      credentialId: input.credentialId,
-      service: input.service,
-      connectorFamily: 'api',
-      toolName: 'jit.lease',
-      actionSummary,
-      scopeDigest,
-      approvalId: input.approvalId ?? null,
-      needSecret: true,
-    }),
+  const authz = await doPost<AuthorizeResponse>(getGatewayStub(env), '/authorize', {
+    principal,
+    credentialId: input.credentialId,
+    service: input.service,
+    connectorFamily: 'api',
+    toolName: 'jit.lease',
+    actionSummary,
+    scopeDigest,
+    approvalId: input.approvalId ?? null,
+    needSecret: true,
   });
   if (!authz.authorized) {
     if (authz.outcome === 'pending_approval' && authz.approval && !authz.deduplicated) {
@@ -321,22 +299,19 @@ export async function executeCustodyJitLease(
     cred.authInjection.envVarName ||
     `${cred.service.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_API_KEY`;
 
-  const rec = await doJson<{ auditId: string }>(getGatewayStub(env), '/record-execution', {
-    method: 'POST',
-    body: JSON.stringify({
-      outcome: 'worked',
-      principal,
-      credentialId: cred.id,
-      quotaCredKey: authz.quotaCredKey ?? cred.id,
-      service: cred.service,
-      toolName: 'jit.lease',
-      actionSummary: `Issued ${clampedTtl}s JIT lease (${envVarName})`,
-      targetHost: null,
-      httpMethod: 'LEASE',
-      httpStatus: 200,
-      costEstimateUsd: 0,
-      latencyMs: Date.now() - startedAt,
-    }),
+  const rec = await doPost<{ auditId: string }>(getGatewayStub(env), '/record-execution', {
+    outcome: 'worked',
+    principal,
+    credentialId: cred.id,
+    quotaCredKey: authz.quotaCredKey ?? cred.id,
+    service: cred.service,
+    toolName: 'jit.lease',
+    actionSummary: `Issued ${clampedTtl}s JIT lease (${envVarName})`,
+    targetHost: null,
+    httpMethod: 'LEASE',
+    httpStatus: 200,
+    costEstimateUsd: 0,
+    latencyMs: Date.now() - startedAt,
   });
 
   return {

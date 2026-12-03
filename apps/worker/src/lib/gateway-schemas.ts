@@ -8,15 +8,33 @@ import {
   MAX_JIT_LEASE_TTL_SECONDS,
   MIN_JIT_LEASE_TTL_SECONDS,
   SHARE_CRYPTO_VERSIONS,
+  normalizeDomainPattern,
   normalizePathPattern,
 } from '@clavis/shared';
 
 /**
  * Request validation schemas for Clavis AI Custody Gateway endpoints.
- * Keeps `routes/gateway.ts` focused on HTTP routing and side-effect orchestration.
+ * Keeps gateway route modules focused on HTTP routing and side-effect orchestration.
  */
 
 const HTTP_TOKEN_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+const domainPatternSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(253)
+  .transform((val, ctx) => {
+    const normalized = normalizeDomainPattern(val);
+    if (!normalized) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'One or more allowedDomains are malformed',
+      });
+      return z.NEVER;
+    }
+    return normalized;
+  });
 
 const pathPatternSchema = z
   .string()
@@ -104,7 +122,7 @@ export const createCredentialSchema = z.object({
   ownerMode: z.enum(['human', 'agent', 'shared']).default('shared'),
   assignedAgentId: z.string().uuid().nullable().optional(),
   label: z.string().trim().min(1).max(120),
-  allowedDomains: z.array(z.string().trim().min(1).max(253)).min(1).max(20),
+  allowedDomains: z.array(domainPatternSchema).min(1).max(20),
   allowedPaths: z.array(pathPatternSchema).max(50).optional(),
   deniedPaths: z.array(pathPatternSchema).max(50).optional(),
   allowedMethods: z
@@ -124,7 +142,7 @@ export const updateCredentialSchema = z.object({
   ownerMode: z.enum(['human', 'agent', 'shared']).optional(),
   assignedAgentId: z.string().uuid().nullable().optional(),
   label: z.string().trim().min(1).max(120).optional(),
-  allowedDomains: z.array(z.string().trim().min(1).max(253)).min(1).max(20).optional(),
+  allowedDomains: z.array(domainPatternSchema).min(1).max(20).optional(),
   allowedPaths: z.array(pathPatternSchema).max(50).optional(),
   deniedPaths: z.array(pathPatternSchema).max(50).optional(),
   allowedMethods: z

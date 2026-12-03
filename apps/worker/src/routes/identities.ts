@@ -8,7 +8,7 @@ import {
 } from '@clavis/shared';
 import type { AppEnv } from '../env';
 import { getAccountStub, getIdentityStub, requestIp, requireIdentity } from '../lib/account';
-import { doJson } from '../lib/do';
+import { doJson, doPatch } from '../lib/do';
 import { resolveEffectiveMailDomain } from '../lib/domain';
 import { broadcastRealtime, provisionIdentity } from '../lib/effects';
 import { ApiError } from '../lib/http';
@@ -104,15 +104,16 @@ identities.patch('/:id', async (c) => {
 
   const auth = c.get('auth');
   const actor = auth.scope === 'extension' ? `extension:${auth.tokenId}` : 'owner';
-  const registry = await doJson<IdentityDTO>(getAccountStub(c.env), `/identities/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ status: body.status, label: body.label, actor, ip: requestIp(c) }),
-  });
+  const registry = await doPatch<IdentityDTO>(
+    getAccountStub(c.env),
+    `/identities/${encodeURIComponent(id)}`,
+    { status: body.status, label: body.label, actor, ip: requestIp(c) },
+  );
   let updated = registry;
   try {
-    const identityState = await doJson<IdentityDTO>(getIdentityStub(c.env, id), '/identity', {
-      method: 'PATCH',
-      body: JSON.stringify({ status: body.status, label: body.label }),
+    const identityState = await doPatch<IdentityDTO>(getIdentityStub(c.env, id), '/identity', {
+      status: body.status,
+      label: body.label,
     });
     // AccountDO owns authoritative vaultItemCount (VaultDO syncs it there; IdentityDO's legacy table is empty).
     updated = {

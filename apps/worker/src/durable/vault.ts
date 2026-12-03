@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import type { Env } from '../env';
 import { internalError, internalJson } from '../lib/do';
 import { safeJsonRequest } from '../lib/http';
+import { BwAttachmentService } from './vault/bw-attachments';
 import { BwAuthService } from './vault/bw-auth';
 import { BwStoreService } from './vault/bw-store';
 import { BwTokenService } from './vault/bw-tokens';
@@ -30,6 +31,7 @@ export class VaultDO extends DurableObject<Env> {
   private readonly bwAuth: BwAuthService;
   private readonly bwTokens: BwTokenService;
   private readonly bwStore: BwStoreService;
+  private readonly bwAttachments: BwAttachmentService;
   private readonly nativeStore: NativeVaultStore;
   private readonly nativeMigrations: NativeVaultMigrations;
 
@@ -39,6 +41,7 @@ export class VaultDO extends DurableObject<Env> {
     this.bwAuth = new BwAuthService(this.db);
     this.bwTokens = new BwTokenService(this.db);
     this.bwStore = new BwStoreService(this.db);
+    this.bwAttachments = new BwAttachmentService(this.db);
     this.nativeStore = new NativeVaultStore(this.db);
     this.nativeMigrations = new NativeVaultMigrations(this.db);
     ctx.blockConcurrencyWhile(async () => {
@@ -242,9 +245,9 @@ export class VaultDO extends DurableObject<Env> {
     if (cipherAttachMatch) {
       const cipherId = decodeURIComponent(cipherAttachMatch[1]);
       const attachmentId = cipherAttachMatch[2] ? decodeURIComponent(cipherAttachMatch[2]) : null;
-      if (!attachmentId && method === 'POST') return this.bwStore.addAttachment(cipherId, await request.json());
-      if (attachmentId && method === 'GET') return this.bwStore.getAttachment(cipherId, attachmentId);
-      if (attachmentId && method === 'DELETE') return this.bwStore.deleteAttachment(cipherId, attachmentId);
+      if (!attachmentId && method === 'POST') return this.bwAttachments.addAttachment(cipherId, await request.json());
+      if (attachmentId && method === 'GET') return this.bwAttachments.getAttachment(cipherId, attachmentId);
+      if (attachmentId && method === 'DELETE') return this.bwAttachments.deleteAttachment(cipherId, attachmentId);
     }
     const cipherMatch = /^\/ciphers\/([^/]+)(?:\/(delete|restore))?$/.exec(path);
     if (cipherMatch) {

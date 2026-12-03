@@ -345,4 +345,100 @@ describe('worker core architecture refactor invariants', () => {
       }),
     ).toBe(DEFAULT_VAPID_SUBJECT);
   });
+
+  it('normalizes allowedDomains via Zod transform on credential create/update and rejects malformed patterns', async () => {
+    const { cookie } = await seedOwner({ domain: 'example.com' });
+
+    const createRes = await api('/api/v1/gateway/credentials', {
+      method: 'POST',
+      cookie,
+      body: {
+        service: 'Acme API',
+        label: 'Normalized Domains Key',
+        allowedDomains: ['  API.ACME.EXAMPLE. ', '*.Sub.Acme.EXAMPLE'],
+        secretValue: 'sk_norm_test_123456',
+      },
+    });
+    expect(createRes.status).toBe(201);
+    const created = await readJson<ServiceCredentialDTO>(createRes);
+    expect(created.allowedDomains).toEqual(['api.acme.example', '*.sub.acme.example']);
+
+    const badCreate = await api('/api/v1/gateway/credentials', {
+      method: 'POST',
+      cookie,
+      body: {
+        service: 'Bad API',
+        label: 'Malformed Domain',
+        allowedDomains: ['https://api.acme.example/path'],
+        secretValue: 'sk_bad_test_123456',
+      },
+    });
+    expect(badCreate.status).toBe(400);
+
+    const patchRes = await api(`/api/v1/gateway/credentials/${created.id}`, {
+      method: 'PATCH',
+      cookie,
+      body: {
+        allowedDomains: ['  *.RESEND.COM. '],
+      },
+    });
+    expect(patchRes.status).toBe(200);
+    const updated = await readJson<ServiceCredentialDTO>(patchRes);
+    expect(updated.allowedDomains).toEqual(['*.resend.com']);
+
+    const badPatch = await api(`/api/v1/gateway/credentials/${created.id}`, {
+      method: 'PATCH',
+      cookie,
+      body: {
+        allowedDomains: ['*'],
+      },
+    });
+    expect(badPatch.status).toBe(400);
+  });
+
+  it('handles empty optional JSON bodies and preserves custom error codes via parseOptionalJson', async () => {
+    const { cookie } = await seedOwner({ domain: 'example.com' });
+
+    // Empty body defaults to purpose='register'
+    const emptyChallenge = await SELF.fetch(`${TEST_ORIGIN}/api/v1/gateway/webauthn/challenges`, {
+      method: 'POST',
+      headers: { Cookie: cookie, Origin: TEST_ORIGIN },
+    });
+    expect(emptyChallenge.status).toBe(201);
+    const challengeBody = await readJson<{ purpose: string; challenge: string }>(emptyChallenge);
+    expect(challengeBody.purpose).toBe('register');
+    expect(challengeBody.challenge.length).toBeGreaterThan(10);
+
+    // Invalid payload rejected with 400 invalid_request
+    const badChallenge = await api('/api/v1/gateway/webauthn/challenges', {
+      method: 'POST',
+      cookie,
+      body: { purpose: 'invalid_purpose' },
+    });
+    expect(badChallenge.status).toBe(400);
+    expect((await readJson<{ error: { code: string } }>(badChallenge)).error.code).toBe(
+      'invalid_request',
+    );
+
+    // Empty body on /settings/domain/verify without configured domain returns custom_domain_missing
+    const emptyVerify = await SELF.fetch(`${TEST_ORIGIN}/api/v1/settings/domain/verify`, {
+      method: 'POST',
+      headers: { Cookie: cookie, Origin: TEST_ORIGIN },
+    });
+    expect(emptyVerify.status).toBe(400);
+    expect((await readJson<{ error: { code: string } }>(emptyVerify)).error.code).toBe(
+      'custom_domain_missing',
+    );
+
+    // Invalid type on /settings/domain/verify preserves invalid_custom_domain code
+    const badVerify = await api('/api/v1/settings/domain/verify', {
+      method: 'POST',
+      cookie,
+      body: { customDomain: '' },
+    });
+    expect(badVerify.status).toBe(400);
+    expect((await readJson<{ error: { code: string } }>(badVerify)).error.code).toBe(
+      'invalid_custom_domain',
+    );
+  });
 });

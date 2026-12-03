@@ -7,7 +7,7 @@ import {
   parseAttachmentsFromRawEmail,
 } from '../email/attachments';
 import { getIdentityStub, requestIp, requireIdentity } from '../lib/account';
-import { doJson } from '../lib/do';
+import { doJson, doPost } from '../lib/do';
 import { ApiError, safeJsonObject } from '../lib/http';
 import { isUuid } from '../lib/ids';
 import { deleteIdentityMail, setIdentityMailArchived } from '../lib/mail-ops';
@@ -152,10 +152,9 @@ mail.post('/:id/read', async (c) => {
   const identityId = requireIdentityId(c);
   await requireIdentity(c, identityId);
   const messageId = requireMessageId(c.req.param('id'));
-  const summary = await doJson<MailSummaryDTO>(
+  const summary = await doPost<MailSummaryDTO>(
     getIdentityStub(c.env, identityId),
     `/mail/${messageId}/read`,
-    { method: 'POST' },
   );
   return c.json(summary);
 });

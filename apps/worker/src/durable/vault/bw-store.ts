@@ -7,13 +7,8 @@ import {
 } from '@clavis/shared';
 import { internalError, internalJson } from '../../lib/do';
 import { isUuid, nowIso } from '../../lib/ids';
-import { bwAttachmentR2Key } from '../../lib/r2-keys';
-import {
-  checkCipherPrecondition,
-  toCipherDto,
-  toFolderDto,
-  validateCipherInput,
-} from './cipher-codec';
+import { checkCipherPrecondition, toCipherDto, toFolderDto } from './cipher-codec';
+import { validateCipherInput } from './cipher-validation';
 import type {
   AttachmentRow,
   CipherRow,
@@ -23,7 +18,7 @@ import type {
 } from './context';
 
 /**
- * Bitwarden-compatible sync, folders, ciphers, and encrypted attachment CRUD.
+ * Bitwarden-compatible sync, folders, and cipher CRUD.
  * Coordinates atomically with linked `native_vault_items` rows in the shared
  * VaultDO SQLite database to preserve single-writer revision invariants (F3).
  */
@@ -158,14 +153,39 @@ export class BwStoreService {
     return rows.map((row) => toCipherDto(row, byCipher.get(row.id) ?? [], origin));
   }
 
-  getCipher(id: string, url: URL): Response {
-    const row = this.db.sql.one<CipherRow>('SELECT * FROM bw_ciphers WHERE id = ?', id);
-    if (!row) return internalError(404, 'cipher_not_found', 'Cipher not found');
-    const attachments = this.db.sql.all<AttachmentRow>(
+  private listAttachmentsForCipher(id: string): AttachmentRow[] {
+    return this.db.sql.all<AttachmentRow>(
       'SELECT * FROM bw_attachments WHERE cipher_id = ? ORDER BY created_at ASC',
       id,
     );
-    return internalJson(toCipherDto(row, attachments, url.searchParams.get('origin') ?? ''));
+  }
+
+  private loadCipherForMutation(
+    id: string,
+    body: Record<string, unknown>,
+    url: URL,
+  ): { ok: true; existing: CipherRow; linkedNative: NativeItemRow | null } | { ok: false; response: Response } {
+    const existing = this.db.sql.one<CipherRow>('SELECT * FROM bw_ciphers WHERE id = ?', id);
+    if (!existing) return { ok: false, response: internalError(404, 'cipher_not_found', 'Cipher not found') };
+    const linkedNative =
+      this.db.sql.one<NativeItemRow>('SELECT * FROM native_vault_items WHERE id = ?', id) ?? null;
+    const effectiveRev = Math.max(existing.revision, linkedNative?.revision ?? 0);
+    const precondError = checkCipherPrecondition(
+      { ...existing, revision: effectiveRev },
+      body,
+      url,
+      true,
+    );
+    if (precondError) return { ok: false, response: precondError };
+    return { ok: true, existing, linkedNative };
+  }
+
+  getCipher(id: string, url: URL): Response {
+    const row = this.db.sql.one<CipherRow>('SELECT * FROM bw_ciphers WHERE id = ?', id);
+    if (!row) return internalError(404, 'cipher_not_found', 'Cipher not found');
+    return internalJson(
+      toCipherDto(row, this.listAttachmentsForCipher(id), url.searchParams.get('origin') ?? ''),
+    );
   }
 
   createCipher(body: Record<string, unknown>): Response {
@@ -208,21 +228,8 @@ export class BwStoreService {
   }
 
   updateCipher(id: string, body: Record<string, unknown>, url: URL): Response {
-    const existing = this.db.sql.one<CipherRow>('SELECT * FROM bw_ciphers WHERE id = ?', id);
-    if (!existing) return internalError(404, 'cipher_not_found', 'Cipher not found');
-
-    const linkedNative = this.db.sql.one<NativeItemRow>(
-      'SELECT * FROM native_vault_items WHERE id = ?',
-      id,
-    );
-    const effectiveRev = Math.max(existing.revision, linkedNative?.revision ?? 0);
-    const precondError = checkCipherPrecondition(
-      { ...existing, revision: effectiveRev },
-      body,
-      url,
-      true,
-    );
-    if (precondError) return precondError;
+    const loaded = this.loadCipherForMutation(id, body, url);
+    if (!loaded.ok) return loaded.response;
 
     const parsed = validateCipherInput(body);
     if (!parsed.ok) return internalError(400, 'invalid_cipher', parsed.error);
@@ -251,7 +258,7 @@ export class BwStoreService {
         now,
         id,
       );
-      if (linkedNative) {
+      if (loaded.linkedNative) {
         this.db.sql.exec(
           `UPDATE native_vault_items
            SET revision = ?, native_stale = 1, updated_at = ?
@@ -263,29 +270,16 @@ export class BwStoreService {
       }
     });
     const updated = this.db.sql.one<CipherRow>('SELECT * FROM bw_ciphers WHERE id = ?', id);
-    const attachments = this.db.sql.all<AttachmentRow>(
-      'SELECT * FROM bw_attachments WHERE cipher_id = ? ORDER BY created_at ASC',
-      id,
-    );
     const origin = typeof body.origin === 'string' ? body.origin : '';
-    return internalJson({ cipher: toCipherDto(updated ?? undefined, attachments, origin), revision: rev });
+    return internalJson({
+      cipher: toCipherDto(updated ?? undefined, this.listAttachmentsForCipher(id), origin),
+      revision: rev,
+    });
   }
 
   softDeleteCipher(id: string, url: URL, body: Record<string, unknown>): Response {
-    const existing = this.db.sql.one<CipherRow>('SELECT * FROM bw_ciphers WHERE id = ?', id);
-    if (!existing) return internalError(404, 'cipher_not_found', 'Cipher not found');
-    const linkedNative = this.db.sql.one<NativeItemRow>(
-      'SELECT * FROM native_vault_items WHERE id = ?',
-      id,
-    );
-    const effectiveRev = Math.max(existing.revision, linkedNative?.revision ?? 0);
-    const precondError = checkCipherPrecondition(
-      { ...existing, revision: effectiveRev },
-      body,
-      url,
-      true,
-    );
-    if (precondError) return precondError;
+    const loaded = this.loadCipherForMutation(id, body, url);
+    if (!loaded.ok) return loaded.response;
     const now = nowIso();
     let rev = 0;
     let affectedIdentityId: string | null = null;
@@ -298,8 +292,8 @@ export class BwStoreService {
         now,
         id,
       );
-      if (linkedNative) {
-        affectedIdentityId = linkedNative.identity_id;
+      if (loaded.linkedNative) {
+        affectedIdentityId = loaded.linkedNative.identity_id;
         this.db.sql.exec(
           'UPDATE native_vault_items SET deleted_at = ?, revision = ?, native_stale = 1, updated_at = ? WHERE id = ?',
           now,
@@ -312,7 +306,7 @@ export class BwStoreService {
            VALUES (?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET revision = excluded.revision, deleted_at = excluded.deleted_at`,
           id,
-          linkedNative.identity_id,
+          loaded.linkedNative.identity_id,
           rev,
           now,
         );
@@ -325,20 +319,8 @@ export class BwStoreService {
   }
 
   restoreCipher(id: string, url: URL, body: Record<string, unknown>): Response {
-    const existing = this.db.sql.one<CipherRow>('SELECT * FROM bw_ciphers WHERE id = ?', id);
-    if (!existing) return internalError(404, 'cipher_not_found', 'Cipher not found');
-    const linkedNative = this.db.sql.one<NativeItemRow>(
-      'SELECT * FROM native_vault_items WHERE id = ?',
-      id,
-    );
-    const effectiveRev = Math.max(existing.revision, linkedNative?.revision ?? 0);
-    const precondError = checkCipherPrecondition(
-      { ...existing, revision: effectiveRev },
-      body,
-      url,
-      true,
-    );
-    if (precondError) return precondError;
+    const loaded = this.loadCipherForMutation(id, body, url);
+    if (!loaded.ok) return loaded.response;
     const now = nowIso();
     let rev = 0;
     let affectedIdentityId: string | null = null;
@@ -350,8 +332,8 @@ export class BwStoreService {
         now,
         id,
       );
-      if (linkedNative) {
-        affectedIdentityId = linkedNative.identity_id;
+      if (loaded.linkedNative) {
+        affectedIdentityId = loaded.linkedNative.identity_id;
         this.db.sql.exec(
           'UPDATE native_vault_items SET deleted_at = NULL, revision = ?, native_stale = 1, updated_at = ? WHERE id = ?',
           rev,
@@ -362,16 +344,12 @@ export class BwStoreService {
       }
     });
     const updated = this.db.sql.one<CipherRow>('SELECT * FROM bw_ciphers WHERE id = ?', id);
-    const attachments = this.db.sql.all<AttachmentRow>(
-      'SELECT * FROM bw_attachments WHERE cipher_id = ? ORDER BY created_at ASC',
-      id,
-    );
     const nativeCount = affectedIdentityId
       ? this.db.activeNativeCountForIdentity(affectedIdentityId)
       : null;
     const origin = typeof body.origin === 'string' ? body.origin : '';
     return internalJson({
-      cipher: toCipherDto(updated ?? undefined, attachments, origin),
+      cipher: toCipherDto(updated ?? undefined, this.listAttachmentsForCipher(id), origin),
       revision: rev,
       affectedIdentityId,
       nativeCount,
@@ -379,20 +357,8 @@ export class BwStoreService {
   }
 
   hardDeleteCipher(id: string, url: URL, body: Record<string, unknown>): Response {
-    const existing = this.db.sql.one<CipherRow>('SELECT * FROM bw_ciphers WHERE id = ?', id);
-    if (!existing) return internalError(404, 'cipher_not_found', 'Cipher not found');
-    const linkedNative = this.db.sql.one<NativeItemRow>(
-      'SELECT * FROM native_vault_items WHERE id = ?',
-      id,
-    );
-    const effectiveRev = Math.max(existing.revision, linkedNative?.revision ?? 0);
-    const precondError = checkCipherPrecondition(
-      { ...existing, revision: effectiveRev },
-      body,
-      url,
-      true,
-    );
-    if (precondError) return precondError;
+    const loaded = this.loadCipherForMutation(id, body, url);
+    if (!loaded.ok) return loaded.response;
     const attachments = this.db.sql.all<AttachmentRow>(
       'SELECT * FROM bw_attachments WHERE cipher_id = ?',
       id,
@@ -411,15 +377,15 @@ export class BwStoreService {
         rev,
         now,
       );
-      if (linkedNative) {
-        affectedIdentityId = linkedNative.identity_id;
+      if (loaded.linkedNative) {
+        affectedIdentityId = loaded.linkedNative.identity_id;
         this.db.sql.exec('DELETE FROM native_vault_items WHERE id = ?', id);
         this.db.sql.exec(
           `INSERT INTO native_vault_tombstones (id, identity_id, revision, deleted_at)
            VALUES (?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET revision = excluded.revision, deleted_at = excluded.deleted_at`,
           id,
-          linkedNative.identity_id,
+          loaded.linkedNative.identity_id,
           rev,
           now,
         );
@@ -435,118 +401,5 @@ export class BwStoreService {
       affectedIdentityId,
       nativeCount,
     });
-  }
-
-  // ---------------------------------------------------------------- attachments
-
-  addAttachment(
-    cipherId: string,
-    body: {
-      id?: string;
-      fileName?: unknown;
-      key?: unknown;
-      size?: number;
-      r2Key?: string;
-      origin?: string;
-    },
-  ): Response {
-    const cipher = this.db.sql.one<CipherRow>('SELECT * FROM bw_ciphers WHERE id = ?', cipherId);
-    if (!cipher) return internalError(404, 'cipher_not_found', 'Cipher not found');
-    if (!isValidCipherString(body.fileName)) {
-      return internalError(400, 'invalid_cipherstring', 'Attachment fileName must be a CipherString');
-    }
-    if (body.key != null && !isValidCipherString(body.key)) {
-      return internalError(400, 'invalid_cipherstring', 'Attachment key must be a CipherString');
-    }
-    const id = typeof body.id === 'string' && isUuid(body.id) ? body.id : crypto.randomUUID();
-    const size = typeof body.size === 'number' && body.size >= 0 ? Math.trunc(body.size) : 0;
-    const r2Key = typeof body.r2Key === 'string' ? body.r2Key : bwAttachmentR2Key(cipherId, id);
-    const now = nowIso();
-    let rev = 0;
-    this.db.transaction(() => {
-      rev = this.db.bumpCanonicalRevision(now);
-      this.db.sql.exec(
-        `INSERT INTO bw_attachments (id, cipher_id, file_name, key, size, r2_key, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        id,
-        cipherId,
-        String(body.fileName),
-        typeof body.key === 'string' ? body.key : null,
-        size,
-        r2Key,
-        now,
-      );
-      this.db.sql.exec(
-        'UPDATE bw_ciphers SET revision = ?, revision_date = ? WHERE id = ?',
-        rev,
-        now,
-        cipherId,
-      );
-      this.db.sql.exec(
-        'UPDATE native_vault_items SET revision = ?, updated_at = ? WHERE id = ?',
-        rev,
-        now,
-        cipherId,
-      );
-    });
-    const updated = this.db.sql.one<CipherRow>('SELECT * FROM bw_ciphers WHERE id = ?', cipherId);
-    const attachments = this.db.sql.all<AttachmentRow>(
-      'SELECT * FROM bw_attachments WHERE cipher_id = ? ORDER BY created_at ASC',
-      cipherId,
-    );
-    return internalJson(
-      {
-        attachmentId: id,
-        r2Key,
-        cipher: toCipherDto(updated ?? undefined, attachments, body.origin ?? ''),
-        revision: rev,
-      },
-      201,
-    );
-  }
-
-  getAttachment(cipherId: string, attachmentId: string): Response {
-    const row = this.db.sql.one<AttachmentRow>(
-      'SELECT * FROM bw_attachments WHERE id = ? AND cipher_id = ?',
-      attachmentId,
-      cipherId,
-    );
-    if (!row) return internalError(404, 'attachment_not_found', 'Attachment not found');
-    return internalJson({
-      id: row.id,
-      cipherId: row.cipher_id,
-      fileName: row.file_name,
-      key: row.key,
-      size: row.size,
-      r2Key: row.r2_key,
-    });
-  }
-
-  deleteAttachment(cipherId: string, attachmentId: string): Response {
-    const row = this.db.sql.one<AttachmentRow>(
-      'SELECT * FROM bw_attachments WHERE id = ? AND cipher_id = ?',
-      attachmentId,
-      cipherId,
-    );
-    if (!row) return internalError(404, 'attachment_not_found', 'Attachment not found');
-    const now = nowIso();
-    let rev = 0;
-    this.db.transaction(() => {
-      rev = this.db.bumpCanonicalRevision(now);
-      this.db.sql.exec('DELETE FROM bw_attachments WHERE id = ? AND cipher_id = ?', attachmentId, cipherId);
-      this.db.sql.exec(
-        'UPDATE bw_ciphers SET revision = ?, revision_date = ? WHERE id = ?',
-        rev,
-        now,
-        cipherId,
-      );
-      this.db.sql.exec(
-        'UPDATE native_vault_items SET revision = ?, updated_at = ? WHERE id = ?',
-        rev,
-        now,
-        cipherId,
-      );
-    });
-    return internalJson({ ok: true, r2Key: row.r2_key, revision: rev });
   }
 }

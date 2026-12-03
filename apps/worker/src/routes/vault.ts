@@ -14,7 +14,7 @@ import {
   requestIp,
   requireIdentity,
 } from '../lib/account';
-import { DOError, doJson } from '../lib/do';
+import { DOError, doDelete, doJson, doPost, doPut } from '../lib/do';
 import { broadcastRealtime, recordAudit, syncIdentityVaultCount } from '../lib/effects';
 import { ApiError } from '../lib/http';
 import { isUuid } from '../lib/ids';
@@ -77,13 +77,10 @@ vault.get('/key', async (c) => {
 
 vault.put('/bridge-key', requireWeb, async (c) => {
   const body = await parseJson(c, BridgeKeySchema);
-  const res = await doJson<{ ok: boolean; hasBridgeKey: boolean }>(
+  const res = await doPut<{ ok: boolean; hasBridgeKey: boolean }>(
     getVaultStub(c.env),
     '/bridge-key',
-    {
-      method: 'PUT',
-      body: JSON.stringify(body),
-    },
+    body,
   );
   await recordAudit(c.env, {
     event: 'vault.bridge_updated',
@@ -100,20 +97,17 @@ vault.post('/migrate-kdf', requireWeb, async (c) => {
   await ensureLegacyVaultMigrated(c.env);
   // Single authoritative transaction inside VaultDO commits re-encrypted items, bridgeKey,
   // KDF descriptor, and check blob atomically (F1).
-  const migrated = await doJson<{
+  const migrated = await doPost<{
     ok: boolean;
     revision: number;
     migratedCount: number;
     vaultKey: VaultKeyDTO;
   }>(getVaultStub(c.env), '/native/migrate-kdf', {
-    method: 'POST',
-    body: JSON.stringify({
-      kdf: body.kdf,
-      check: body.check,
-      expectedRevision: body.expectedRevision,
-      items: body.items,
-      bridgeKey: body.bridgeKey,
-    }),
+    kdf: body.kdf,
+    check: body.check,
+    expectedRevision: body.expectedRevision,
+    items: body.items,
+    bridgeKey: body.bridgeKey,
   });
   await broadcastVaultChange(c.env, migrated.revision, undefined, false);
   await recordAudit(c.env, {
@@ -188,22 +182,19 @@ vault.post('/', async (c) => {
   const body = await parseJson(c, CreateSchema);
   const identity = await requireIdentity(c, body.identityId);
   await ensureLegacyVaultMigrated(c.env, identity.id);
-  const result = await doJson<{
+  const result = await doPost<{
     item: VaultItemDTO;
     count: number;
     revision: number;
     bwSynced: boolean;
   }>(getVaultStub(c.env), '/native/items', {
-    method: 'POST',
-    body: JSON.stringify({
-      id: body.id,
-      identityId: identity.id,
-      kind: body.kind,
-      blob: body.blob,
-      syncCipher: body.syncCipher ?? null,
-      reconcileFromCipher: body.reconcileFromCipher ?? false,
-      baseRevision: body.baseRevision,
-    }),
+    id: body.id,
+    identityId: identity.id,
+    kind: body.kind,
+    blob: body.blob,
+    syncCipher: body.syncCipher ?? null,
+    reconcileFromCipher: body.reconcileFromCipher ?? false,
+    baseRevision: body.baseRevision,
   });
   await syncIdentityVaultCount(c.env, identity.id, result.count);
   await broadcastVaultChange(c.env, result.revision, body.id, result.bwSynced);
@@ -223,21 +214,18 @@ async function handleUpdateItem(c: Context<AppEnv, '/:id'>) {
   await ensureLegacyVaultMigrated(c.env, identity.id);
   const ifMatchRev = parseIfMatchRevision(c.req.header('if-match'));
   const baseRevision = body.baseRevision ?? ifMatchRev ?? undefined;
-  const result = await doJson<{
+  const result = await doPut<{
     item: VaultItemDTO;
     count: number;
     revision: number;
     bwSynced: boolean;
   }>(getVaultStub(c.env), `/native/items/${encodeURIComponent(id)}`, {
-    method: 'PUT',
-    body: JSON.stringify({
-      identityId: identity.id,
-      kind: body.kind,
-      blob: body.blob,
-      baseRevision,
-      syncCipher: body.syncCipher ?? null,
-      reconcileOnly: body.reconcileOnly ?? false,
-    }),
+    identityId: identity.id,
+    kind: body.kind,
+    blob: body.blob,
+    baseRevision,
+    syncCipher: body.syncCipher ?? null,
+    reconcileOnly: body.reconcileOnly ?? false,
   });
   await syncIdentityVaultCount(c.env, identity.id, result.count);
   if (!body.reconcileOnly) {
@@ -271,15 +259,13 @@ vault.delete('/:id', async (c) => {
   } else if (ifMatchRev !== null) {
     qs.set('baseRevision', String(ifMatchRev));
   }
-  const result = await doJson<{
+  const result = await doDelete<{
     ok: boolean;
     count: number;
     revision: number;
     bwSynced: boolean;
     removedR2Keys?: string[];
-  }>(getVaultStub(c.env), `/native/items/${encodeURIComponent(id)}?${qs.toString()}`, {
-    method: 'DELETE',
-  });
+  }>(getVaultStub(c.env), `/native/items/${encodeURIComponent(id)}?${qs.toString()}`);
   for (const r2Key of result.removedR2Keys ?? []) {
     await c.env.MAIL_BUCKET.delete(r2Key).catch(() => undefined);
   }
@@ -302,15 +288,12 @@ async function ensureNativeVaultKey(env: Env): Promise<VaultKeyDTO> {
       '/state',
     ).catch(() => ({ ownerId: null }));
     if (accountState.ownerId) {
-      await doJson(getVaultStub(env), '/native/key', {
-        method: 'POST',
-        body: JSON.stringify({
-          accountId: accountState.ownerId,
-          kdf: key.kdf,
-          check: key.check,
-          createdAt: key.createdAt,
-          seedIfMissing: true,
-        }),
+      await doPost(getVaultStub(env), '/native/key', {
+        accountId: accountState.ownerId,
+        kdf: key.kdf,
+        check: key.check,
+        createdAt: key.createdAt,
+        seedIfMissing: true,
       }).catch(() => undefined);
       return { ...key, accountId: accountState.ownerId };
     }
@@ -329,15 +312,12 @@ async function ensureNativeVaultKey(env: Env): Promise<VaultKeyDTO> {
     }
     throw error;
   }
-  const seeded = await doJson<VaultKeyDTO>(getVaultStub(env), '/native/key', {
-    method: 'POST',
-    body: JSON.stringify({
-      accountId: legacy.accountId,
-      kdf: legacy.kdf,
-      check: legacy.check,
-      createdAt: legacy.createdAt,
-      seedIfMissing: true,
-    }),
+  const seeded = await doPost<VaultKeyDTO>(getVaultStub(env), '/native/key', {
+    accountId: legacy.accountId,
+    kdf: legacy.kdf,
+    check: legacy.check,
+    createdAt: legacy.createdAt,
+    seedIfMissing: true,
   });
   return {
     ...seeded,
@@ -355,13 +335,10 @@ async function ensureLegacyVaultMigrated(env: Env, identityId?: string): Promise
   }
   if (targetIds.length === 0) return;
 
-  const { pending } = await doJson<{ pending: string[] }>(
+  const { pending } = await doPost<{ pending: string[] }>(
     getVaultStub(env),
     '/native/legacy-pending',
-    {
-      method: 'POST',
-      body: JSON.stringify({ identityIds: targetIds }),
-    },
+    { identityIds: targetIds },
   );
   if (pending.length === 0) return;
 
@@ -373,18 +350,15 @@ async function ensureLegacyVaultMigrated(env: Env, identityId?: string): Promise
       items: VaultItemDTO[];
       tombstones: Array<{ id: string; revision: number; deletedAt: string }>;
     }>(getIdentityStub(env, id), '/vault/export');
-    const imported = await doJson<{
+    const imported = await doPost<{
       importedItems: number;
       importedTombstones: number;
       count: number;
       revision: number;
     }>(getVaultStub(env), '/native/import-legacy', {
-      method: 'POST',
-      body: JSON.stringify({
-        identityId: id,
-        items: exported.items,
-        tombstones: exported.tombstones,
-      }),
+      identityId: id,
+      items: exported.items,
+      tombstones: exported.tombstones,
     });
     if (imported.importedItems > 0 || imported.importedTombstones > 0) {
       await syncIdentityVaultCount(env, id, imported.count);

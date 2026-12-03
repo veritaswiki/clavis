@@ -12,9 +12,9 @@ import { getGatewayStub } from '../lib/account';
 import {
   authenticateAgentRequest,
   executeCustodyHttp,
-  executeCustodyProbe,
   filterVisibleCredentials,
 } from '../lib/custody-engine';
+import { executeCustodyProbe } from '../lib/custody-probe';
 import { executeCustodyMail } from '../lib/custody-tools';
 import { DOError, doJson } from '../lib/do';
 import { createMailDraftSchema, invokeSchema } from '../lib/gateway-schemas';

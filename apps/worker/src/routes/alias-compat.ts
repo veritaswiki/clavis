@@ -13,7 +13,7 @@ import {
 } from '@clavis/shared';
 import type { AppEnv, Env } from '../env';
 import { getAccountStub, requestIp } from '../lib/account';
-import { doJson } from '../lib/do';
+import { doDelete, doJson, doPost, doPut } from '../lib/do';
 import { resolveEffectiveMailDomain } from '../lib/domain';
 import { provisionIdentity } from '../lib/effects';
 import { ApiError, extractBearerToken, safeJsonObject } from '../lib/http';
@@ -75,20 +75,14 @@ aliasKeyRoutes.get('/', async (c) => {
 
 aliasKeyRoutes.post('/', async (c) => {
   const body = await parseJson(c, CreateAliasKeySchema);
-  const created = await doJson<AliasKeyCreatedDTO>(getAccountStub(c.env), '/alias-keys', {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
+  const created = await doPost<AliasKeyCreatedDTO>(getAccountStub(c.env), '/alias-keys', body);
   return c.json(created, 201);
 });
 
 aliasKeyRoutes.delete('/:id', async (c) => {
   const id = c.req.param('id');
   if (!id || id.length > 80) throw new ApiError(400, 'invalid_key', 'Alias key id is invalid');
-  await doJson(getAccountStub(c.env), '/alias-keys/revoke', {
-    method: 'POST',
-    body: JSON.stringify({ id }),
-  });
+  await doPost(getAccountStub(c.env), '/alias-keys/revoke', { id });
   return c.json({ ok: true });
 });
 
@@ -105,13 +99,10 @@ mobileSettingsRoutes.get('/otp-forwarding', async (c) => {
 
 mobileSettingsRoutes.put('/otp-forwarding', async (c) => {
   const body = await parseJson(c, OtpForwardingSchema);
-  const settings = await doJson<OtpForwardingSettingsDTO>(
+  const settings = await doPut<OtpForwardingSettingsDTO>(
     getAccountStub(c.env),
     '/settings/otp-forwarding',
-    {
-      method: 'PUT',
-      body: JSON.stringify(body),
-    },
+    body,
   );
   return c.json(settings);
 });
@@ -130,17 +121,14 @@ mobileSettingsRoutes.get('/push/subscriptions', async (c) => {
 
 mobileSettingsRoutes.post('/push/subscriptions', async (c) => {
   const body = await parseJson(c, PushSubscriptionSchema);
-  const saved = await doJson<PushSubscriptionSummaryDTO>(
+  const saved = await doPost<PushSubscriptionSummaryDTO>(
     getAccountStub(c.env),
     '/push/subscriptions',
     {
-      method: 'POST',
-      body: JSON.stringify({
-        endpoint: body.endpoint,
-        p256dh: body.keys.p256dh,
-        auth: body.keys.auth,
-        userAgent: c.req.header('user-agent') ?? null,
-      }),
+      endpoint: body.endpoint,
+      p256dh: body.keys.p256dh,
+      auth: body.keys.auth,
+      userAgent: c.req.header('user-agent') ?? null,
     },
   );
   return c.json(saved, 201);
@@ -163,9 +151,7 @@ mobileSettingsRoutes.post('/push/test', async (c) => {
 
 mobileSettingsRoutes.delete('/push/subscriptions/:id', async (c) => {
   const id = c.req.param('id');
-  await doJson(getAccountStub(c.env), `/push/subscriptions/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-  });
+  await doDelete(getAccountStub(c.env), `/push/subscriptions/${encodeURIComponent(id)}`);
   return c.json({ ok: true });
 });
 
@@ -179,13 +165,10 @@ mobileSettingsRoutes.get('/mail-retention', async (c) => {
 
 mobileSettingsRoutes.put('/mail-retention', async (c) => {
   const body = await parseJson(c, MailRetentionSchema);
-  const settings = await doJson<MailRetentionSettingsDTO>(
+  const settings = await doPut<MailRetentionSettingsDTO>(
     getAccountStub(c.env),
     '/settings/mail-retention',
-    {
-      method: 'PUT',
-      body: JSON.stringify({ retentionDays: body.retentionDays, ip: requestIp(c) }),
-    },
+    { retentionDays: body.retentionDays, ip: requestIp(c) },
   );
   return c.json(settings);
 });
@@ -288,9 +271,8 @@ async function requireAliasGenKey(
   if (!token) {
     throw new ApiError(401, 'unauthorized', 'A scoped Clavis alias_gen API key is required');
   }
-  const res = await doJson<AliasKeyValidation>(getAccountStub(c.env), '/alias-keys/validate', {
-    method: 'POST',
-    body: JSON.stringify({ token }),
+  const res = await doPost<AliasKeyValidation>(getAccountStub(c.env), '/alias-keys/validate', {
+    token,
   });
   if (!res.valid || !res.id || res.scope !== 'alias_gen') {
     throw new ApiError(401, 'unauthorized', 'Alias API key is invalid, revoked, or expired');

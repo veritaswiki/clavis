@@ -3,31 +3,33 @@ import type { Env } from '../env';
 import { internalError, internalJson } from '../lib/do';
 import { DoSql, SlidingWindowRateLimiter } from '../lib/do-sql';
 import {
-  addAudit,
   changeOwnerPassword,
   checkLoginRateLimit,
   checkPasskeyOptionsRateLimit,
   completeSetup,
+  ensureOwnerWebAuthnUserId,
+  getAccountStateSnapshot,
+  getVaultKey,
+  loginOwner,
+  loginOwnerByPasskey,
+  recordPasskeyLoginFailure,
+  setDomain,
+  setVaultKey,
+  setupOwner,
+  verifyOwnerPassphrase,
+} from './account/auth';
+import {
+  addAudit,
   consumePairing,
   consumeRealtimeTicket,
   createPairing,
   createRealtimeTicket,
-  ensureOwnerWebAuthnUserId,
-  getAccountStateSnapshot,
-  getVaultKey,
   listAudit,
   listExtensionTokens,
-  loginOwner,
-  loginOwnerByPasskey,
-  recordPasskeyLoginFailure,
   revokeExtensionToken,
   revokeSession,
-  setDomain,
-  setVaultKey,
-  setupOwner,
   validateSession,
-  verifyOwnerPassphrase,
-} from './account/auth';
+} from './account/sessions-pairing';
 import {
   createIdentity,
   deleteIdentity,
@@ -60,14 +62,16 @@ import {
 } from './account/mobile-settings';
 import {
   approveOidcAuthorize,
-  createOidcClient,
-  deleteOidcClient,
   getOidcJwks,
-  listOidcClients,
   redeemOidcToken,
   resolveOidcUserInfo,
   validateOidcAuthorize,
 } from './account/oidc';
+import {
+  createOidcClient,
+  deleteOidcClient,
+  listOidcClients,
+} from './account/oidc-clients';
 import { migrateAccountSchema } from './account/schema';
 import type { AccountState, AccountStore, SessionValidation } from './account/types';
 import { getVapidInternalResponse, getVapidPublicResponse } from './account/vapid-keys';

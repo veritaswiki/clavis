@@ -1,7 +1,7 @@
 import type { Context } from 'hono';
 import type { z } from 'zod';
 import type { AppEnv } from '../env';
-import { ApiError } from './http';
+import { ApiError, safeJsonObject } from './http';
 
 export async function parseJson<T extends z.ZodType>(
   c: Context<AppEnv>,
@@ -16,6 +16,27 @@ export async function parseJson<T extends z.ZodType>(
   const parsed = schema.safeParse(raw);
   if (!parsed.success) {
     throw new ApiError(400, 'invalid_request', 'Invalid request body', parsed.error.flatten());
+  }
+  return parsed.data;
+}
+
+/**
+ * Parse an optional JSON object body (treating empty or non-JSON bodies as `{}`)
+ * and validate it against a Zod schema.
+ */
+export async function parseOptionalJson<T extends z.ZodType>(
+  c: Context<AppEnv>,
+  schema: T,
+  options: { code?: string; fallbackMessage?: string } = {},
+): Promise<z.infer<T>> {
+  const raw = await safeJsonObject(c);
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    throw new ApiError(
+      400,
+      options.code ?? 'invalid_request',
+      parsed.error.issues[0]?.message ?? options.fallbackMessage ?? 'Invalid request body',
+    );
   }
   return parsed.data;
 }

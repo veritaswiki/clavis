@@ -11,19 +11,22 @@ import identityRoutes from './routes/identities';
 import vaultRoutes from './routes/vault';
 import mailRoutes from './routes/mail';
 import realtimeRoutes from './routes/realtime';
+import { bitwardenAdminRoutes } from './routes/bitwarden-admin';
 import {
-  bitwardenAdminRoutes,
   bitwardenApiRoutes,
   bitwardenIdentityRoutes,
   bitwardenNotificationsRoutes,
-} from './routes/bitwarden';
+} from './routes/bitwarden-protocol';
 import {
   addyAliasRoutes,
   aliasKeyRoutes,
   mobileSettingsRoutes,
   simpleLoginRoutes,
 } from './routes/alias-compat';
-import { gatewayRoutes, publicShareRoutes } from './routes/gateway';
+import { gatewayAdminRoutes } from './routes/gateway-admin';
+import { gatewayAgentRoutes } from './routes/gateway-agent';
+import { gatewayDraftsSharesRoutes, publicShareRoutes } from './routes/gateway-drafts-shares';
+import { gatewayWebAuthnRoutes } from './routes/gateway-webauthn';
 import { domainSettingsRoutes } from './routes/domain-settings';
 import { cloudflareConnectRoutes } from './routes/cloudflare-connect';
 import { mcpRoutes } from './routes/mcp';
@@ -54,7 +57,10 @@ export function createApp(): Hono<AppEnv> {
   api.route('/cloudflare', cloudflareConnectRoutes);
   api.route('/settings', mobileSettingsRoutes);
   api.route('/oidc', oidcAdminRoutes);
-  api.route('/gateway', gatewayRoutes);
+  api.route('/gateway', gatewayAgentRoutes);
+  api.route('/gateway', gatewayAdminRoutes);
+  api.route('/gateway', gatewayWebAuthnRoutes);
+  api.route('/gateway', gatewayDraftsSharesRoutes);
   api.route('/shares', publicShareRoutes);
   // Addy.io compatible endpoint (strictly scoped to `alias_gen` keys)
   api.route('/aliases', addyAliasRoutes);

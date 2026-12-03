@@ -11,7 +11,7 @@ import {
 } from '@clavis/shared';
 import type { AppEnv } from '../env';
 import { getAccountStub, getGatewayStub, requestIp } from '../lib/account';
-import { DOError, doJson } from '../lib/do';
+import { DOError, doJson, doPost } from '../lib/do';
 import { resolveRequestAppContext } from '../lib/domain';
 import { webAuthnAssertionSchema } from '../lib/gateway-schemas';
 import { ApiError, clearSessionCookie, setSessionCookie } from '../lib/http';
@@ -57,17 +57,14 @@ auth.get('/session', optionalAuth, async (c) => {
 
 auth.post('/login', async (c) => {
   const body = await parseJson(c, LoginSchema);
-  const result = await doJson<{ token: string; expiresAt: string; email: string; ownerId?: string }>(
+  const result = await doPost<{ token: string; expiresAt: string; email: string; ownerId?: string }>(
     getAccountStub(c.env),
     '/login',
     {
-      method: 'POST',
-      body: JSON.stringify({
-        email: body.email,
-        secret: body.secret,
-        ip: requestIp(c),
-        userAgent: c.req.header('user-agent') ?? null,
-      }),
+      email: body.email,
+      secret: body.secret,
+      ip: requestIp(c),
+      userAgent: c.req.header('user-agent') ?? null,
     },
   );
   setSessionCookie(c, result.token, SESSION_TTL_SECONDS);
@@ -82,22 +79,19 @@ auth.post('/login', async (c) => {
 });
 
 auth.get('/passkey/options', async (c) => {
-  await doJson(getAccountStub(c.env), '/login/passkey/options-rate', {
-    method: 'POST',
-    body: JSON.stringify({ ip: requestIp(c) }),
-  });
+  await doPost(getAccountStub(c.env), '/login/passkey/options-rate', { ip: requestIp(c) });
   const { setup } = await getAccountState(c.env, c.req.url);
   if (!setup.ownerCreated) {
     return c.json({ enabled: false } satisfies PasskeyLoginOptionsDTO);
   }
   const reqCtx = resolveRequestAppContext(c.req.url, null);
-  const opts = await doJson<{
+  const opts = await doPost<{
     enabled: boolean;
     challengeId?: string;
     challenge?: string;
     expiresAt?: string;
     allowCredentialIds?: string[];
-  }>(getGatewayStub(c.env), '/webauthn/login-options', { method: 'POST' });
+  }>(getGatewayStub(c.env), '/webauthn/login-options');
 
   if (!opts.enabled) {
     return c.json({ enabled: false } satisfies PasskeyLoginOptionsDTO);
@@ -115,34 +109,25 @@ auth.get('/passkey/options', async (c) => {
 auth.post('/passkey/login', async (c) => {
   const body = await parseJson(c, PasskeyLoginSchema);
   const ip = requestIp(c);
-  await doJson(getAccountStub(c.env), '/login/passkey/check-rate', {
-    method: 'POST',
-    body: JSON.stringify({ ip }),
-  });
+  await doPost(getAccountStub(c.env), '/login/passkey/check-rate', { ip });
 
   const reqCtx = resolveRequestAppContext(c.req.url, null);
   let verified: { ok: true; passkeyId: string; label: string };
   try {
-    verified = await doJson<{ ok: true; passkeyId: string; label: string }>(
+    verified = await doPost<{ ok: true; passkeyId: string; label: string }>(
       getGatewayStub(c.env),
       '/webauthn/verify-login',
       {
-        method: 'POST',
-        body: JSON.stringify({
-          challengeId: body.challengeId,
-          assertion: body.assertion,
-          expectedOrigin: reqCtx.expectedOrigin,
-          expectedRpId: reqCtx.expectedRpId,
-        }),
+        challengeId: body.challengeId,
+        assertion: body.assertion,
+        expectedOrigin: reqCtx.expectedOrigin,
+        expectedRpId: reqCtx.expectedRpId,
       },
     );
   } catch (err) {
-    await doJson(getAccountStub(c.env), '/login/passkey/fail', {
-      method: 'POST',
-      body: JSON.stringify({
-        ip,
-        reason: err instanceof DOError ? err.code : 'verification_failed',
-      }),
+    await doPost(getAccountStub(c.env), '/login/passkey/fail', {
+      ip,
+      reason: err instanceof DOError ? err.code : 'verification_failed',
     }).catch(() => undefined);
     if (err instanceof DOError) {
       throw new ApiError(401, err.code, err.message);
@@ -150,17 +135,14 @@ auth.post('/passkey/login', async (c) => {
     throw err;
   }
 
-  const result = await doJson<{ token: string; expiresAt: string; email: string; ownerId?: string }>(
+  const result = await doPost<{ token: string; expiresAt: string; email: string; ownerId?: string }>(
     getAccountStub(c.env),
     '/login/passkey',
     {
-      method: 'POST',
-      body: JSON.stringify({
-        ip,
-        userAgent: c.req.header('user-agent') ?? null,
-        passkeyId: verified.passkeyId,
-        label: verified.label,
-      }),
+      ip,
+      userAgent: c.req.header('user-agent') ?? null,
+      passkeyId: verified.passkeyId,
+      label: verified.label,
     },
   );
   setSessionCookie(c, result.token, SESSION_TTL_SECONDS);
@@ -176,17 +158,14 @@ auth.post('/passkey/login', async (c) => {
 
 auth.post('/password', requireAuth, requireWeb, async (c) => {
   const body = await parseJson(c, ChangePasswordSchema);
-  const result = await doJson<{ token: string; expiresAt: string; email: string }>(
+  const result = await doPost<{ token: string; expiresAt: string; email: string }>(
     getAccountStub(c.env),
     '/owner/change-password',
     {
-      method: 'POST',
-      body: JSON.stringify({
-        currentSecret: body.currentSecret,
-        newSecret: body.newSecret,
-        ip: requestIp(c),
-        userAgent: c.req.header('user-agent') ?? null,
-      }),
+      currentSecret: body.currentSecret,
+      newSecret: body.newSecret,
+      ip: requestIp(c),
+      userAgent: c.req.header('user-agent') ?? null,
     },
   );
   setSessionCookie(c, result.token, SESSION_TTL_SECONDS);
@@ -196,38 +175,31 @@ auth.post('/password', requireAuth, requireWeb, async (c) => {
 auth.post('/logout', optionalAuth, async (c) => {
   const current = c.get('auth');
   if (current) {
-    await doJson(getAccountStub(c.env), '/sessions/revoke', {
-      method: 'POST',
-      body: JSON.stringify({ token: current.token }),
-    });
+    await doPost(getAccountStub(c.env), '/sessions/revoke', { token: current.token });
   }
   clearSessionCookie(c);
   return c.json({ ok: true });
 });
 
 auth.post('/pairing-token', requireAuth, requireWeb, async (c) => {
-  const result = await doJson<{ code: string; expiresAt: string }>(
+  const result = await doPost<{ code: string; expiresAt: string }>(
     getAccountStub(c.env),
     '/pairing/create',
-    { method: 'POST' },
   );
   return c.json(result);
 });
 
 auth.post('/pair', async (c) => {
   const body = await parseJson(c, PairSchema);
-  const result = await doJson<{
+  const result = await doPost<{
     token: string;
     expiresAt: string;
     label: string;
     ownerEmail: string;
   }>(getAccountStub(c.env), '/pairing/consume', {
-    method: 'POST',
-    body: JSON.stringify({
-      code: body.code,
-      label: body.label ?? 'Chrome extension',
-      ip: requestIp(c),
-    }),
+    code: body.code,
+    label: body.label ?? 'Chrome extension',
+    ip: requestIp(c),
   });
   return c.json({
     token: result.token,
@@ -245,10 +217,7 @@ auth.get('/tokens', requireAuth, requireWeb, async (c) => {
 auth.delete('/tokens/:id', requireAuth, requireWeb, async (c) => {
   const id = c.req.param('id');
   if (!id || id.length > 80) throw new ApiError(400, 'invalid_token', 'Token id is invalid');
-  await doJson(getAccountStub(c.env), '/tokens/revoke', {
-    method: 'POST',
-    body: JSON.stringify({ id }),
-  });
+  await doPost(getAccountStub(c.env), '/tokens/revoke', { id });
   return c.json({ ok: true });
 });
 

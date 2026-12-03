@@ -6,7 +6,7 @@ import type {
 } from '@clavis/shared';
 import type { Env } from '../env';
 import { getAccountStub, getIdentityStub } from './account';
-import { doJson } from './do';
+import { doDelete, doJson, doPost } from './do';
 import { broadcastRealtime, recordAudit } from './effects';
 import { nowIso } from './ids';
 
@@ -25,13 +25,10 @@ export async function setIdentityMailArchived(
     ip: string | null;
   },
 ): Promise<MailSummaryDTO> {
-  const summary = await doJson<MailSummaryDTO>(
+  const summary = await doPost<MailSummaryDTO>(
     getIdentityStub(env, input.identityId),
     `/mail/${encodeURIComponent(input.messageId)}/archive`,
-    {
-      method: 'POST',
-      body: JSON.stringify({ archived: input.archived }),
-    },
+    { archived: input.archived },
   );
   await recordAudit(env, {
     event: input.archived ? 'mail.archived' : 'mail.unarchived',
@@ -56,29 +53,24 @@ export async function deleteIdentityMail(
     ip: string | null;
   },
 ): Promise<{ ok: true; deletedId: string; r2ObjectsDeleted: number; messageCount: number }> {
-  const result = await doJson<{
+  const result = await doDelete<{
     ok: true;
     deletedId: string;
     r2Keys: string[];
     messageCount: number;
     lastReceivedAt: string | null;
-  }>(getIdentityStub(env, input.identityId), `/mail/${encodeURIComponent(input.messageId)}`, {
-    method: 'DELETE',
-  });
+  }>(getIdentityStub(env, input.identityId), `/mail/${encodeURIComponent(input.messageId)}`);
 
   if (result.r2Keys.length > 0) {
     await Promise.all(result.r2Keys.map((key) => env.MAIL_BUCKET.delete(key).catch(() => undefined)));
   }
 
-  await doJson(
+  await doPost(
     getAccountStub(env),
     `/identities/${encodeURIComponent(input.identityId)}/mail-stats/sync`,
     {
-      method: 'POST',
-      body: JSON.stringify({
-        messageCount: result.messageCount,
-        lastReceivedAt: result.lastReceivedAt,
-      }),
+      messageCount: result.messageCount,
+      lastReceivedAt: result.lastReceivedAt,
     },
   );
 
@@ -132,16 +124,13 @@ export async function runMailRetentionPurge(
 
   for (const identity of identities) {
     if (identity.messageCount <= 0) continue;
-    const purged = await doJson<{
+    const purged = await doPost<{
       deletedCount: number;
       deletedIds: string[];
       r2Keys: string[];
       messageCount: number;
       lastReceivedAt: string | null;
-    }>(getIdentityStub(env, identity.id), '/mail/purge', {
-      method: 'POST',
-      body: JSON.stringify({ cutoffIso }),
-    });
+    }>(getIdentityStub(env, identity.id), '/mail/purge', { cutoffIso });
 
     if (purged.deletedCount === 0) continue;
 
@@ -155,18 +144,15 @@ export async function runMailRetentionPurge(
     }
 
     messagesDeleted += purged.deletedCount;
-    await doJson(account, `/identities/${encodeURIComponent(identity.id)}/mail-stats/sync`, {
-      method: 'POST',
-      body: JSON.stringify({
-        messageCount: purged.messageCount,
-        lastReceivedAt: purged.lastReceivedAt,
-      }),
+    await doPost(account, `/identities/${encodeURIComponent(identity.id)}/mail-stats/sync`, {
+      messageCount: purged.messageCount,
+      lastReceivedAt: purged.lastReceivedAt,
     });
   }
 
-  await doJson(account, '/settings/mail-retention/record-purge', {
-    method: 'POST',
-    body: JSON.stringify({ deletedCount: messagesDeleted, at: nowIso() }),
+  await doPost(account, '/settings/mail-retention/record-purge', {
+    deletedCount: messagesDeleted,
+    at: nowIso(),
   });
 
   if (messagesDeleted > 0 || options.actor !== 'cron') {

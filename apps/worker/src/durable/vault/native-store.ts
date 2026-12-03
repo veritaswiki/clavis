@@ -8,7 +8,8 @@ import type {
 import { internalError, internalJson } from '../../lib/do';
 import { isUuid, nowIso } from '../../lib/ids';
 import { sanitizeVaultBlob } from '../../lib/vault-validation';
-import { isRecord, toCipherDto, toNativeItemDto, validateCipherInput } from './cipher-codec';
+import { toCipherDto, toNativeItemDto } from './cipher-codec';
+import { isRecord, validateCipherInput } from './cipher-validation';
 import type {
   AttachmentRow,
   CipherRow,

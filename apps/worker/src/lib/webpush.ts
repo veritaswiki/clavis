@@ -13,7 +13,7 @@ import {
 import type { Env } from '../env';
 import { getAccountStub } from './account';
 import { hmacSha256, toByteView } from './crypto';
-import { doJson } from './do';
+import { doDelete, doJson, doPost } from './do';
 import { resolveEffectiveCustomDomain } from './domain';
 import { fetchWithTimeout } from './fetch';
 
@@ -477,29 +477,28 @@ export async function deliverWebPushToOwner(
       const result = await sendWebPush(sub, payload, vapid, fetchImpl);
       if (result.ok) {
         delivered += 1;
-        await doJson(account, `/push/subscriptions/${encodeURIComponent(sub.id)}/delivery`, {
-          method: 'POST',
-          body: JSON.stringify({ ok: true }),
+        await doPost(account, `/push/subscriptions/${encodeURIComponent(sub.id)}/delivery`, {
+          ok: true,
         }).catch(() => undefined);
       } else if (result.expired) {
         removedExpired += 1;
-        await doJson(account, `/push/subscriptions/${encodeURIComponent(sub.id)}`, {
-          method: 'DELETE',
-        }).catch(() => undefined);
+        await doDelete(account, `/push/subscriptions/${encodeURIComponent(sub.id)}`).catch(
+          () => undefined,
+        );
         errors.push(`${sub.endpointHost}: expired (${result.status}), removed`);
       } else {
         errors.push(`${sub.endpointHost}: ${result.error ?? `HTTP ${result.status}`}`);
-        await doJson(account, `/push/subscriptions/${encodeURIComponent(sub.id)}/delivery`, {
-          method: 'POST',
-          body: JSON.stringify({ ok: false, error: result.error }),
+        await doPost(account, `/push/subscriptions/${encodeURIComponent(sub.id)}/delivery`, {
+          ok: false,
+          error: result.error,
         }).catch(() => undefined);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Push network error';
       errors.push(`${sub.endpointHost}: ${message}`);
-      await doJson(account, `/push/subscriptions/${encodeURIComponent(sub.id)}/delivery`, {
-        method: 'POST',
-        body: JSON.stringify({ ok: false, error: message }),
+      await doPost(account, `/push/subscriptions/${encodeURIComponent(sub.id)}/delivery`, {
+        ok: false,
+        error: message,
       }).catch(() => undefined);
     }
   }

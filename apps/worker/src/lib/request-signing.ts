@@ -2,17 +2,28 @@ import {
   base64ToBytes,
   bytesToBase64,
   bytesToHex,
-  isLocalhost,
   utf8,
   type AuthInjectionConfig,
   type AuthInjectionMode,
   type HmacKeyEncoding,
   type HmacTimestampFormat,
 } from '@clavis/shared';
-import { bodyToBytes, hmacBytes, sha256HexBytes } from './crypto';
+import {
+  ALWAYS_STRIPPED_HEADERS,
+  AWS_SIGV4_STRIPPED_HEADERS,
+  assertSecureSigningTransport,
+  signAwsSigV4Request,
+  type SignedRequestMetadata,
+  type SigningContext,
+} from './aws-sigv4';
+import { hmacBytes } from './crypto';
+
+export { signAwsSigV4Request };
+export type { SignedRequestMetadata, SigningContext };
 
 /**
- * Pure WebCrypto Edge Request Signing (`hmac-sha256`, `hmac-sha512`, `aws-sigv4`).
+ * Pure WebCrypto Edge Request Signing (`hmac-sha256`, `hmac-sha512`, `aws-sigv4`)
+ * and credential auth injection.
  *
  * Security invariants:
  * - Refuses signing over cleartext `http://` (except localhost in dev/test).
@@ -25,62 +36,6 @@ export const DEFAULT_HMAC_STRING_TO_SIGN = '{timestamp}\n{method}\n{pathWithQuer
 export const DEFAULT_HMAC_SIGNATURE_HEADER = 'X-Signature';
 export const DEFAULT_HMAC_TIMESTAMP_HEADER = 'X-Timestamp';
 export const DEFAULT_HMAC_KEY_HEADER = 'X-API-Key';
-
-const ALWAYS_STRIPPED_HEADERS = [
-  'host',
-  'authorization',
-  'proxy-authorization',
-  'cookie',
-  'x-api-key',
-] as const;
-
-const AWS_SIGV4_STRIPPED_HEADERS = [
-  'date',
-  'x-amz-date',
-  'x-amz-content-sha256',
-  'x-amz-security-token',
-  'x-amz-credential',
-  'x-amz-signature',
-  'x-amz-signedheaders',
-  'x-amz-algorithm',
-] as const;
-
-/** Hop-by-hop or Cloudflare proxy headers that may be mutated during fetch() and must not be signed. */
-const UNSIGNED_HOP_BY_HOP_HEADERS = new Set([
-  'connection',
-  'keep-alive',
-  'proxy-connection',
-  'transfer-encoding',
-  'upgrade',
-  'accept-encoding',
-  'user-agent',
-  'x-forwarded-for',
-  'x-forwarded-proto',
-  'x-forwarded-host',
-  'cf-connecting-ip',
-  'cf-ray',
-]);
-
-export interface SigningContext {
-  method: string;
-  url: URL;
-  headers: Headers;
-  body?: string | Uint8Array | null;
-  config: AuthInjectionConfig;
-  secretValue: string;
-  allowLocalhostHttp?: boolean;
-  /** Optional deterministic clock for RFC / AWS SigV4 vector verification. */
-  now?: Date;
-}
-
-export interface SignedRequestMetadata {
-  mode: 'hmac-sha256' | 'hmac-sha512' | 'aws-sigv4';
-  signatureHeader: string;
-  signature: string;
-  timestamp?: string;
-  signedHeaders?: string;
-  payloadHash?: string;
-}
 
 export function isSigningAuthMode(
   mode: AuthInjectionMode,
@@ -196,14 +151,6 @@ export function collectDerivedSecretsToScrub(
   return [...extras];
 }
 
-function assertSecureSigningTransport(url: URL, allowLocalhostHttp?: boolean): void {
-  const hostname = url.hostname.toLowerCase().replace(/\.$/, '');
-  const localAllowed = Boolean(allowLocalhostHttp && isLocalhost(hostname));
-  if (url.protocol !== 'https:' && !(localAllowed && url.protocol === 'http:')) {
-    throw new Error('Edge request signing refuses cleartext http:// targets (HTTPS required)');
-  }
-}
-
 function formatHmacTimestamp(date: Date, format: HmacTimestampFormat = 'unix-seconds'): string {
   if (format === 'unix-millis') {
     return String(date.getTime());
@@ -218,80 +165,6 @@ function bodyToUtf8String(body: string | Uint8Array | null | undefined): string 
   if (body === null || body === undefined) return '';
   if (typeof body === 'string') return body;
   return new TextDecoder().decode(body);
-}
-
-/**
- * RFC 3986 percent-encoding required by AWS Signature Version 4.
- */
-function awsUriEncode(value: string, encodeSlash = true): string {
-  const bytes = utf8(value);
-  let out = '';
-  for (const b of bytes) {
-    const isUnreserved =
-      (b >= 0x41 && b <= 0x5a) || // A-Z
-      (b >= 0x61 && b <= 0x7a) || // a-z
-      (b >= 0x30 && b <= 0x39) || // 0-9
-      b === 0x2d || // -
-      b === 0x5f || // _
-      b === 0x2e || // .
-      b === 0x7e; // ~
-    if (isUnreserved || (!encodeSlash && b === 0x2f)) {
-      out += String.fromCharCode(b);
-    } else {
-      out += `%${b.toString(16).toUpperCase().padStart(2, '0')}`;
-    }
-  }
-  return out;
-}
-
-function safeDecodePercent(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
-
-function buildAwsCanonicalUri(pathname: string, service: string): string {
-  if (!pathname || pathname === '/') return '/';
-  const isS3 = service.toLowerCase() === 's3';
-  return pathname
-    .split('/')
-    .map((segment) => {
-      if (segment === '') return '';
-      const decoded = safeDecodePercent(segment);
-      const once = awsUriEncode(decoded, true);
-      return isS3 ? once : awsUriEncode(once, true);
-    })
-    .join('/');
-}
-
-function buildAwsCanonicalQueryString(search: string): string {
-  const raw = search.startsWith('?') ? search.slice(1) : search;
-  if (!raw) return '';
-  const pairs: Array<[string, string]> = [];
-  for (const part of raw.split('&')) {
-    if (!part) continue;
-    const eq = part.indexOf('=');
-    const rawKey = eq === -1 ? part : part.slice(0, eq);
-    const rawVal = eq === -1 ? '' : part.slice(eq + 1);
-    pairs.push([
-      awsUriEncode(safeDecodePercent(rawKey), true),
-      awsUriEncode(safeDecodePercent(rawVal), true),
-    ]);
-  }
-  pairs.sort((a, b) => {
-    if (a[0] !== b[0]) return a[0] < b[0] ? -1 : 1;
-    if (a[1] !== b[1]) return a[1] < b[1] ? -1 : 1;
-    return 0;
-  });
-  return pairs.map(([k, v]) => `${k}=${v}`).join('&');
-}
-
-function formatAmzDate(date: Date): { amzDate: string; dateStamp: string } {
-  const iso = date.toISOString();
-  const amzDate = iso.replace(/[:-]|\.\d{3}/g, '');
-  return { amzDate, dateStamp: amzDate.slice(0, 8) };
 }
 
 function stripProtectedHeadersFrom(headers: Headers, config: AuthInjectionConfig): void {
@@ -367,92 +240,6 @@ export async function signHmacRequest(ctx: SigningContext): Promise<SignedReques
     signatureHeader,
     signature: encodedSig,
     timestamp,
-  };
-}
-
-/**
- * Sign an outbound request using AWS Signature Version 4 (`AWS4-HMAC-SHA256`).
- * Compatible with AWS APIs, Cloudflare R2 S3, MinIO, and Backblaze B2.
- */
-export async function signAwsSigV4Request(ctx: SigningContext): Promise<SignedRequestMetadata> {
-  const { config, url, headers, secretValue } = ctx;
-  if (config.mode !== 'aws-sigv4') {
-    throw new Error(`Expected aws-sigv4 auth mode, got "${config.mode}"`);
-  }
-  assertSecureSigningTransport(url, ctx.allowLocalhostHttp);
-
-  const accessKeyId = config.accessKeyId?.trim();
-  const region = config.awsRegion?.trim();
-  const service = config.awsService?.trim();
-  if (!accessKeyId || !region || !service) {
-    throw new Error('AWS SigV4 requires accessKeyId, awsRegion, and awsService');
-  }
-
-  stripProtectedHeadersFrom(headers, config);
-
-  const method = ctx.method.toUpperCase();
-  const now = ctx.now ?? new Date();
-  const { amzDate, dateStamp } = formatAmzDate(now);
-  const payloadHash = await sha256HexBytes(bodyToBytes(ctx.body));
-
-  headers.set('X-Amz-Date', amzDate);
-  const lowerService = service.toLowerCase();
-  if (lowerService === 's3' || lowerService === 'aoss') {
-    headers.set('X-Amz-Content-Sha256', payloadHash);
-  }
-
-  const headerMap = new Map<string, string>();
-  headerMap.set('host', url.host.toLowerCase());
-  headers.forEach((value, key) => {
-    const lower = key.toLowerCase();
-    if (lower === 'host' || lower === 'authorization' || UNSIGNED_HOP_BY_HOP_HEADERS.has(lower)) {
-      return;
-    }
-    headerMap.set(lower, value.trim().replace(/[ \t]+/g, ' '));
-  });
-
-  const sortedHeaderKeys = [...headerMap.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const canonicalHeaders = sortedHeaderKeys.map((k) => `${k}:${headerMap.get(k)}\n`).join('');
-  const signedHeaders = sortedHeaderKeys.join(';');
-
-  const canonicalUri = buildAwsCanonicalUri(url.pathname || '/', service);
-  const canonicalQueryString = buildAwsCanonicalQueryString(url.search);
-  const canonicalRequest = [
-    method,
-    canonicalUri,
-    canonicalQueryString,
-    canonicalHeaders,
-    signedHeaders,
-    payloadHash,
-  ].join('\n');
-
-  const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
-  const canonicalRequestHash = await sha256HexBytes(utf8(canonicalRequest));
-  const stringToSign = [
-    'AWS4-HMAC-SHA256',
-    amzDate,
-    credentialScope,
-    canonicalRequestHash,
-  ].join('\n');
-
-  const kDate = await hmacBytes('SHA-256', utf8(`AWS4${secretValue}`), utf8(dateStamp));
-  const kRegion = await hmacBytes('SHA-256', kDate, utf8(region));
-  const kService = await hmacBytes('SHA-256', kRegion, utf8(service));
-  const kSigning = await hmacBytes('SHA-256', kService, utf8('aws4_request'));
-  const signature = bytesToHex(await hmacBytes('SHA-256', kSigning, utf8(stringToSign)));
-
-  headers.set(
-    'Authorization',
-    `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`,
-  );
-
-  return {
-    mode: 'aws-sigv4',
-    signatureHeader: 'Authorization',
-    signature,
-    timestamp: amzDate,
-    signedHeaders,
-    payloadHash,
   };
 }
 

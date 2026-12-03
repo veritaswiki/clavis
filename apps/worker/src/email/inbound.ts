@@ -12,7 +12,7 @@ import {
 } from '@clavis/shared';
 import type { Env } from '../env';
 import { getAccountStub, getIdentityStub } from '../lib/account';
-import { doJson } from '../lib/do';
+import { doJson, doPost } from '../lib/do';
 import { extractEmailDomain, resolveEffectiveMailDomain } from '../lib/domain';
 import { broadcastRealtime, recordAudit } from '../lib/effects';
 import { nowIso, sha256Hex, sha256HexBytes } from '../lib/ids';
@@ -63,13 +63,10 @@ async function processInbound(message: ForwardableEmailMessage, env: Env): Promi
   const configuredDomain = resolveEffectiveMailDomain(env, state.domain);
   if (!configuredDomain || configuredDomain !== domain) return;
 
-  const resolved = await doJson<{ identity: { id: string; alias: string; site: string; status: string } | null }>(
+  const resolved = await doPost<{ identity: { id: string; alias: string; site: string; status: string } | null }>(
     account,
     '/identities/resolve',
-    {
-      method: 'POST',
-      body: JSON.stringify({ localPart, domain }),
-    },
+    { localPart, domain },
   );
   const identity = resolved.identity;
   if (!identity || identity.status !== 'active') return;
@@ -166,14 +163,11 @@ async function processInbound(message: ForwardableEmailMessage, env: Env): Promi
   };
 
   const identityStub = getIdentityStub(env, identity.id);
-  const inserted = await doJson<{
+  const inserted = await doPost<{
     duplicate: boolean;
     message: MailSummaryDTO;
     identity: { messageCount: number; lastReceivedAt: string | null };
-  }>(identityStub, '/mail', {
-    method: 'POST',
-    body: JSON.stringify({ message: record }),
-  });
+  }>(identityStub, '/mail', { message: record });
   if (inserted.duplicate) {
     // Clean up freshly written R2 objects so duplicate deliveries never orphan storage.
     const orphanKeys = [rawKey, ...(htmlKey ? [htmlKey] : []), ...(imagesKey ? [imagesKey] : [])];
@@ -181,10 +175,7 @@ async function processInbound(message: ForwardableEmailMessage, env: Env): Promi
     return;
   }
 
-  await doJson(account, `/identities/${encodeURIComponent(identity.id)}/mail-stats`, {
-    method: 'POST',
-    body: JSON.stringify({ receivedAt }),
-  });
+  await doPost(account, `/identities/${encodeURIComponent(identity.id)}/mail-stats`, { receivedAt });
   await recordAudit(env, {
     event: 'mail.received',
     actor: 'system',

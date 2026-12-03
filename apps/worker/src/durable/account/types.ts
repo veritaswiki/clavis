@@ -131,6 +131,10 @@ export interface AccountStore {
   readonly env: Env;
 }
 
+export function getOwner(store: AccountStore): OwnerRow | null {
+  return store.db.all<OwnerRow>('SELECT * FROM owner LIMIT 1')[0] ?? null;
+}
+
 export function getMeta(store: AccountStore, key: string): string | null {
   return store.db.getMeta('meta', key);
 }

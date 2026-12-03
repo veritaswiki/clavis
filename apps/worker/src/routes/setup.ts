@@ -9,7 +9,7 @@ import {
 import type { AppEnv } from '../env';
 import { getAccountStub, getVaultStub } from '../lib/account';
 import { getAccountState } from '../lib/setup-state';
-import { doJson } from '../lib/do';
+import { doPost } from '../lib/do';
 import { recordAudit } from '../lib/effects';
 import { ApiError, setSessionCookie } from '../lib/http';
 import { parseJson } from '../lib/validate';
@@ -100,21 +100,18 @@ setup.post('/', async (c) => {
     validatedConsoleUrl = parsed.origin;
   }
 
-  const created = await doJson<{
+  const created = await doPost<{
     token: string;
     expiresAt: string;
     email: string;
     ownerId?: string;
-  }>(getAccountStub(c.env), '/setup', {
-    method: 'POST',
-    body: JSON.stringify({ email: body.email, secret: body.secret }),
-  });
+  }>(getAccountStub(c.env), '/setup', { email: body.email, secret: body.secret });
   setSessionCookie(c, created.token, SESSION_TTL_SECONDS);
 
   if (normalizedDomain) {
-    await doJson<SetupStateDTO>(getAccountStub(c.env), '/domain', {
-      method: 'POST',
-      body: JSON.stringify({ domain: normalizedDomain, mxOk: false }),
+    await doPost<SetupStateDTO>(getAccountStub(c.env), '/domain', {
+      domain: normalizedDomain,
+      mxOk: false,
     });
     // Best-effort non-blocking MX check outside test runs so setup never stalls on external DNS
     const envMode = (c.env.ENVIRONMENT ?? 'production').toLowerCase();
@@ -126,10 +123,7 @@ setup.post('/', async (c) => {
           checkCloudflareEmailRouting(domainToCheck)
             .then((mx) => {
               if (!mx.cloudflare) return;
-              return doJson(accountStub, '/domain', {
-                method: 'POST',
-                body: JSON.stringify({ domain: domainToCheck, mxOk: true }),
-              });
+              return doPost(accountStub, '/domain', { domain: domainToCheck, mxOk: true });
             })
             .catch(() => undefined),
         );
@@ -140,31 +134,23 @@ setup.post('/', async (c) => {
   }
 
   if (body.vault) {
-    const state = await doJson<SetupStateDTO & { ownerId?: string | null }>(
+    const state = await doPost<SetupStateDTO & { ownerId?: string | null }>(
       getAccountStub(c.env),
       '/vault-key',
-      {
-        method: 'POST',
-        body: JSON.stringify({ kdf: body.vault.kdf, check: body.vault.check }),
-      },
+      { kdf: body.vault.kdf, check: body.vault.check },
     );
-    await doJson(getVaultStub(c.env), '/native/key', {
-      method: 'POST',
-      body: JSON.stringify({
-        accountId: state.ownerId ?? created.ownerId ?? undefined,
-        kdf: body.vault.kdf,
-        check: body.vault.check,
-        seedIfMissing: true,
-      }),
+    await doPost(getVaultStub(c.env), '/native/key', {
+      accountId: state.ownerId ?? created.ownerId ?? undefined,
+      kdf: body.vault.kdf,
+      check: body.vault.check,
+      seedIfMissing: true,
     });
   }
 
   const shouldComplete =
     body.complete === true || (Boolean(normalizedDomain && body.vault) && body.complete !== false);
   if (shouldComplete && normalizedDomain && body.vault) {
-    await doJson<SetupStateDTO>(getAccountStub(c.env), '/setup/complete', {
-      method: 'POST',
-    });
+    await doPost<SetupStateDTO>(getAccountStub(c.env), '/setup/complete');
   }
 
   const { setup: setupState } = await getAccountState(c.env, c.req.url);
@@ -226,10 +212,7 @@ setup.post('/domain', requireAuth, requireWeb, async (c) => {
   const domain = normalizeMailDomain(body.domain);
   if (!domain) throw new ApiError(400, 'invalid_domain', 'Enter a valid domain you control');
   const mx = await checkCloudflareEmailRouting(domain);
-  await doJson<SetupStateDTO>(getAccountStub(c.env), '/domain', {
-    method: 'POST',
-    body: JSON.stringify({ domain, mxOk: mx.cloudflare }),
-  });
+  await doPost<SetupStateDTO>(getAccountStub(c.env), '/domain', { domain, mxOk: mx.cloudflare });
   const { setup: setupState } = await getAccountState(c.env, c.req.url);
   return c.json({ setup: setupState, mx });
 });
@@ -245,31 +228,23 @@ setup.post('/vault', requireAuth, requireWeb, async (c) => {
   const body = await parseJson(c, VaultSetupSchema);
   assertValidVaultKdf(body.kdf);
   assertValidVaultBlob(body.check, 'invalid_vault_blob');
-  const state = await doJson<SetupStateDTO & { ownerId?: string | null }>(
+  const state = await doPost<SetupStateDTO & { ownerId?: string | null }>(
     getAccountStub(c.env),
     '/vault-key',
-    {
-      method: 'POST',
-      body: JSON.stringify({ kdf: body.kdf, check: body.check }),
-    },
+    { kdf: body.kdf, check: body.check },
   );
-  await doJson(getVaultStub(c.env), '/native/key', {
-    method: 'POST',
-    body: JSON.stringify({
-      accountId: state.ownerId ?? undefined,
-      kdf: body.kdf,
-      check: body.check,
-      seedIfMissing: true,
-    }),
+  await doPost(getVaultStub(c.env), '/native/key', {
+    accountId: state.ownerId ?? undefined,
+    kdf: body.kdf,
+    check: body.check,
+    seedIfMissing: true,
   });
   const { setup: setupState } = await getAccountState(c.env, c.req.url);
   return c.json({ setup: setupState });
 });
 
 setup.post('/complete', requireAuth, requireWeb, async (c) => {
-  await doJson<SetupStateDTO>(getAccountStub(c.env), '/setup/complete', {
-    method: 'POST',
-  });
+  await doPost<SetupStateDTO>(getAccountStub(c.env), '/setup/complete');
   const { setup: setupState } = await getAccountState(c.env, c.req.url);
   return c.json({ setup: setupState });
 });

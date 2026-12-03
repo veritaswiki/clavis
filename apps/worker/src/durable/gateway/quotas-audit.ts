@@ -1,6 +1,7 @@
 import {
   DEFAULT_TOOL_DAILY_LIMITS,
   type CustodyAuditEntryDTO,
+  type CustodyOutcome,
   type ToolUsageDTO,
 } from '@clavis/shared';
 import { internalJson } from '../../lib/do';
@@ -10,6 +11,7 @@ import {
   toAuditDto,
   toQuotaDto,
   todayUtc,
+  type AgentPrincipal,
   type AuditRow,
   type QuotaRow,
   type UsageRow,
@@ -116,6 +118,122 @@ export class QuotasAuditStore {
       dailyCallLimit: DEFAULT_TOOL_DAILY_LIMITS[toolName] ?? 500,
       dailyCostLimitUsd: null,
     };
+  }
+
+  /**
+   * Synchronously check and reserve a Daily Limits slot before any await (H1)
+   * so concurrent callers cannot bypass caps and failed upstream calls still count.
+   */
+  reserveQuotaSlot(
+    today: string,
+    quotaCredKey: string,
+    toolName: string,
+    costEst: number,
+    now: string,
+  ):
+    | {
+        allowed: true;
+        quota: { dailyCallLimit: number; dailyCostLimitUsd: number | null };
+        hitLimitNow: boolean;
+      }
+    | {
+        allowed: false;
+        usedCalls: number;
+        quota: { dailyCallLimit: number; dailyCostLimitUsd: number | null };
+      } {
+    const quota = this.resolveQuota(quotaCredKey, toolName);
+    const usage = this.sql.one<UsageRow>(
+      'SELECT * FROM tool_usage WHERE date_utc = ? AND credential_id = ? AND tool_name = ?',
+      today,
+      quotaCredKey,
+      toolName,
+    );
+    const usedCalls = usage?.calls_used ?? 0;
+    const usedCost = usage?.cost_used_usd ?? 0;
+
+    if (
+      Boolean(usage?.stopped_at) ||
+      usedCalls >= quota.dailyCallLimit ||
+      (quota.dailyCostLimitUsd !== null && usedCost + costEst > quota.dailyCostLimitUsd)
+    ) {
+      this.sql.exec(
+        `INSERT INTO tool_usage (date_utc, credential_id, tool_name, calls_used, cost_used_usd, stopped_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(date_utc, credential_id, tool_name) DO UPDATE SET stopped_at = COALESCE(stopped_at, excluded.stopped_at)`,
+        today,
+        quotaCredKey,
+        toolName,
+        usedCalls,
+        usedCost,
+        now,
+      );
+      return { allowed: false, usedCalls, quota };
+    }
+
+    const nextCalls = usedCalls + 1;
+    const nextCost = usedCost + costEst;
+    const hitLimitNow =
+      nextCalls >= quota.dailyCallLimit ||
+      (quota.dailyCostLimitUsd !== null && nextCost >= quota.dailyCostLimitUsd);
+    this.sql.exec(
+      `INSERT INTO tool_usage (date_utc, credential_id, tool_name, calls_used, cost_used_usd, stopped_at)
+       VALUES (?, ?, ?, 1, ?, ?)
+       ON CONFLICT(date_utc, credential_id, tool_name) DO UPDATE SET
+         calls_used = calls_used + 1,
+         cost_used_usd = cost_used_usd + excluded.cost_used_usd,
+         stopped_at = COALESCE(stopped_at, excluded.stopped_at)`,
+      today,
+      quotaCredKey,
+      toolName,
+      costEst,
+      hitLimitNow ? now : null,
+    );
+    return { allowed: true, quota, hitLimitNow };
+  }
+
+  recordExecution(body: unknown): Response {
+    const input = body as {
+      outcome: CustodyOutcome;
+      refusalReason?: string | null;
+      principal: AgentPrincipal;
+      credentialId: string | null;
+      quotaCredKey: string;
+      service: string;
+      toolName: string;
+      actionSummary: string;
+      targetHost: string | null;
+      httpMethod: string | null;
+      httpStatus: number | null;
+      costEstimateUsd: number;
+      latencyMs: number;
+    };
+
+    const today = todayUtc();
+    const usage = this.sql.one<UsageRow>(
+      'SELECT * FROM tool_usage WHERE date_utc = ? AND credential_id = ? AND tool_name = ?',
+      today,
+      input.quotaCredKey,
+      input.toolName,
+    );
+    const stoppedForToday = Boolean(usage?.stopped_at);
+
+    const auditId = this.insertAudit({
+      outcome: input.outcome,
+      refusalReason: input.refusalReason ?? null,
+      agentId: input.principal.id,
+      agentName: input.principal.name,
+      credentialId: input.credentialId,
+      service: input.service,
+      toolName: input.toolName,
+      actionSummary: input.actionSummary,
+      targetHost: input.targetHost,
+      httpMethod: input.httpMethod,
+      httpStatus: input.httpStatus,
+      costEstimateUsd: input.costEstimateUsd,
+      latencyMs: input.latencyMs,
+    });
+
+    return internalJson({ auditId, stoppedForToday });
   }
 
   insertAudit(entry: Omit<CustodyAuditEntryDTO, 'id' | 'createdAt'>): string {

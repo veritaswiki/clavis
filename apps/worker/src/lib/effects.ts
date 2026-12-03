@@ -1,7 +1,7 @@
 import type { IdentityDTO, RealtimeEvent } from '@clavis/shared';
 import type { Env } from '../env';
 import { getAccountStub, getIdentityStub, getRealtimeStub } from './account';
-import { DOError, doJson } from './do';
+import { DOError, doDelete, doPost } from './do';
 import { ApiError } from './http';
 
 /**
@@ -20,14 +20,11 @@ export async function recordAudit(
   },
 ): Promise<void> {
   try {
-    await doJson(getAccountStub(env), '/audit', {
-      method: 'POST',
-      body: JSON.stringify({
-        event: input.event,
-        actor: input.actor ?? 'owner',
-        detail: input.detail,
-        ...(input.ip !== undefined ? { ip: input.ip } : {}),
-      }),
+    await doPost(getAccountStub(env), '/audit', {
+      event: input.event,
+      actor: input.actor ?? 'owner',
+      detail: input.detail,
+      ...(input.ip !== undefined ? { ip: input.ip } : {}),
     });
   } catch {
     // Audit logging never breaks primary protocol operations.
@@ -36,10 +33,7 @@ export async function recordAudit(
 
 export async function broadcastRealtime(env: Env, event: RealtimeEvent): Promise<void> {
   try {
-    await doJson(getRealtimeStub(env), '/broadcast', {
-      method: 'POST',
-      body: JSON.stringify({ event }),
-    });
+    await doPost(getRealtimeStub(env), '/broadcast', { event });
   } catch {
     // Realtime broadcast is best-effort; callers may not have live sockets.
   }
@@ -51,13 +45,10 @@ export async function syncIdentityVaultCount(
   count: number,
 ): Promise<void> {
   try {
-    await doJson(
+    await doPost(
       getAccountStub(env),
       `/identities/${encodeURIComponent(identityId)}/vault-count`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ count }),
-      },
+      { count },
     );
   } catch (error) {
     console.error('Vault count sync failed', error instanceof Error ? error.message : 'unknown');
@@ -92,22 +83,16 @@ export async function provisionIdentity(
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const payload = input.buildAttempt(attempt, lastConflict);
     try {
-      const created = await doJson<IdentityDTO>(getAccountStub(env), '/identities', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...payload,
-          ...(input.audit ? { audit: input.audit } : {}),
-        }),
+      const created = await doPost<IdentityDTO>(getAccountStub(env), '/identities', {
+        ...payload,
+        ...(input.audit ? { audit: input.audit } : {}),
       });
       try {
-        await doJson(getIdentityStub(env, created.id), '/init', {
-          method: 'POST',
-          body: JSON.stringify({ identity: created }),
-        });
+        await doPost(getIdentityStub(env, created.id), '/init', { identity: created });
       } catch (error) {
-        await doJson(getAccountStub(env), `/identities/${encodeURIComponent(created.id)}`, {
-          method: 'DELETE',
-        }).catch(() => undefined);
+        await doDelete(getAccountStub(env), `/identities/${encodeURIComponent(created.id)}`).catch(
+          () => undefined,
+        );
         throw error;
       }
       await broadcastRealtime(env, { type: 'identity.updated', identity: created });

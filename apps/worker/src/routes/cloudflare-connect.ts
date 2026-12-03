@@ -11,7 +11,7 @@ import {
   applyCloudflareDomainConnect,
   discoverCloudflareResources,
 } from '../lib/cloudflare-connect';
-import { doJson } from '../lib/do';
+import { doPost, doPut } from '../lib/do';
 import { resolveEnvCustomDomain } from '../lib/domain';
 import { ApiError } from '../lib/http';
 import { getAccountState } from '../lib/setup-state';
@@ -91,20 +91,14 @@ cloudflareConnectRoutes.post('/connect', async (c) => {
     const emailRoutingOk = result.steps.some(
       (s) => s.step === 'email_routing' && s.status === 'ok',
     );
-    await doJson(getAccountStub(c.env), '/settings/domain', {
-      method: 'PUT',
-      body: JSON.stringify({
-        customDomain: result.customDomain,
-        envDomain: resolveEnvCustomDomain(c.env),
-        ip: requestIp(c),
-      }),
+    await doPut(getAccountStub(c.env), '/settings/domain', {
+      customDomain: result.customDomain,
+      envDomain: resolveEnvCustomDomain(c.env),
+      ip: requestIp(c),
     });
-    await doJson(getAccountStub(c.env), '/domain', {
-      method: 'POST',
-      body: JSON.stringify({
-        domain: result.mailDomain,
-        mxOk: emailRoutingOk,
-      }),
+    await doPost(getAccountStub(c.env), '/domain', {
+      domain: result.mailDomain,
+      mxOk: emailRoutingOk,
     });
     result.steps.push({
       step: 'clavis_settings',
