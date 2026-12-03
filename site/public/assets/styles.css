@@ -1284,6 +1284,36 @@ kbd {
   font-size: 0.96rem;
 }
 
+.hero-deploy-note {
+  margin: 16px 0 0;
+  max-width: 640px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.hero-deploy-note strong {
+  color: var(--text-strong);
+}
+
+.hero-deploy-note a,
+.inline-accent-link {
+  color: var(--brass-bright);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+:root[data-theme='light'] .hero-deploy-note a,
+:root[data-theme='light'] .inline-accent-link {
+  color: #8f5c11;
+}
+
+.hero-deploy-note a:hover,
+.inline-accent-link:hover {
+  color: var(--text-strong);
+}
+
 .cta-band-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1380,6 +1410,28 @@ kbd {
   font-size: 14px;
   color: var(--text);
   line-height: 1.55;
+}
+
+.callout-steps {
+  margin: 10px 0 0;
+  padding-left: 20px;
+  font-size: 14px;
+  color: var(--text);
+  line-height: 1.6;
+}
+
+.callout-steps li + li {
+  margin-top: 4px;
+}
+
+.callout-steps a {
+  color: var(--brass-bright);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+:root[data-theme='light'] .callout-steps a {
+  color: #8f5c11;
 }
 
 /* Tabs */

@@ -4,6 +4,12 @@ All notable changes to Clavis are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Clavis adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-03
+
+### Added
+- **Foolproof one-time Cloudflare R2 activation guidance & CLI recovery:** Added direct Cloudflare Dashboard deep links (`https://dash.cloudflare.com/?to=/:account/r2/overview`) beside every **Deploy to Cloudflare** entry point (`README.md`, `docs/getting-started.md`, and `site/` landing + docs pages) so first-time R2 users can opt in to the free 10 GB/month tier before deploying and avoid Cloudflare error `10042`.
+- **Error `10042` detection in `pnpm run deploy`:** `scripts/deploy-lib.mjs` and `scripts/deploy.mjs` now detect Cloudflare error `10042` during R2 bucket provisioning or Worker deploy and print an account-scoped direct activation URL with step-by-step instructions.
+
 ## [0.2.0] - 2026-12-03
 
 ### Added

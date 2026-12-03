@@ -25,8 +25,10 @@ import {
   formatDeployHelp,
   formatGitHubStepSummary,
   formatHandoverFailureRecovery,
+  formatR2ActivationGuide,
   generateInitialAdminPassword,
   isGitHubActions,
+  isR2NotEnabledError,
   isWorkersCi,
   parseAccountsFromWhoami,
   parseDeployArgs,
@@ -654,6 +656,11 @@ async function main() {
       const listRes = runCapture(wrangler.cmd, [...wrangler.prefix, 'r2', 'bucket', 'list'], {
         env: deployEnv,
       });
+      const listCombined = `${listRes.stdout}\n${listRes.stderr}`;
+      if (listRes.status !== 0 && isR2NotEnabledError(listCombined)) {
+        fail(formatR2ActivationGuide(accountId));
+        process.exit(1);
+      }
       const existingBuckets = listRes.status === 0 ? parseR2BucketNames(listRes.stdout) : [];
       if (existingBuckets.includes(r2Bucket)) {
         ok(`R2 bucket "${r2Bucket}" already exists`);
@@ -667,6 +674,9 @@ async function main() {
         const combined = `${createRes.stdout}\n${createRes.stderr}`;
         if (createRes.status === 0 || /already exists/i.test(combined)) {
           ok(`R2 bucket "${r2Bucket}" is ready`);
+        } else if (isR2NotEnabledError(combined)) {
+          fail(formatR2ActivationGuide(accountId));
+          process.exit(1);
         } else {
           fail(`Failed to create R2 bucket "${r2Bucket}":\n${combined.trim()}`);
           process.exit(1);
@@ -681,7 +691,11 @@ async function main() {
       { env: deployEnv, capture: true },
     );
     if (deployRes.status !== 0) {
-      fail('Wrangler deploy failed.');
+      if (isR2NotEnabledError(deployRes.output)) {
+        fail(formatR2ActivationGuide(accountId));
+      } else {
+        fail('Wrangler deploy failed.');
+      }
       process.exit(1);
     }
     const workersDevUrl = parseWorkersDevUrl(deployRes.output);

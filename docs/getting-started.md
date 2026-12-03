@@ -9,6 +9,7 @@ Everything runs on Cloudflare Workers, 5 SQLite-backed Durable Objects, R2, and 
 ## Prerequisites
 
 - A [Cloudflare account](https://dash.cloudflare.com) (Workers Free works for single-user deployments; Workers Paid adds higher quotas and arbitrary-recipient native `SEND_EMAIL`).
+- **One-time R2 activation (5 seconds, free 10 GB/month tier):** Open **[Cloudflare R2 Overview](https://dash.cloudflare.com/?to=/:account/r2/overview)** and click **Activate R2** once. Cloudflare requires a payment method (card or PayPal) on file and **does not allow the Deploy to Cloudflare button or Wrangler API to opt an account into R2 automatically** — skipping this step triggers Cloudflare error `10042` (`Please enable R2 through the Cloudflare Dashboard`).
 - A domain managed by Cloudflare DNS (for example, `example.com`) so Cloudflare Email Routing can receive mail for per-site aliases (`github.k7m4q9xz2a@example.com`).
 - For local CLI deploys only: **Node.js ≥ 22** and **pnpm 12** (`corepack enable`).
 
@@ -21,6 +22,11 @@ Choose the deployment path that fits your setup.
 ### Option A: Deploy to Cloudflare Button (fastest — 0 tokens, 0 manual secrets)
 
 For public repositories and public forks:
+
+> **Before clicking Deploy (first-time R2 users — 5 seconds):**
+> 1. Open **[Cloudflare Dashboard → R2 Object Storage](https://dash.cloudflare.com/?to=/:account/r2/overview)** (this deep link takes you straight to your account's R2 page).
+> 2. Click **Activate R2** (10 GB/month free tier; Cloudflare blocks automated deploy buttons from activating R2 on your behalf).
+> 3. Come back here and click **Deploy to Cloudflare** below. *(If you ever see `error 10042`, activate R2 at that link and retry.)*
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/veritaswiki/clavis)
 
@@ -113,8 +119,8 @@ You can bind a custom domain in any of three ways:
 
 To receive verification codes, magic links, and messages on per-site aliases (`github.k7m4q9xz2a@example.com`):
 
-1. Open **Cloudflare Dashboard** and select your zone (`example.com`).
-2. Go to **Email → Email Routing** and click **Enable Email Routing**.
+1. Open **[Cloudflare Dashboard → Email Routing](https://dash.cloudflare.com/?to=/:account/:zone/email/routing/overview)** and select your zone (`example.com`).
+2. Click **Enable Email Routing**.
 3. Follow Cloudflare's prompt to add the required MX and SPF DNS records automatically.
 4. Open **Email Routing → Routing rules → Catch-all address**:
    - Click **Edit**.

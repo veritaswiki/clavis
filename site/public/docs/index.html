@@ -145,8 +145,34 @@
             </p>
 
             <h3>Option A — One-Click Deploy to Cloudflare</h3>
+            <div class="callout callout-warn">
+              <span class="callout-title">Step 1 (5 seconds, one-time): Activate Free R2 Before Deploying</span>
+              <p>
+                Cloudflare does not allow automated deploy buttons or APIs to opt a brand-new account
+                into R2 storage (skipping this triggers error <code>10042</code>). If you have never
+                used Cloudflare R2 before:
+              </p>
+              <ol class="callout-steps">
+                <li>
+                  Open
+                  <a
+                    href="https://dash.cloudflare.com/?to=/:account/r2/overview"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  ><strong>Cloudflare Dashboard → R2 Object Storage</strong></a>
+                  (direct deep link to your account).
+                </li>
+                <li>
+                  Click <strong>Activate R2</strong> (10 GB/month free tier; requires a card or PayPal on file).
+                </li>
+                <li>
+                  Return here and click <strong>Deploy to Cloudflare</strong> below — Cloudflare will
+                  auto-create the <code>clavis-mail</code> bucket and all 5 Durable Objects.
+                </li>
+              </ol>
+            </div>
             <p>
-              Click
+              <strong>Step 2:</strong> Click
               <a
                 href="https://deploy.workers.cloudflare.com/?url=https://github.com/veritaswiki/clavis"
                 target="_blank"
@@ -238,8 +264,13 @@ pnpm run deploy -- --domain clavis.example.com --dry-run --yes</code></pre>
             </p>
             <ol>
               <li>
-                Open <strong>Cloudflare Dashboard → Email → Email Routing</strong> and enable Email
-                Routing on your domain (<code>example.com</code>).
+                Open
+                <a
+                  href="https://dash.cloudflare.com/?to=/:account/:zone/email/routing/overview"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                ><strong>Cloudflare Dashboard → Email → Email Routing</strong></a>
+                and enable Email Routing on your domain (<code>example.com</code>).
               </li>
               <li>
                 Under <strong>Routing rules → Catch-all address</strong>, set the action to

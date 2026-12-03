@@ -7,15 +7,18 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { resolveBuildSteps } from './build.mjs';
 import {
+  CLOUDFLARE_R2_DASHBOARD_URL,
   buildEphemeralWranglerConfig,
   buildGitHubMaskLines,
   computeMissingSecrets,
   deriveMailDomainFromCustomDomain,
   formatGitHubStepSummary,
   formatHandoverFailureRecovery,
+  formatR2ActivationGuide,
   generateInitialAdminPassword,
   generateVapidKeyPair,
   isGitHubActions,
+  isR2NotEnabledError,
   isWorkersCi,
   parseAccountsFromWhoami,
   parseActiveZonesResponse,
@@ -731,4 +734,24 @@ test('CI and release-extension workflows enforce WORKERS_CI build and tag/versio
     const runBlock = runLines.join('\n');
     assert.doesNotMatch(runBlock, /\$\{\{/, `Unsafe raw expression inside run: block:\n${runBlock}`);
   }
+});
+
+test('isR2NotEnabledError and formatR2ActivationGuide handle Cloudflare error 10042 cleanly', () => {
+  assert.equal(isR2NotEnabledError('Please enable R2 through the Cloudflare Dashboard. [code: 10042]'), true);
+  assert.equal(isR2NotEnabledError('{"errors":[{"code":10042,"message":"NotEntitled"}]}'), true);
+  assert.equal(isR2NotEnabledError('Error: R2 is not enabled for this account'), true);
+  assert.equal(isR2NotEnabledError('Bucket already exists'), false);
+  assert.equal(isR2NotEnabledError(''), false);
+
+  const genericGuide = formatR2ActivationGuide();
+  assert.match(genericGuide, /10042/);
+  assert.ok(genericGuide.includes(CLOUDFLARE_R2_DASHBOARD_URL));
+  assert.match(genericGuide, /Activate R2/);
+
+  const scopedGuide = formatR2ActivationGuide('0123456789abcdef0123456789abcdef');
+  assert.ok(scopedGuide.includes('https://dash.cloudflare.com/0123456789abcdef0123456789abcdef/r2/overview'));
+
+  // Malformed accountId falls back to universal deep link
+  const fallbackGuide = formatR2ActivationGuide('../evil');
+  assert.ok(fallbackGuide.includes(CLOUDFLARE_R2_DASHBOARD_URL));
 });

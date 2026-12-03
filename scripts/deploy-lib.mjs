@@ -1023,6 +1023,43 @@ export function formatGitHubStepSummary({
   return lines.join('\n');
 }
 
+export const CLOUDFLARE_R2_DASHBOARD_URL = 'https://dash.cloudflare.com/?to=/:account/r2/overview';
+
+const CLOUDFLARE_ACCOUNT_ID_RE = /^[0-9a-f]{32}$/i;
+
+/**
+ * Detect Cloudflare API error 10042 ("Please enable R2 through the Cloudflare Dashboard").
+ * Cloudflare blocks automated R2 opt-in via API, Wrangler, and the Deploy to Cloudflare button
+ * until the account activates R2 once in the Dashboard UI.
+ */
+export function isR2NotEnabledError(output) {
+  const text = String(output || '');
+  return (
+    /please enable r2 through the cloudflare dashboard/i.test(text) ||
+    /r2 is not enabled/i.test(text) ||
+    /\[code:\s*10042\]/i.test(text) ||
+    /"code"\s*:\s*10042\b/i.test(text) ||
+    /\berror\s*(?:code\s*)?10042\b/i.test(text)
+  );
+}
+
+/**
+ * Build a direct Cloudflare Dashboard deep link to activate R2 and step-by-step recovery copy.
+ */
+export function formatR2ActivationGuide(accountId) {
+  const trimmed = typeof accountId === 'string' ? accountId.trim() : '';
+  const url = CLOUDFLARE_ACCOUNT_ID_RE.test(trimmed)
+    ? `https://dash.cloudflare.com/${trimmed}/r2/overview`
+    : CLOUDFLARE_R2_DASHBOARD_URL;
+  return [
+    'Cloudflare R2 is not activated on this account yet (Cloudflare error 10042).',
+    'Cloudflare requires a one-time manual click in the Dashboard before Wrangler or the Deploy button can create buckets (includes 10 GB/month free tier; requires a card or PayPal on file):',
+    `  1. Open: ${url}`,
+    '  2. Click "Activate R2" (takes ~5 seconds).',
+    '  3. Re-run `pnpm run deploy` (or retry the Deploy to Cloudflare button).',
+  ].join('\n');
+}
+
 export function formatDeployHelp() {
   return `Clavis Turnkey Guided Deploy
 

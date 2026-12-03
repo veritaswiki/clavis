@@ -168,6 +168,16 @@
               </a>
             </div>
 
+            <p class="hero-deploy-note">
+              <strong>First time using Cloudflare R2?</strong>
+              <a
+                href="https://dash.cloudflare.com/?to=/:account/r2/overview"
+                target="_blank"
+                rel="noopener noreferrer"
+              >Enable Free R2 once (5s, 10 GB/mo free)</a>
+              before clicking Deploy — Cloudflare requires a one-time Dashboard click before auto-creating the mail bucket.
+            </p>
+
             <div class="spec-strip" aria-label="Architecture summary">
               <div class="spec-item">
                 <span class="spec-label">Infrastructure</span>
@@ -839,8 +849,15 @@ varlock proxy run -- npm run dev</code></pre>
             <div>
               <h2>Deploy your own Clavis instance in under two minutes.</h2>
               <p>
-                Runs on the Cloudflare Workers Free Tier with zero manual secrets required. Read
-                the complete setup guide or launch directly from GitHub.
+                Runs on the Cloudflare Workers Free Tier with zero manual secrets required. First
+                time using R2?
+                <a
+                  class="inline-accent-link"
+                  href="https://dash.cloudflare.com/?to=/:account/r2/overview"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >Activate Free R2 once (5s)</a>
+                before clicking Deploy so Cloudflare can auto-create your mail bucket.
               </p>
             </div>
             <div class="cta-band-actions">

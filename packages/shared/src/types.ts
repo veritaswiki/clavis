@@ -8,7 +8,7 @@
 
 import type { BwCipherDTO } from './bitwarden-types';
 
-export const CLAVIS_VERSION = '0.2.0';
+export const CLAVIS_VERSION = '0.2.1';
 
 export const API_PREFIX = '/api/v1';
 export const API_PATHS = {

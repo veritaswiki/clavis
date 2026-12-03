@@ -4,6 +4,8 @@
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/veritaswiki/clavis)
 
+> **First time using Cloudflare R2?** Click **[Enable Free R2](https://dash.cloudflare.com/?to=/:account/r2/overview)** (5 seconds, 10 GB/month free tier) before clicking Deploy. Cloudflare does not allow automated deploy buttons to opt an account into R2 for the first time — skipping this causes error `10042`.
+
 ![Clavis — Your domain. Your identities. Your keys.](docs/assets/social-preview.png)
 
 Clavis is a **self-hosted personal identity and AI agent custody layer** running entirely inside your own Cloudflare account: per-site email aliases on your domain, a one-tap “Sign in with Clavis” card in Chrome & Firefox with deterministic OTP extraction, a zero-knowledge password vault with Bitwarden-compatible mobile sync, a native OIDC Identity Provider, and an edge AI Key-Custody Gateway (Remote MCP, `clavis-cli`, and `clavis-varlock-plugin`). Everything runs on Cloudflare Workers, 5 SQLite-backed Durable Objects, R2, and Email Routing — no Clavis server, no SaaS account, no telemetry.
@@ -160,12 +162,16 @@ Choose whichever path matches your repository visibility and workflow:
 
 ### 1. Deploy to Cloudflare button (public repositories & forks — 0 tokens, 0 manual secrets)
 
+> **Step 1 (5 seconds, one-time — first-time R2 users only):** Open **[Cloudflare R2 Overview](https://dash.cloudflare.com/?to=/:account/r2/overview)** and click **Activate R2** (includes **10 GB/month free**; Cloudflare requires a card or PayPal on file and blocks automated deploy buttons/APIs from activating R2 on your behalf — otherwise deploy stops with error `10042`).
+
+**Step 2:** Click the button below to deploy with zero manual API tokens or Worker secrets:
+
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/veritaswiki/clavis)
 
 Clicking the button clones Clavis into your GitHub/GitLab account, auto-provisions the `clavis-mail` R2 bucket and all 5 SQLite Durable Objects from root `wrangler.jsonc`, and builds & deploys via Cloudflare Workers Builds (`WORKERS_CI=1` automatically builds only the Web Console and runs `wrangler deploy`).
 
-- **Zero manual API tokens or secrets required:** Gateway/OIDC wrapping keys and Web Push VAPID P-256 keys are generated automatically inside isolated Durable Object SQLite on first use. After Cloudflare finishes deploying, open your Worker URL (`/setup`), enter your email + domain + single passphrase, and you land straight in the Dashboard.
-- **After first deploy (in-app guided):** Bind your own custom app domain (optional) and enable **Cloudflare Dashboard → Email → Email Routing → Catch-all → Send to a Worker → `clavis`** to start receiving alias mail.
+- **Zero manual API tokens or secrets required:** Gateway/OIDC wrapping keys and Web Push VAPID P-256 keys are generated automatically inside isolated Durable Object SQLite on first use.
+- **Step 3 (first-run setup):** Open your new Worker URL at `/setup`, enter your email + domain + single passphrase, and you land straight in the Dashboard. Then bind your own custom app domain (optional) and enable **[Cloudflare Email Routing](https://dash.cloudflare.com/?to=/:account/:zone/email/routing/overview)** (`Catch-all → Send to a Worker → clavis`) to start receiving alias mail.
 - **Optional hardening:** Attach an external `GATEWAY_KEK` Worker Secret (`≥32` random chars) or a Cloudflare Secrets Store binding at any time to separate key wrapping from Durable Object storage; Clavis transparently re-wraps existing managed keys on first access without data loss.
 
 > **Private repository note:** Cloudflare’s Deploy Button only supports **public** GitHub/GitLab repositories. While a repository is private, use **GitHub Actions one-click deploy** below (or the local CLI). Once public, any user can deploy with the button above in one click.

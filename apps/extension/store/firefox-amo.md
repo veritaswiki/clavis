@@ -1,4 +1,4 @@
-# Clavis — Firefox Add-ons (AMO) Submission Sheet (v0.2.0)
+# Clavis — Firefox Add-ons (AMO) Submission Sheet (v0.2.1)
 
 Ready-to-paste AMO listing copy, reviewer build reproduction instructions, and data-collection declarations for `addons.mozilla.org`.
 
@@ -7,7 +7,7 @@ Ready-to-paste AMO listing copy, reviewer build reproduction instructions, and d
 ## 1. AMO Listing Metadata
 
 - **Add-on Name:** `Clavis`
-- **Version:** `0.2.0` (Manifest V3)
+- **Version:** `0.2.1` (Manifest V3)
 - **Gecko Add-on ID:** `clavis@clavis.wiki`
 - **Minimum Firefox Version:** `121.0` (`browser_specific_settings.gecko.strict_min_version`)
 - **Categories:** `Privacy & Security`, `Other`
@@ -76,7 +76,7 @@ Because the extension is compiled from TypeScript + React using Vite, submit the
 # 1. Extract the source archive (or clone the release tag)
 git clone https://github.com/veritaswiki/clavis.git
 cd clavis
-git checkout v0.2.0
+git checkout v0.2.1
 
 # 2. Install exact locked dependencies (zero post-install surprises)
 pnpm install --frozen-lockfile
@@ -98,7 +98,7 @@ pnpm package:extension
    - Converts `options_page` -> `options_ui: { page: "options.html", open_in_tab: true }`
    - Converts `background.service_worker` -> `background: { scripts: ["background.js"], type: "module" }`
    - Adds `browser_specific_settings.gecko` (`id: "clavis@clavis.wiki"`, `strict_min_version: "121.0"`, `data_collection_permissions: { required: ["none"] }`)
-3. `pnpm package:extension` (`scripts/package-extensions.mjs`) zips ONLY `apps/extension/dist-firefox/` into `dist-packages/clavis-firefox-v0.2.0.zip` (explicitly excluding `apps/extension/store/`, source maps, and OS metadata).
+3. `pnpm package:extension` (`scripts/package-extensions.mjs`) zips ONLY `apps/extension/dist-firefox/` into `dist-packages/clavis-firefox-v0.2.1.zip` (explicitly excluding `apps/extension/store/`, source maps, and OS metadata).
 
 ### Security Architecture Notes for Reviewers
 
