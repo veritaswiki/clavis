@@ -205,20 +205,75 @@ export class VaultDO extends DurableObject<Env> {
     if (method === 'POST' && path === '/native/legacy-pending') {
       return internalJson(this.nativeMigrations.pendingLegacyImports(await request.json()));
     }
+    if (method === 'POST' && path === '/native/legacy-complete') {
+      return this.nativeMigrations.markLegacyMigrationComplete();
+    }
+    if (method === 'POST' && path === '/native/legacy-reset') {
+      return this.nativeMigrations.resetLegacyMigrationState(await safeJsonRequest(request));
+    }
     if (method === 'POST' && path === '/native/import-legacy') {
       return this.nativeMigrations.importLegacyVault(await request.json());
     }
-    if (method === 'GET' && path === '/native/items') return internalJson(this.nativeStore.listNativeItems(url));
-    if (method === 'GET' && path === '/native/delta') return internalJson(this.nativeStore.deltaNativeItems(url));
-    if (method === 'POST' && path === '/native/items') return this.nativeStore.createNativeItem(await request.json());
+    if (method === 'GET' && path === '/native/items') {
+      const identityId = url.searchParams.get('identityId');
+      return internalJson({
+        ...this.nativeStore.listNativeItems(url),
+        legacyMigrated: this.nativeMigrations.isIdentityLegacyMigrated(identityId),
+      });
+    }
+    if (method === 'GET' && path === '/native/delta') {
+      const identityId = url.searchParams.get('identityId');
+      return internalJson({
+        ...this.nativeStore.deltaNativeItems(url),
+        legacyMigrated: this.nativeMigrations.isIdentityLegacyMigrated(identityId),
+      });
+    }
+    if (method === 'POST' && path === '/native/items') {
+      const body = (await request.json()) as Record<string, unknown>;
+      if (
+        body.requireLegacyMigrated === true &&
+        !this.nativeMigrations.isIdentityLegacyMigrated(
+          typeof body.identityId === 'string' ? body.identityId : null,
+        )
+      ) {
+        return internalError(428, 'legacy_migration_required', 'Legacy vault migration required');
+      }
+      return this.nativeStore.createNativeItem(body);
+    }
     if (method === 'POST' && path === '/native/migrate-kdf') {
-      return this.nativeMigrations.migrateNativeKdf(await request.json());
+      const body = (await request.json()) as Record<string, unknown>;
+      if (
+        body.requireLegacyMigrated === true &&
+        !this.nativeMigrations.isLegacyMigrationComplete()
+      ) {
+        return internalError(428, 'legacy_migration_required', 'Legacy vault migration required');
+      }
+      return this.nativeMigrations.migrateNativeKdf(body);
     }
     const nativeItemMatch = /^\/native\/items\/([^/]+)$/.exec(path);
     if (nativeItemMatch) {
       const id = decodeURIComponent(nativeItemMatch[1]);
-      if (method === 'PUT') return this.nativeStore.updateNativeItem(id, await request.json());
-      if (method === 'DELETE') return this.nativeStore.deleteNativeItem(id, url, await safeJsonRequest(request));
+      if (method === 'PUT') {
+        const body = (await request.json()) as Record<string, unknown>;
+        if (
+          body.requireLegacyMigrated === true &&
+          !this.nativeMigrations.isIdentityLegacyMigrated(
+            typeof body.identityId === 'string' ? body.identityId : null,
+          )
+        ) {
+          return internalError(428, 'legacy_migration_required', 'Legacy vault migration required');
+        }
+        return this.nativeStore.updateNativeItem(id, body);
+      }
+      if (method === 'DELETE') {
+        if (
+          url.searchParams.get('requireLegacyMigrated') === '1' &&
+          !this.nativeMigrations.isIdentityLegacyMigrated(url.searchParams.get('identityId'))
+        ) {
+          return internalError(428, 'legacy_migration_required', 'Legacy vault migration required');
+        }
+        return this.nativeStore.deleteNativeItem(id, url, await safeJsonRequest(request));
+      }
     }
 
     // Bitwarden OAuth / sync / folders / ciphers / attachments

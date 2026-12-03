@@ -44,7 +44,7 @@ export class GatewayDO extends DurableObject<Env> {
     this.credentials = new GatewayCredentialStore(this.sql, this.secrets);
     this.access = new GatewayAccessStore(this.sql);
     this.authorizer = new CustodyAuthorizer(this.sql, this.secrets, this.quotas);
-    this.approvals = new ApprovalService(this.sql);
+    this.approvals = new ApprovalService(this.sql, env);
     this.shares = new SecretShareStore(this.sql);
     this.drafts = new MailDraftStore(this.sql);
   }
@@ -85,6 +85,7 @@ export class GatewayDO extends DurableObject<Env> {
       CREATE INDEX IF NOT EXISTS idx_gw_creds_service ON service_credentials(service);
       CREATE INDEX IF NOT EXISTS idx_gw_creds_group ON service_credentials(group_name);
       CREATE INDEX IF NOT EXISTS idx_gw_creds_identity ON service_credentials(identity_id);
+      CREATE INDEX IF NOT EXISTS idx_gw_creds_status_updated ON service_credentials(status, updated_at DESC);
 
       CREATE TABLE IF NOT EXISTS agent_connections (
         id TEXT PRIMARY KEY,
@@ -99,6 +100,7 @@ export class GatewayDO extends DurableObject<Env> {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+      CREATE INDEX IF NOT EXISTS idx_gw_agents_created ON agent_connections(created_at DESC);
 
       CREATE TABLE IF NOT EXISTS permission_rules (
         id TEXT PRIMARY KEY,
@@ -113,6 +115,7 @@ export class GatewayDO extends DurableObject<Env> {
         UNIQUE(agent_id, target_kind, target_pattern, connector_family)
       );
       CREATE INDEX IF NOT EXISTS idx_gw_rules_agent ON permission_rules(agent_id);
+      CREATE INDEX IF NOT EXISTS idx_gw_rules_target ON permission_rules(target_kind, target_pattern);
 
       CREATE TABLE IF NOT EXISTS tool_quotas (
         id TEXT PRIMARY KEY,
@@ -133,6 +136,7 @@ export class GatewayDO extends DurableObject<Env> {
         stopped_at TEXT,
         PRIMARY KEY (date_utc, credential_id, tool_name)
       );
+      CREATE INDEX IF NOT EXISTS idx_gw_tool_usage_cred ON tool_usage(credential_id, date_utc);
 
       CREATE TABLE IF NOT EXISTS custody_audit (
         id TEXT PRIMARY KEY,
@@ -172,6 +176,9 @@ export class GatewayDO extends DurableObject<Env> {
         consumed_at TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_gw_approvals_status ON approval_requests(status, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_gw_approvals_status_expires ON approval_requests(status, expires_at);
+      CREATE INDEX IF NOT EXISTS idx_gw_approvals_agent_status ON approval_requests(agent_id, status, expires_at);
+      CREATE INDEX IF NOT EXISTS idx_gw_approvals_cred ON approval_requests(credential_id);
 
       CREATE TABLE IF NOT EXISTS webauthn_challenges (
         id TEXT PRIMARY KEY,
@@ -181,6 +188,8 @@ export class GatewayDO extends DurableObject<Env> {
         created_at TEXT NOT NULL,
         expires_at TEXT NOT NULL
       );
+      CREATE INDEX IF NOT EXISTS idx_gw_wa_challenges_expires ON webauthn_challenges(expires_at);
+      CREATE INDEX IF NOT EXISTS idx_gw_wa_challenges_purpose_created ON webauthn_challenges(purpose, created_at DESC);
 
       CREATE TABLE IF NOT EXISTS trust_windows (
         id TEXT PRIMARY KEY,
@@ -191,6 +200,9 @@ export class GatewayDO extends DurableObject<Env> {
         expires_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_gw_trust_agent ON trust_windows(agent_id, credential_id);
+      CREATE INDEX IF NOT EXISTS idx_gw_trust_agent_expires ON trust_windows(agent_id, credential_id, expires_at);
+      CREATE INDEX IF NOT EXISTS idx_gw_trust_expires ON trust_windows(expires_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_gw_trust_cred ON trust_windows(credential_id);
 
       CREATE TABLE IF NOT EXISTS webauthn_credentials (
         id TEXT PRIMARY KEY,
@@ -217,6 +229,7 @@ export class GatewayDO extends DurableObject<Env> {
         revoked_at TEXT,
         created_at TEXT NOT NULL
       );
+      CREATE INDEX IF NOT EXISTS idx_gw_shares_created ON secret_shares(created_at DESC);
 
       CREATE TABLE IF NOT EXISTS capability_tokens (
         id TEXT PRIMARY KEY,
@@ -234,6 +247,7 @@ export class GatewayDO extends DurableObject<Env> {
         last_used_at TEXT,
         created_at TEXT NOT NULL
       );
+      CREATE INDEX IF NOT EXISTS idx_gw_caps_created ON capability_tokens(created_at DESC);
 
       CREATE TABLE IF NOT EXISTS mail_drafts (
         id TEXT PRIMARY KEY,
@@ -267,6 +281,12 @@ export class GatewayDO extends DurableObject<Env> {
         // Column already exists
       }
     }
+    this.sql.exec(
+      'CREATE INDEX IF NOT EXISTS idx_gw_drafts_status_updated ON mail_drafts(status, updated_at DESC, created_at DESC)',
+    );
+    this.sql.exec(
+      'CREATE INDEX IF NOT EXISTS idx_gw_drafts_status_created ON mail_drafts(status, created_at DESC)',
+    );
   }
 
   override async fetch(request: Request): Promise<Response> {

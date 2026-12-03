@@ -5,12 +5,50 @@ import { sanitizeVaultBlob, sanitizeVaultKdf } from '../../lib/vault-validation'
 import { validateCompleteIdSet } from './cipher-codec';
 import type { NativeItemRow, VaultDb } from './context';
 
+const LEGACY_MIGRATION_COMPLETE_META_KEY = 'legacy_migration_complete';
+
 /**
  * Native vault key lifecycle, idempotent v0.1.0 legacy IdentityDO import (F2),
  * and atomic native KDF migration (F1 + F4).
  */
 export class NativeVaultMigrations {
+  private legacyCompleteCache: boolean | null = null;
+
   constructor(private readonly db: VaultDb) {}
+
+  isLegacyMigrationComplete(): boolean {
+    if (this.legacyCompleteCache !== null) return this.legacyCompleteCache;
+    this.legacyCompleteCache = this.db.getMeta(LEGACY_MIGRATION_COMPLETE_META_KEY) === '1';
+    return this.legacyCompleteCache;
+  }
+
+  isIdentityLegacyMigrated(identityId?: string | null): boolean {
+    if (this.isLegacyMigrationComplete()) return true;
+    if (!identityId || !isUuid(identityId)) return false;
+    return Boolean(
+      this.db.sql.one<{ identity_id: string }>(
+        'SELECT identity_id FROM legacy_imports WHERE identity_id = ?',
+        identityId,
+      ),
+    );
+  }
+
+  markLegacyMigrationComplete(): Response {
+    this.db.setMeta(LEGACY_MIGRATION_COMPLETE_META_KEY, '1');
+    this.legacyCompleteCache = true;
+    return internalJson({ ok: true, legacyMigrationComplete: true });
+  }
+
+  resetLegacyMigrationState(body?: { identityId?: string }): Response {
+    this.db.transaction(() => {
+      this.db.deleteMeta(LEGACY_MIGRATION_COMPLETE_META_KEY);
+      if (typeof body?.identityId === 'string' && isUuid(body.identityId)) {
+        this.db.sql.exec('DELETE FROM legacy_imports WHERE identity_id = ?', body.identityId);
+      }
+    });
+    this.legacyCompleteCache = false;
+    return internalJson({ ok: true });
+  }
 
   private readKeyRecord(): {
     accountId?: string;
@@ -97,17 +135,36 @@ export class NativeVaultMigrations {
     );
   }
 
-  pendingLegacyImports(body: { identityIds?: string[] }): { pending: string[] } {
+  pendingLegacyImports(body: { identityIds?: string[]; unscoped?: boolean }): {
+    pending: string[];
+    legacyMigrationComplete: boolean;
+  } {
+    if (this.isLegacyMigrationComplete()) {
+      return { pending: [], legacyMigrationComplete: true };
+    }
     const ids = Array.isArray(body.identityIds)
       ? body.identityIds.filter((id): id is string => typeof id === 'string' && isUuid(id))
       : [];
-    if (ids.length === 0) return { pending: [] };
+    if (ids.length === 0) {
+      if (body.unscoped) {
+        this.db.setMeta(LEGACY_MIGRATION_COMPLETE_META_KEY, '1');
+        this.legacyCompleteCache = true;
+        return { pending: [], legacyMigrationComplete: true };
+      }
+      return { pending: [], legacyMigrationComplete: false };
+    }
     const imported = new Set(
       this.db.sql.all<{ identity_id: string }>('SELECT identity_id FROM legacy_imports').map(
         (r) => r.identity_id,
       ),
     );
-    return { pending: ids.filter((id) => !imported.has(id)) };
+    const pending = ids.filter((id) => !imported.has(id));
+    if (body.unscoped && pending.length === 0) {
+      this.db.setMeta(LEGACY_MIGRATION_COMPLETE_META_KEY, '1');
+      this.legacyCompleteCache = true;
+      return { pending: [], legacyMigrationComplete: true };
+    }
+    return { pending, legacyMigrationComplete: false };
   }
 
   importLegacyVault(body: {

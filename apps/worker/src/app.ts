@@ -93,7 +93,17 @@ export function createApp(): Hono<AppEnv> {
 
   app.all('*', async (c) => {
     if ((c.req.method === 'GET' || c.req.method === 'HEAD') && c.env.ASSETS) {
-      return c.env.ASSETS.fetch(c.req.raw);
+      const assetRes = await c.env.ASSETS.fetch(c.req.raw);
+      const headers = new Headers(assetRes.headers);
+      if (c.req.path.startsWith('/assets/') && (assetRes.ok || assetRes.status === 304)) {
+        headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+      const body = assetRes.status === 204 || assetRes.status === 304 ? null : assetRes.body;
+      return new Response(body, {
+        status: assetRes.status,
+        statusText: assetRes.statusText,
+        headers,
+      });
     }
     if (c.req.path.startsWith('/api/')) {
       return apiError(c, 404, 'not_found', 'Unknown API route');

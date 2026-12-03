@@ -3,9 +3,11 @@ import {
   verifyWebAuthnRegistrationClientData,
   type TrustWindowDTO,
 } from '@clavis/shared';
+import type { Env } from '../../env';
 import { internalError, internalJson } from '../../lib/do';
 import type { DoSql } from '../../lib/do-sql';
 import { clampInt, futureIso, nowIso, randomToken } from '../../lib/ids';
+import { verifyPasskeyDeleteProof, type OwnerAuthProof } from '../../lib/owner-auth-proof';
 import {
   toApprovalDto,
   toTrustWindowDto,
@@ -36,7 +38,10 @@ interface PasskeyAssertionInput {
 }
 
 export class ApprovalService {
-  constructor(private readonly sql: DoSql) {}
+  constructor(
+    private readonly sql: DoSql,
+    private readonly env: Env,
+  ) {}
 
   private async verifyAndAdvancePasskey(input: {
     assertion: PasskeyAssertionInput;
@@ -280,7 +285,7 @@ export class ApprovalService {
       challengeId?: string;
       expectedOrigin?: string;
       expectedRpId?: string;
-      ownerPassphraseVerified?: boolean;
+      ownerAuthProof?: OwnerAuthProof;
       assertion?: {
         credentialId: string;
         authenticatorData: string;
@@ -290,7 +295,10 @@ export class ApprovalService {
     };
 
     const now = nowIso();
-    let authorized = input.ownerPassphraseVerified === true;
+    let authorized = false;
+    if (input.ownerAuthProof !== undefined) {
+      authorized = await verifyPasskeyDeleteProof(this.env, id, input.ownerAuthProof);
+    }
     if (!authorized && input.assertion && input.challengeId) {
       this.sql.exec('DELETE FROM webauthn_challenges WHERE expires_at <= ?', now);
       const ch = this.sql.one<WebAuthnChallengeRow>(
@@ -324,6 +332,13 @@ export class ApprovalService {
     }
 
     if (!authorized) {
+      if (input.ownerAuthProof !== undefined) {
+        return internalError(
+          403,
+          'invalid_auth_proof',
+          'Owner passphrase authorization proof is invalid, expired, or bound to a different passkey',
+        );
+      }
       return internalError(
         403,
         'reauth_required',

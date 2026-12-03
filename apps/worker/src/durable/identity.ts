@@ -1,7 +1,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { AliasStatus, IdentityDTO } from '@clavis/shared';
 import type { Env } from '../env';
-import { internalError, internalJson } from '../lib/do';
+import { getVaultStub } from '../lib/account';
+import { doPost, internalError, internalJson } from '../lib/do';
 import { DoSql } from '../lib/do-sql';
 import { canTransition } from '../lib/domain';
 import { nowIso } from '../lib/ids';
@@ -152,11 +153,27 @@ export class IdentityDO extends DurableObject<Env> {
     if (method === 'PATCH' && path === '/identity') return this.updateIdentity(await request.json());
 
     if (method === 'GET' && path === '/vault/export') return internalJson(exportLegacyVault(s));
-    if (method === 'POST' && path === '/vault') return createVaultItem(s, await request.json());
+    if (method === 'POST' && path === '/vault') {
+      const res = createVaultItem(s, await request.json());
+      if (res.status === 201 && this.env?.VAULT) {
+        await doPost(getVaultStub(this.env), '/native/legacy-reset', {
+          identityId: this.identityRow()?.id,
+        }).catch(() => undefined);
+      }
+      return res;
+    }
     const vaultMatch = /^\/vault\/([^/]+)$/.exec(path);
     if (vaultMatch) {
       const id = decodeURIComponent(vaultMatch[1]);
-      if (method === 'DELETE') return deleteVaultItem(s, id, url);
+      if (method === 'DELETE') {
+        const res = deleteVaultItem(s, id, url);
+        if (res.status === 200 && this.env?.VAULT) {
+          await doPost(getVaultStub(this.env), '/native/legacy-reset', {
+            identityId: this.identityRow()?.id,
+          }).catch(() => undefined);
+        }
+        return res;
+      }
     }
 
     if (method === 'POST' && path === '/mail') return insertMail(s, await request.json());

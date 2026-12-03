@@ -38,8 +38,30 @@ export const securityHeaders: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('Referrer-Policy', 'no-referrer');
   c.header('X-Frame-Options', 'DENY');
-  c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  c.header(
+    'Permissions-Policy',
+    'camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), interest-cohort=()',
+  );
   c.header('Cross-Origin-Opener-Policy', 'same-origin');
+  const acao = c.res.headers.get('access-control-allow-origin');
+  const isCrossOriginResource =
+    acao === '*' ||
+    Boolean(acao && acao !== url.origin) ||
+    url.pathname.startsWith('/.well-known/') ||
+    url.pathname === '/oauth/jwks' ||
+    url.pathname === '/oauth/token' ||
+    url.pathname === '/oauth/userinfo';
+  c.header('Cross-Origin-Resource-Policy', isCrossOriginResource ? 'cross-origin' : 'same-origin');
+  const isNoStoreSurface =
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/identity/') ||
+    url.pathname.startsWith('/oauth/') ||
+    url.pathname === '/mcp' ||
+    url.pathname.startsWith('/mcp/');
+  if (isNoStoreSurface && !c.res.headers.has('cache-control')) {
+    c.header('Cache-Control', 'no-store, private');
+    c.header('Pragma', 'no-cache');
+  }
   const isDocument =
     c.req.method === 'GET' &&
     !url.pathname.startsWith('/api/') &&
@@ -103,18 +125,23 @@ export const csrfMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
   }
   const isPairRequest = method === 'POST' && path === AUTH_PAIR_PATH;
   const origin = c.req.header('origin');
-  if (!origin) {
-    // Extension service workers may omit Origin on initial pairing.
+  if (
+    isPairRequest &&
+    ((origin && isExtensionOrigin(origin)) ||
+      (!origin && c.req.header('x-clavis-client') === 'extension'))
+  ) {
+    // Extension service workers may omit Origin or use chrome-extension:// on initial pairing.
     // All authenticated extension requests carry Authorization: Bearer (exempt above).
-    if (isPairRequest && c.req.header('x-clavis-client') === 'extension') {
-      await next();
-      return;
-    }
-    return forbidden(c, 'Origin header is required for state-changing requests');
-  }
-  if (isPairRequest && isExtensionOrigin(origin)) {
     await next();
     return;
+  }
+  // Defense-in-depth against cross-site state-changing requests on cookie-authenticated web routes.
+  const secFetchSite = c.req.header('sec-fetch-site')?.trim().toLowerCase();
+  if (secFetchSite === 'cross-site') {
+    return apiError(c, 403, 'CSRF_FAILED', 'Cross-site request rejected');
+  }
+  if (!origin) {
+    return forbidden(c, 'Origin header is required for state-changing requests');
   }
   if (origin !== new URL(c.req.url).origin) {
     return forbidden(c, 'Cross-origin request rejected');

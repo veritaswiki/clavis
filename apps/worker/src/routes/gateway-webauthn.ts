@@ -16,6 +16,7 @@ import {
   webAuthnChallengeSchema,
 } from '../lib/gateway-schemas';
 import { ApiError } from '../lib/http';
+import type { OwnerAuthProof } from '../lib/owner-auth-proof';
 import { parseJson, parseOptionalJson } from '../lib/validate';
 import { requireAuth, requireWeb } from '../middleware';
 
@@ -73,20 +74,27 @@ gatewayWebAuthnRoutes.post('/webauthn/credentials', requireAuth, requireWeb, asy
 });
 
 gatewayWebAuthnRoutes.delete('/webauthn/credentials/:id', requireAuth, requireWeb, async (c) => {
+  const passkeyId = c.req.param('id');
   const body = await parseOptionalJson(c, deleteWebAuthnSchema, {
     fallbackMessage: 'Invalid passkey deletion payload',
   });
   const reqCtx = resolveRequestAppContext(c.req.url, null);
-  let ownerPassphraseVerified = false;
+  let ownerAuthProof: OwnerAuthProof | undefined;
 
   if (body.ownerPassphrase) {
-    // B8: Verify owner passphrase directly in AccountDO without minting or leaking a web session.
+    // B8: Verify owner passphrase directly in AccountDO without minting or leaking a web session,
+    // and mint a short-lived credential-bound HMAC-SHA256 authorization proof for GatewayDO.
     try {
-      await doPost<{ valid: true }>(getAccountStub(c.env), '/owner/verify-passphrase', {
-        secret: body.ownerPassphrase,
-        ip: requestIp(c),
-      });
-      ownerPassphraseVerified = true;
+      const verified = await doPost<{ valid: true; ownerAuthProof?: OwnerAuthProof }>(
+        getAccountStub(c.env),
+        '/owner/verify-passphrase',
+        {
+          secret: body.ownerPassphrase,
+          ip: requestIp(c),
+          credentialId: passkeyId,
+        },
+      );
+      ownerAuthProof = verified.ownerAuthProof;
     } catch (err) {
       if (err instanceof DOError) {
         if (err.status === 429) {
@@ -100,13 +108,13 @@ gatewayWebAuthnRoutes.delete('/webauthn/credentials/:id', requireAuth, requireWe
 
   await doDelete(
     getGatewayStub(c.env),
-    `/webauthn/credentials/${encodeURIComponent(c.req.param('id'))}`,
+    `/webauthn/credentials/${encodeURIComponent(passkeyId)}`,
     {
       challengeId: body.challengeId,
       assertion: body.assertion,
       expectedOrigin: reqCtx.expectedOrigin,
       expectedRpId: reqCtx.expectedRpId,
-      ownerPassphraseVerified,
+      ...(ownerAuthProof ? { ownerAuthProof } : {}),
     },
   );
   return c.json({ ok: true });

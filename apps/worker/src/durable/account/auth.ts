@@ -13,6 +13,13 @@ import {
 } from '../../lib/ids';
 import { burnPasswordCheck, hashPassword, verifyPassword } from '../../lib/owner-auth';
 import {
+  isOwnerAuthProofShape,
+  PASSKEY_DELETE_PROOF_TTL_SECONDS,
+  signPasskeyDeleteProof,
+  signPasskeyDeleteProofWithSecret,
+  verifyPasskeyDeleteProofWithSecret,
+} from '../../lib/owner-auth-proof';
+import {
   getMeta,
   getOwner,
   recordAudit,
@@ -189,9 +196,21 @@ export async function loginOwner(
   return internalJson({ token, expiresAt, email: owner.email, ownerId: owner.id });
 }
 
+const OWNER_AUTH_PROOF_META_KEY = 'owner_auth_proof_key_v1';
+
+function getOrCreateAccountProofSecret(store: AccountStore): string {
+  return store.storage.transactionSync(() => {
+    const existing = getMeta(store, OWNER_AUTH_PROOF_META_KEY);
+    if (existing) return existing;
+    const created = randomToken(32);
+    setMeta(store, OWNER_AUTH_PROOF_META_KEY, created);
+    return created;
+  });
+}
+
 export async function verifyOwnerPassphrase(
   store: AccountStore,
-  body: { secret?: string; ip?: string },
+  body: { secret?: string; ip?: string; credentialId?: string },
 ): Promise<Response> {
   const ip = body.ip ?? 'unknown';
   const rateKey = `reauth:${ip}`;
@@ -212,7 +231,63 @@ export async function verifyOwnerPassphrase(
     return internalError(403, 'invalid_passphrase', 'Owner master passphrase verification failed');
   }
   store.rateLimiter.clear(rateKey);
-  return internalJson({ valid: true });
+
+  const credentialId = typeof body.credentialId === 'string' ? body.credentialId.trim() : '';
+  if (!credentialId) {
+    return internalJson({ valid: true });
+  }
+
+  const expiresAt = futureIso(PASSKEY_DELETE_PROOF_TTL_SECONDS);
+  let ownerAuthProof = await signPasskeyDeleteProof(store.env, credentialId, expiresAt);
+  if (!ownerAuthProof) {
+    const accountSecret = getOrCreateAccountProofSecret(store);
+    ownerAuthProof = await signPasskeyDeleteProofWithSecret(accountSecret, credentialId, expiresAt);
+    const sigHash = await sha256Hex(ownerAuthProof.sig);
+    const now = nowIso();
+    store.storage.transactionSync(() => {
+      store.db.exec('DELETE FROM owner_auth_proofs WHERE expires_at <= ?', now);
+      store.db.exec(
+        'INSERT INTO owner_auth_proofs (sig_hash, credential_id, expires_at) VALUES (?, ?, ?)',
+        sigHash,
+        credentialId,
+        expiresAt,
+      );
+    });
+  }
+  return internalJson({ valid: true, ownerAuthProof });
+}
+
+export async function consumeOwnerAuthProof(
+  store: AccountStore,
+  body: unknown,
+): Promise<Response> {
+  if (!isOwnerAuthProofShape(body)) {
+    return internalJson({ valid: false });
+  }
+  const accountSecret = getMeta(store, OWNER_AUTH_PROOF_META_KEY);
+  if (!accountSecret) {
+    return internalJson({ valid: false });
+  }
+  const sigOk = await verifyPasskeyDeleteProofWithSecret(accountSecret, body.credentialId, body);
+  if (!sigOk) {
+    return internalJson({ valid: false });
+  }
+  const sigHash = await sha256Hex(body.sig);
+  const now = nowIso();
+  const nowMs = Date.now();
+  const valid = store.storage.transactionSync(() => {
+    store.db.exec('DELETE FROM owner_auth_proofs WHERE expires_at <= ?', now);
+    const row = store.db.one<{ sig_hash: string; credential_id: string; expires_at: string }>(
+      'SELECT * FROM owner_auth_proofs WHERE sig_hash = ?',
+      sigHash,
+    );
+    if (!row || row.credential_id !== body.credentialId || Date.parse(row.expires_at) <= nowMs) {
+      return false;
+    }
+    store.db.exec('DELETE FROM owner_auth_proofs WHERE sig_hash = ?', sigHash);
+    return true;
+  });
+  return internalJson({ valid });
 }
 
 export async function changeOwnerPassword(

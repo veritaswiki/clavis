@@ -28,6 +28,7 @@ export function migrateAccountSchema(db: DoSql): void {
       user_agent TEXT
     )`,
   );
+  db.exec(`CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires_at)`);
   db.exec(
     `CREATE TABLE IF NOT EXISTS extension_tokens (
       id TEXT PRIMARY KEY,
@@ -39,6 +40,10 @@ export function migrateAccountSchema(db: DoSql): void {
       revoked_at TEXT
     )`,
   );
+  db.exec(`CREATE INDEX IF NOT EXISTS extension_tokens_expires ON extension_tokens(expires_at)`);
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS extension_tokens_active ON extension_tokens(revoked_at, created_at DESC)`,
+  );
   db.exec(
     `CREATE TABLE IF NOT EXISTS pairing_codes (
       code_hash TEXT PRIMARY KEY,
@@ -48,6 +53,7 @@ export function migrateAccountSchema(db: DoSql): void {
       attempts INTEGER NOT NULL DEFAULT 0
     )`,
   );
+  db.exec(`CREATE INDEX IF NOT EXISTS pairing_codes_expires ON pairing_codes(expires_at)`);
   db.exec(
     `CREATE TABLE IF NOT EXISTS identities (
       id TEXT PRIMARY KEY,
@@ -86,6 +92,7 @@ export function migrateAccountSchema(db: DoSql): void {
       locked_until TEXT
     )`,
   );
+  db.exec(`CREATE INDEX IF NOT EXISTS rate_limits_window ON rate_limits(window_start)`);
   db.exec(
     `CREATE TABLE IF NOT EXISTS realtime_tickets (
       ticket_hash TEXT PRIMARY KEY,
@@ -93,6 +100,7 @@ export function migrateAccountSchema(db: DoSql): void {
       used_at TEXT
     )`,
   );
+  db.exec(`CREATE INDEX IF NOT EXISTS realtime_tickets_expires ON realtime_tickets(expires_at)`);
   db.exec(
     `CREATE TABLE IF NOT EXISTS vault_key (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -112,6 +120,7 @@ export function migrateAccountSchema(db: DoSql): void {
       revoked_at TEXT
     )`,
   );
+  db.exec(`CREATE INDEX IF NOT EXISTS alias_keys_active ON alias_keys(revoked_at, created_at DESC)`);
   db.exec(
     `CREATE TABLE IF NOT EXISTS push_subscriptions (
       id TEXT PRIMARY KEY,
@@ -133,7 +142,13 @@ export function migrateAccountSchema(db: DoSql): void {
       // Column already exists.
     }
   }
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS push_subscriptions_created ON push_subscriptions(created_at DESC)`,
+  );
   db.exec(`CREATE INDEX IF NOT EXISTS identities_updated ON identities(updated_at DESC)`);
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS identities_status_updated ON identities(status, updated_at DESC)`,
+  );
   db.exec(
     `CREATE TABLE IF NOT EXISTS oidc_keys (
       kid TEXT PRIMARY KEY,
@@ -143,6 +158,7 @@ export function migrateAccountSchema(db: DoSql): void {
       created_at TEXT NOT NULL
     )`,
   );
+  db.exec(`CREATE INDEX IF NOT EXISTS oidc_keys_created ON oidc_keys(created_at DESC)`);
   db.exec(
     `CREATE TABLE IF NOT EXISTS oauth_clients (
       client_id TEXT PRIMARY KEY,
@@ -172,6 +188,7 @@ export function migrateAccountSchema(db: DoSql): void {
       created_at TEXT NOT NULL
     )`,
   );
+  db.exec(`CREATE INDEX IF NOT EXISTS oauth_codes_expires ON oauth_codes(expires_at)`);
   db.exec(
     `CREATE TABLE IF NOT EXISTS oauth_access_tokens (
       token_hash TEXT PRIMARY KEY,
@@ -183,4 +200,18 @@ export function migrateAccountSchema(db: DoSql): void {
       created_at TEXT NOT NULL
     )`,
   );
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS oauth_access_tokens_expires ON oauth_access_tokens(expires_at)`,
+  );
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS oauth_access_tokens_client_sub ON oauth_access_tokens(client_id, sub)`,
+  );
+  db.exec(
+    `CREATE TABLE IF NOT EXISTS owner_auth_proofs (
+      sig_hash TEXT PRIMARY KEY,
+      credential_id TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    )`,
+  );
+  db.exec(`CREATE INDEX IF NOT EXISTS owner_auth_proofs_expires ON owner_auth_proofs(expires_at)`);
 }

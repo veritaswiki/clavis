@@ -7,6 +7,7 @@ import {
   checkLoginRateLimit,
   checkPasskeyOptionsRateLimit,
   completeSetup,
+  consumeOwnerAuthProof,
   ensureOwnerWebAuthnUserId,
   getAccountStateSnapshot,
   getVaultKey,
@@ -136,6 +137,9 @@ export class AccountDO extends DurableObject<Env> {
     }
     if (method === 'POST' && path === '/owner/verify-passphrase') {
       return verifyOwnerPassphrase(s, await request.json());
+    }
+    if (method === 'POST' && path === '/owner/consume-auth-proof') {
+      return consumeOwnerAuthProof(s, await request.json());
     }
     if (method === 'POST' && path === '/owner/change-password') {
       return changeOwnerPassword(s, await request.json());
