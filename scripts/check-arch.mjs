@@ -12,9 +12,53 @@ import { WORKSPACES, buildWorkspaceContext } from './arch/graph.mjs';
 import { checkHygiene } from './arch/hygiene.mjs';
 import { checkI18nParity } from './arch/i18n.mjs';
 import { checkPrivacy } from './arch/privacy.mjs';
+import { checkSecurity } from './arch/security.mjs';
 import { checkSsot } from './arch/ssot.mjs';
 
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+export const ACTIVE_ARCH_RULES = Object.freeze([
+  'boundary:cross-app',
+  'boundary:ext-content-security',
+  'boundary:ext-ui-isolation',
+  'boundary:shared-pure',
+  'boundary:web-layer',
+  'boundary:worker-do',
+  'boundary:worker-do-fetch',
+  'boundary:worker-route-coupling',
+  'cycle:runtime',
+  'cycle:type',
+  'hygiene:no-exit-in-try-finally',
+  'hygiene:test',
+  'hygiene:tsconfig-and-deps',
+  'hygiene:typecheck',
+  'privacy:no-pii',
+  'sec:api-no-store',
+  'sec:no-boolean-trust-bridge',
+  'sec:no-plaintext-vapid',
+  'sec:no-unsafe-dom',
+  'size:ratchet',
+  'size:scripts-ratchet',
+  'size:stale-ratchet',
+  'ssot:api-prefix',
+  'ssot:cloudflare-api-origin',
+  'ssot:ext-alarm',
+  'ssot:ext-shadow-tokens',
+  'ssot:i18n-parity',
+  'ssot:no-css-attr-hacks',
+  'ssot:no-duplicate-shared-helpers',
+  'ssot:npm-publish-guard',
+  'ssot:shared-side-effects',
+  'ssot:theme-css',
+  'ssot:theme-key',
+  'ssot:version',
+  'ssot:wrangler',
+  'ssot:wrangler-bindings',
+  'ssot:wrangler-exports',
+  'ux:no-native-dialog',
+  'ux:no-transition-all',
+  'ux:palette-only',
+]);
 
 export function runArchChecks(root = DEFAULT_ROOT) {
   const errors = [];
@@ -27,10 +71,12 @@ export function runArchChecks(root = DEFAULT_ROOT) {
   const { expectedVersion } = checkSsot(ctx, fail);
   checkI18nParity(ctx, fail);
   checkHygiene(ctx, fail);
+  checkSecurity(ctx, fail);
   const { scannedFiles } = checkPrivacy(ctx, fail);
 
   return {
     errors,
+    ruleCount: ACTIVE_ARCH_RULES.length,
     tsModuleCount: ctx.tsFiles.length,
     scriptCount: ctx.scriptFiles.length,
     workspaceCount: ctx.workspaces.length,
@@ -54,6 +100,6 @@ if (isMain) {
     process.exit(1);
   }
   console.log(
-    `✓ Architecture check passed (${result.tsModuleCount} TS/TSX modules across ${result.workspaceCount} workspaces, ${result.scriptCount} scripts, ${result.privacyFileCount} files scanned for Zero-PII, 0 violations, version ${result.expectedVersion})`,
+    `✓ Architecture check passed (${result.ruleCount} rules, ${result.tsModuleCount} TS/TSX modules across ${result.workspaceCount} workspaces, ${result.scriptCount} scripts, ${result.privacyFileCount} files scanned for Zero-PII, 0 violations, version ${result.expectedVersion})`,
   );
 }

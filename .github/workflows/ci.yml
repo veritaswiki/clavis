@@ -20,6 +20,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - run: pnpm check:budgets
       - run: WORKERS_CI=1 pnpm build
       - run: pnpm build:extension:firefox
       - run: pnpm package:extension

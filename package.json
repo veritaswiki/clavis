@@ -29,6 +29,7 @@
     "build:varlock-plugin": "pnpm --filter clavis-varlock-plugin build",
     "build:worker": "wrangler deploy --dry-run --outdir .wrangler/build",
     "check:arch": "node scripts/check-arch.mjs",
+    "check:budgets": "node scripts/check-budgets.mjs",
     "smoke:cli": "node apps/cli/dist/bin.js --version",
     "dev": "pnpm build:web && wrangler dev",
     "deploy": "node scripts/deploy.mjs",
