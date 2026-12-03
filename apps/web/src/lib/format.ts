@@ -1,10 +1,7 @@
-import {
-  DEFAULT_LOCALE,
-  formatBytes,
-  stripUrlSchemeAndWww,
-  type Locale,
-  type TrustLevel,
-} from '@clavis/shared';
+import { stripUrlSchemeAndWww } from '@clavis/shared/browser';
+import { formatBytes } from '@clavis/shared/format';
+import { DEFAULT_LOCALE, type Locale } from '@clavis/shared/i18n';
+import type { TrustLevel } from '@clavis/shared/types';
 import { translateWeb } from '../i18n/index';
 
 export { formatBytes };

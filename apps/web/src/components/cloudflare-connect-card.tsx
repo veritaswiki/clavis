@@ -142,7 +142,7 @@ export function CloudflareConnectCard({
       onToggle={() => setOpen((prev) => !prev)}
       className="rounded-xl border border-brass-300/20 bg-brass-300/[0.04]"
       buttonClassName="gap-3 px-4 py-3.5"
-      bodyClassName="space-y-4 border-t border-white/[0.06] px-4 py-4"
+      bodyClassName="space-y-4 border-t border-edge-subtle px-4 py-4"
       header={
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-brass-300/25 bg-brass-300/10 text-brass-300">
@@ -150,10 +150,10 @@ export function CloudflareConnectCard({
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-mist-100">{t('cfConnect.toggleTitle')}</span>
+              <span className="text-xs font-semibold text-fg-primary">{t('cfConnect.toggleTitle')}</span>
               <Badge tone="brass">{t('cfConnect.toggleBadge')}</Badge>
             </div>
-            <p className="mt-0.5 text-[11px] leading-relaxed text-mist-400">
+            <p className="mt-0.5 text-[11px] leading-relaxed text-fg-muted">
               {t('cfConnect.toggleDesc')}
             </p>
           </div>
@@ -176,7 +176,7 @@ export function CloudflareConnectCard({
                       ) : step.status === 'warning' ? (
                         <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
                       ) : (
-                        <GlobeIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-mist-500" />
+                        <GlobeIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-subtle" />
                       )}
                       <span>{step.detail}</span>
                     </li>
@@ -187,7 +187,7 @@ export function CloudflareConnectCard({
               {targetJumpUrl ? (
                 <a
                   href={targetJumpUrl}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brass-300 px-4 py-2.5 text-sm font-semibold text-ink-950 transition-colors hover:bg-brass-200"
+                  className="btn-primary-elevated inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brass-300 px-4 py-2.5 text-sm font-semibold text-on-accent transition-colors hover:bg-brass-200"
                 >
                   <span>
                     {t(mode === 'setup' ? 'cfConnect.jumpSetupBtn' : 'cfConnect.jumpConsoleBtn', {
@@ -242,14 +242,14 @@ export function CloudflareConnectCard({
                   </Button>
                 </div>
 
-                <div className="flex items-start gap-1.5 text-[11px] text-mist-500">
+                <div className="flex items-start gap-1.5 text-[11px] text-fg-subtle">
                   <ShieldIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brass-300" />
                   <span>{t('cfConnect.tokenPrivacyNote')}</span>
                 </div>
               </div>
 
               {discovered && selectedZone ? (
-                <div className="space-y-3 border-t border-white/[0.06] pt-3">
+                <div className="space-y-3 border-t border-edge-subtle pt-3">
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Field label={t('cfConnect.zoneLabel')} htmlFor={`cf-zone-${mode}`}>
                       <Select
@@ -271,16 +271,16 @@ export function CloudflareConnectCard({
                       htmlFor={`cf-sub-${mode}`}
                       hint={t('cfConnect.subdomainHint')}
                     >
-                      <div className="flex items-stretch overflow-hidden rounded-xl border border-white/10 bg-ink-950/70 focus-within:border-brass-300/60 focus-within:ring-2 focus-within:ring-brass-300/20">
+                      <div className="flex items-stretch overflow-hidden rounded-xl border border-edge bg-surface-sunken focus-within:border-brass-300/60 focus-within:ring-2 focus-within:ring-brass-300/20">
                         <input
                           id={`cf-sub-${mode}`}
                           type="text"
                           value={subdomainPrefix}
                           onChange={(e) => setSubdomainPrefix(e.target.value)}
                           placeholder={t('cfConnect.subdomainPlaceholder')}
-                          className="min-w-0 flex-1 bg-transparent px-3 py-2 font-mono text-xs text-mist-100 placeholder:text-mist-600 focus:outline-none"
+                          className="min-w-0 flex-1 bg-transparent px-3 py-2 font-mono text-xs text-fg-primary placeholder:text-fg-subtle focus:outline-none"
                         />
-                        <span className="flex items-center border-l border-white/10 bg-white/[0.03] px-2.5 font-mono text-[11px] text-mist-400">
+                        <span className="flex items-center border-l border-edge bg-surface-subtle px-2.5 font-mono text-[11px] text-fg-muted">
                           .{selectedZone.name}
                         </span>
                       </div>
@@ -319,9 +319,9 @@ export function CloudflareConnectCard({
                       {previewHostname.error}
                     </p>
                   ) : previewHostname?.ok ? (
-                    <div className="grid gap-2 rounded-xl border border-white/[0.07] bg-black/20 p-3 text-xs sm:grid-cols-2">
+                    <div className="grid gap-2 rounded-xl border border-edge bg-surface-sunken p-3 text-xs sm:grid-cols-2">
                       <div>
-                        <div className="text-[10px] uppercase tracking-[0.14em] text-mist-500">
+                        <div className="text-[10px] uppercase tracking-[0.14em] text-fg-subtle">
                           {t('cfConnect.previewConsole')}
                         </div>
                         <div className="mt-0.5 truncate font-mono text-brass-200">
@@ -329,10 +329,10 @@ export function CloudflareConnectCard({
                         </div>
                       </div>
                       <div>
-                        <div className="text-[10px] uppercase tracking-[0.14em] text-mist-500">
+                        <div className="text-[10px] uppercase tracking-[0.14em] text-fg-subtle">
                           {t('cfConnect.previewMail')}
                         </div>
-                        <div className="mt-0.5 truncate font-mono text-mist-200">
+                        <div className="mt-0.5 truncate font-mono text-fg-secondary">
                           *@{selectedZone.name}
                         </div>
                       </div>

@@ -120,16 +120,16 @@ export function PermissionRow<T extends string>({
   return (
     <div
       className={cn(
-        'flex flex-col gap-2.5 rounded-xl border border-white/[0.07] bg-ink-925/55 p-3.5 2xl:flex-row 2xl:items-center 2xl:justify-between',
+        'flex flex-col gap-2.5 rounded-xl border border-edge bg-surface-subtle p-3.5 2xl:flex-row 2xl:items-center 2xl:justify-between',
         disabled && 'opacity-50',
       )}
     >
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium text-mist-100">{title}</div>
-        <div className="text-xs leading-relaxed text-mist-500">{subtitle}</div>
+        <div className="truncate text-sm font-medium text-fg-primary">{title}</div>
+        <div className="text-xs leading-relaxed text-fg-subtle">{subtitle}</div>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-        <div className="inline-flex flex-wrap rounded-lg border border-white/[0.08] bg-ink-950/60 p-0.5">
+        <div className="inline-flex flex-wrap rounded-lg border border-edge bg-surface-sunken p-0.5">
           {tiers.map((tierOpt) => {
             const explicitActive = currentTier === tierOpt.value;
             const inheritedActive = isInherited && effectiveTier === tierOpt.value;
@@ -153,7 +153,7 @@ export function PermissionRow<T extends string>({
                         : tierOpt.value === 'confirm'
                           ? 'border border-dashed border-brass-300/40 bg-brass-300/10 text-brass-200/90'
                           : 'border border-dashed border-mint-400/35 bg-mint-400/10 text-mint-300/90'
-                      : 'text-mist-400 hover:text-mist-100',
+                      : 'text-fg-muted hover:text-fg-primary',
                 )}
                 title={
                   inheritedActive
@@ -175,7 +175,7 @@ export function PermissionRow<T extends string>({
               'animate-pop whitespace-nowrap rounded-lg border px-2 py-1 text-[11px] font-medium transition-[background-color,border-color,color,transform] duration-150 active:scale-95',
               allowJitLease
                 ? 'border-violet-400/40 bg-violet-400/15 text-violet-300'
-                : 'border-white/10 bg-white/[0.02] text-mist-400 hover:text-mist-100',
+                : 'border-edge bg-surface-subtle text-fg-muted hover:text-fg-primary',
             )}
           >
             {allowJitLease ? t('gw.perm.jitOn') : t('gw.perm.jitOff')}
@@ -187,7 +187,7 @@ export function PermissionRow<T extends string>({
             disabled={disabled}
             onClick={onReset}
             title={t('gw.perm.resetTitle')}
-            className="whitespace-nowrap rounded-lg border border-white/10 bg-white/[0.02] px-2 py-1 text-[11px] font-medium text-mist-400 transition-[border-color,color,transform] duration-150 hover:border-white/20 hover:text-mist-100 active:scale-95"
+            className="whitespace-nowrap rounded-lg border border-edge bg-surface-subtle px-2 py-1 text-[11px] font-medium text-fg-muted transition-[border-color,color,transform] duration-150 hover:border-edge-strong hover:text-fg-primary active:scale-95"
           >
             {t('gw.perm.reset')}
           </button>

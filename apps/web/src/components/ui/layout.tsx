@@ -14,16 +14,7 @@ export function Card({
   className?: string;
   as?: 'div' | 'section' | 'article';
 }) {
-  return (
-    <Tag
-      className={cn(
-        'rounded-2xl border border-white/[0.08] bg-ink-900/85 shadow-[0_24px_70px_-40px_rgba(0,0,0,0.9)]',
-        className,
-      )}
-    >
-      {children}
-    </Tag>
-  );
+  return <Tag className={cn('surface-card rounded-2xl border', className)}>{children}</Tag>;
 }
 
 /**
@@ -90,7 +81,7 @@ export function DisclosureSection({
         {header}
         <ChevronDownIcon
           className={cn(
-            'h-4 w-4 shrink-0 text-mist-400 transition-transform duration-200 ease-[var(--ease-apple)]',
+            'h-4 w-4 shrink-0 text-fg-muted transition-transform duration-200 ease-[var(--ease-apple)]',
             open && 'rotate-180',
             chevronClassName,
           )}
@@ -126,13 +117,13 @@ export function KeyValueRow({
         className,
       )}
     >
-      <span className="text-mist-500">{label}</span>
+      <span className="text-fg-subtle">{label}</span>
       {action ? (
         <div className="flex min-w-0 items-center gap-2">
           <span
             className={cn(
               'truncate',
-              mono ? 'font-mono text-[11px] text-mist-300' : 'text-mist-200',
+              mono ? 'font-mono text-[11px] text-fg-secondary' : 'text-fg-secondary',
               valueClassName,
             )}
           >
@@ -143,7 +134,7 @@ export function KeyValueRow({
       ) : (
         <span
           className={cn(
-            mono ? 'truncate font-mono text-[11px] text-mist-200' : 'truncate text-mist-200',
+            mono ? 'truncate font-mono text-[11px] text-fg-secondary' : 'truncate text-fg-secondary',
             valueClassName,
           )}
         >
@@ -186,7 +177,7 @@ export function StandaloneLayout({
       )}
       {children}
       {showFooterBrand ? (
-        <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 text-[10px] uppercase tracking-[0.22em] text-mist-600">
+        <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 text-[10px] uppercase tracking-[0.22em] text-fg-subtle">
           <LogoMark className="h-5 w-5 rounded-md" />
           Clavis
         </div>
@@ -214,11 +205,11 @@ export function PageHeader({
             {eyebrow}
           </div>
         ) : null}
-        <h1 className="font-display text-3xl leading-tight text-mist-50 sm:text-[2.15rem]">
+        <h1 className="font-display text-3xl leading-tight tracking-tight text-fg-primary sm:text-[2.15rem]">
           {title}
         </h1>
         {description ? (
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-mist-400">{description}</p>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-fg-muted">{description}</p>
         ) : null}
       </div>
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
@@ -241,16 +232,16 @@ export function Stat({
     <Card className="p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-mist-500">
+          <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-fg-subtle">
             {label}
           </div>
-          <div className="mt-2 font-display text-3xl text-mist-50 tabular-nums">
+          <div className="mt-2 font-display text-3xl tracking-tight text-fg-primary tabular-nums">
             {typeof value === 'number' ? <AnimatedNumber value={value} /> : value}
           </div>
-          {hint ? <div className="mt-1 text-xs text-mist-500">{hint}</div> : null}
+          {hint ? <div className="mt-1 text-xs text-fg-subtle">{hint}</div> : null}
         </div>
         {icon ? (
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.07] bg-white/[0.03] text-brass-300">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-edge-subtle bg-surface-subtle text-brass-300">
             {icon}
           </div>
         ) : null}

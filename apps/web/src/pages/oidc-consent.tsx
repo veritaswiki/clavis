@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { errorMessage, type OidcAuthorizeContextDTO } from '@clavis/shared';
+import { errorMessage } from '@clavis/shared/format';
+import type { OidcAuthorizeContextDTO } from '@clavis/shared/types';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { Link, useRouter } from '../lib/router';
@@ -77,7 +78,7 @@ export function OidcConsentPage() {
 
   return (
     <StandaloneLayout showFooterBrand>
-      <div className="animate-rise w-full max-w-lg rounded-3xl border border-white/[0.08] bg-ink-900/75 p-7 shadow-2xl backdrop-blur">
+      <div className="surface-card animate-rise w-full max-w-lg rounded-3xl border p-7">
         <div className="flex items-center justify-between gap-3">
           <Wordmark compact />
           <Badge tone="brass">
@@ -104,17 +105,17 @@ export function OidcConsentPage() {
         ) : context ? (
           <div className="mt-6 space-y-5">
             <div>
-              <h1 className="font-display text-2xl text-mist-50">
+              <h1 className="font-display text-2xl text-fg-primary">
                 {t('oidc.consentTitle', { app: context.client.name })}
               </h1>
-              <p className="mt-1.5 text-sm leading-relaxed text-mist-400">
+              <p className="mt-1.5 text-sm leading-relaxed text-fg-muted">
                 {t('oidc.consentDesc')}
               </p>
             </div>
 
             {error ? <Callout tone="danger">{error}</Callout> : null}
 
-            <div className="space-y-3 rounded-2xl border border-white/[0.07] bg-ink-950/60 p-4 text-xs">
+            <div className="space-y-3 rounded-2xl border border-edge bg-surface-sunken p-4 text-xs">
               <KeyValueRow
                 label={t('oidc.consentRedirectLabel')}
                 value={context.redirectHost}

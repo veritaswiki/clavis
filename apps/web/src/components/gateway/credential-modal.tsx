@@ -259,7 +259,7 @@ export function GatewayCredentialModal({
         {!editingCred ? (
           <div>
             <div className="mb-1.5 flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-mist-300">{t('gwCred.presetLabel')}</span>
+              <span className="text-xs font-medium text-fg-secondary">{t('gwCred.presetLabel')}</span>
               {detectedProvider ? (
                 <Badge tone="green" className="animate-pop">
                   <SparkIcon className="h-3 w-3" />
@@ -280,7 +280,7 @@ export function GatewayCredentialModal({
                     'interactive-lift rounded-lg border px-2.5 py-1 text-xs font-medium',
                     credService === p.name
                       ? 'border-brass-300/60 bg-brass-300/15 text-brass-200'
-                      : 'border-white/10 bg-white/[0.02] text-mist-400 hover:text-mist-100',
+                      : 'border-edge bg-surface-subtle text-fg-muted hover:text-fg-primary',
                   )}
                 >
                   {p.name}
@@ -346,13 +346,13 @@ export function GatewayCredentialModal({
         <DisclosureSection
           open={showAdvancedCred}
           onToggle={() => setShowAdvancedCred((v) => !v)}
-          className="rounded-xl border border-white/[0.07] bg-white/[0.02]"
-          buttonClassName="px-3.5 py-2.5 text-xs text-mist-300 hover:text-mist-50"
-          bodyClassName="space-y-3.5 border-t border-white/[0.06] px-3.5 py-3.5"
+          className="rounded-xl border border-edge bg-surface-subtle"
+          buttonClassName="px-3.5 py-2.5 text-xs text-fg-secondary hover:text-fg-primary"
+          bodyClassName="space-y-3.5 border-t border-edge-subtle px-3.5 py-3.5"
           header={
             <div className="min-w-0">
               <span className="font-medium">{t('gwCred.routingToggle')}</span>
-              <span className="ml-2 truncate font-mono text-[11px] text-mist-500">
+              <span className="ml-2 truncate font-mono text-[11px] text-fg-subtle">
                 {credDomains || 'custom'} · {formatAuthModeSummary(policy)}
                 {pathSummary} · group:{credGroup || 'default'}
               </span>

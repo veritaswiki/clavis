@@ -82,7 +82,7 @@ export function MailDetailPane({
       )}
     >
       {mobileView === 'detail' ? (
-        <div className="flex items-center border-b border-white/[0.06] px-4 py-2.5 lg:hidden">
+        <div className="flex items-center border-b border-edge-subtle px-4 py-2.5 lg:hidden">
           <Button type="button" variant="ghost" size="sm" className="-ml-1.5" onClick={onBackToList}>
             <ChevronLeftIcon className="h-4 w-4" />
             {t('mail.backToInbox')}
@@ -107,16 +107,16 @@ export function MailDetailPane({
         </div>
       ) : detail ? (
         <div key={detail.id} className="animate-panel-swap">
-          <div className="border-b border-white/[0.06] px-5 py-4">
+          <div className="border-b border-edge-subtle px-5 py-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
-                <h2 className="font-display text-2xl leading-tight text-mist-50">
+                <h2 className="font-display text-2xl leading-tight text-fg-primary">
                   {detail.subject}
                 </h2>
-                <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-mist-400">
-                  <span className="text-mist-200">{detail.from.name || detail.from.address}</span>
-                  <span className="font-mono text-mist-500">&lt;{detail.from.address}&gt;</span>
-                  <span className="text-mist-600">{t('mail.toRecipient', { to: detail.to })}</span>
+                <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-muted">
+                  <span className="text-fg-secondary">{detail.from.name || detail.from.address}</span>
+                  <span className="font-mono text-fg-subtle">&lt;{detail.from.address}&gt;</span>
+                  <span className="text-fg-subtle">{t('mail.toRecipient', { to: detail.to })}</span>
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -156,8 +156,8 @@ export function MailDetailPane({
               <AuthBadge method="dkim" verdict={detail.auth.dkim} />
               <AuthBadge method="dmarc" verdict={detail.auth.dmarc} />
               {isArchived ? <Badge tone="neutral">{t('mail.archivedBadge')}</Badge> : null}
-              <span className="mx-1 h-3 w-px bg-white/10" />
-              <span className="text-[11px] text-mist-500">
+              <span className="mx-1 h-3 w-px bg-surface-active" />
+              <span className="text-[11px] text-fg-subtle">
                 {formatDateTime(detail.receivedAt, locale)} · {formatBytes(detail.size)}
               </span>
               {detail.auth.untrustedHeaderCount > 0 ? (
@@ -206,7 +206,7 @@ export function MailDetailPane({
                     <div className="mt-1 font-mono text-3xl tracking-[0.18em] text-brass-100 tabular-nums">
                       {detail.otp.code}
                     </div>
-                    <div className="mt-1 text-[11px] text-mist-500">
+                    <div className="mt-1 text-[11px] text-fg-subtle">
                       {t('mail.otpConfidence', { confidence: detail.otp.confidence })}
                     </div>
                   </div>
@@ -237,13 +237,13 @@ export function MailDetailPane({
                   {detail.links.map((link) => (
                     <div
                       key={link.url}
-                      className="flex flex-col gap-2 rounded-lg border border-white/[0.07] bg-ink-950/40 p-2.5 sm:flex-row sm:items-center"
+                      className="flex flex-col gap-2 rounded-lg border border-edge bg-surface-sunken p-2.5 sm:flex-row sm:items-center"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs text-mist-200">
+                        <div className="truncate text-xs text-fg-secondary">
                           {link.anchorText || link.host}
                         </div>
-                        <div className="truncate font-mono text-[10px] text-mist-500">
+                        <div className="truncate font-mono text-[10px] text-fg-subtle">
                           {truncate(link.url, 110)}
                         </div>
                       </div>
@@ -259,20 +259,20 @@ export function MailDetailPane({
                     </div>
                   ))}
                 </div>
-                <p className="mt-2 text-[11px] leading-relaxed text-mist-500">
+                <p className="mt-2 text-[11px] leading-relaxed text-fg-subtle">
                   {t('mail.magicLinksDisclaimer')}
                 </p>
               </div>
             ) : null}
 
             {detail.attachments && detail.attachments.length > 0 ? (
-              <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-4">
+              <div className="rounded-xl border border-edge bg-surface-subtle p-4">
                 <div className="mb-3 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-medium text-mist-200">
+                  <div className="flex items-center gap-2 text-xs font-medium text-fg-secondary">
                     <PaperclipIcon className="h-4 w-4 text-brass-300" />
                     {t('mail.attachmentsHeading', { count: detail.attachments.length })}
                   </div>
-                  <span className="text-[10px] text-mist-500">{t('mail.attachmentsHint')}</span>
+                  <span className="text-[10px] text-fg-subtle">{t('mail.attachmentsHint')}</span>
                 </div>
                 <div className="space-y-2">
                   {detail.attachments.map((att) => {
@@ -281,14 +281,14 @@ export function MailDetailPane({
                     return (
                       <div
                         key={att.index}
-                        className="rounded-lg border border-white/[0.07] bg-ink-950/40 p-2.5"
+                        className="rounded-lg border border-edge bg-surface-sunken p-2.5"
                       >
                         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                           <div className="min-w-0 flex-1">
-                            <div className="truncate text-xs font-medium text-mist-200">
+                            <div className="truncate text-xs font-medium text-fg-secondary">
                               {att.filename}
                             </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-mist-500">
+                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-fg-subtle">
                               <span className="font-mono">{att.mimeType}</span>
                               <span>· {formatBytes(att.size)}</span>
                             </div>
@@ -318,7 +318,7 @@ export function MailDetailPane({
                           </div>
                         </div>
                         {isPreviewOpen ? (
-                          <div className="mt-3 overflow-hidden rounded-lg border border-white/[0.08] bg-ink-950/70 p-2">
+                          <div className="mt-3 overflow-hidden rounded-lg border border-edge bg-surface-sunken p-2">
                             {PREVIEWABLE_IMAGE_MIMES.has(att.mimeType) ? (
                               <img
                                 src={api.mailAttachmentUrl(detail.id, identityId, att.index, true)}
@@ -343,7 +343,7 @@ export function MailDetailPane({
               </div>
             ) : null}
 
-            <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-white">
+            <div className="overflow-hidden rounded-xl border border-edge bg-white">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/10 bg-[#f3f2ee] px-3 py-2">
                 <div className="flex items-center gap-2 text-[10px] uppercase tracking-wide text-[#6b6a66]">
                   <ShieldIcon className="h-3.5 w-3.5" />

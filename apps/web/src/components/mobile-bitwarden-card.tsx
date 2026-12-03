@@ -16,7 +16,8 @@ import { useI18n } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { useToast } from '../lib/toast';
 import { useVault } from '../lib/vault';
-import { CopyButton, PasswordStrengthBar } from './clavis-widgets';
+import { CopyButton } from './clavis-widgets';
+import { PasswordStrengthBar } from './password-strength-bar';
 import { CheckIcon, ChevronDownIcon, LockIcon, VaultIcon } from './icons';
 import { ConfirmModal } from './modal';
 import { Badge, Button, Card, Disclosure, Field, Input, PasswordInput, Select, cn } from './ui';
@@ -194,7 +195,7 @@ export function MobileBitwardenCard({ onAuditChange }: { onAuditChange: () => vo
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <VaultIcon className="h-4 w-4 text-brass-300" />
-            <h2 className="font-display text-xl text-mist-50">{t('bw.title')}</h2>
+            <h2 className="font-display text-xl text-fg-primary">{t('bw.title')}</h2>
           </div>
           <div className="flex items-center gap-2">
             {bwStatus?.configured && bwStatus.hasBridgeKey ? (
@@ -212,14 +213,14 @@ export function MobileBitwardenCard({ onAuditChange }: { onAuditChange: () => vo
             </Badge>
           </div>
         </div>
-        <p className="mt-1 text-xs leading-relaxed text-mist-500">{t('bw.desc')}</p>
+        <p className="mt-1 text-xs leading-relaxed text-fg-subtle">{t('bw.desc')}</p>
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-white/[0.015] px-3 py-2.5 text-xs">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-edge-subtle bg-surface-subtle px-3 py-2.5 text-xs">
           <div className="min-w-0">
-            <div className="text-[10px] uppercase tracking-[0.14em] text-mist-500">
+            <div className="text-[10px] uppercase tracking-[0.14em] text-fg-subtle">
               {t('bw.serverUrlLabel')}
             </div>
-            <div className="truncate font-mono text-mist-200">{serverOrigin}</div>
+            <div className="truncate font-mono text-fg-secondary">{serverOrigin}</div>
           </div>
           <CopyButton
             value={serverOrigin}
@@ -251,7 +252,7 @@ export function MobileBitwardenCard({ onAuditChange }: { onAuditChange: () => vo
               variant="ghost"
               size="sm"
               onClick={() => setRevokeBwOpen(true)}
-              className="text-mist-400 hover:bg-coral-500/10 hover:text-coral-300"
+              className="text-fg-muted hover:bg-coral-500/10 hover:text-coral-300"
             >
               {t('bw.revokeSessions')}
             </Button>

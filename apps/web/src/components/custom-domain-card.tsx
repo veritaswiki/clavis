@@ -218,7 +218,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <LinkIcon className="h-4 w-4 text-brass-300" />
-            <h2 className="font-display text-xl text-mist-50">{t('customDomain.title')}</h2>
+            <h2 className="font-display text-xl text-fg-primary">{t('customDomain.title')}</h2>
           </div>
           {loading ? (
             <Skeleton className="h-6 w-28 rounded-full" />
@@ -236,7 +236,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
           )}
         </div>
 
-        <p className="mt-1 text-xs leading-relaxed text-mist-500">
+        <p className="mt-1 text-xs leading-relaxed text-fg-subtle">
           {t('customDomain.description')}
         </p>
 
@@ -248,21 +248,21 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
         ) : (
           <>
             <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
-              <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-2.5">
-                <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-mist-500">
+              <div className="rounded-xl border border-edge bg-surface-subtle px-3.5 py-2.5">
+                <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-fg-subtle">
                   {t('customDomain.currentOriginLabel')}
                 </div>
-                <div className="mt-1 truncate font-mono text-xs text-mist-200" title={settings?.currentOrigin}>
+                <div className="mt-1 truncate font-mono text-xs text-fg-secondary" title={settings?.currentOrigin}>
                   {settings?.currentOrigin ?? window.location.origin}
                 </div>
               </div>
-              <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-2.5">
+              <div className="rounded-xl border border-edge bg-surface-subtle px-3.5 py-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-mist-500">
+                  <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-fg-subtle">
                     {t('customDomain.boundOriginLabel')}
                   </span>
                   {settings?.source ? (
-                    <span className="text-[10px] text-mist-500">
+                    <span className="text-[10px] text-fg-subtle">
                       {settings.source === 'env'
                         ? t('customDomain.sourceEnv')
                         : t('customDomain.sourceSettings')}
@@ -274,7 +274,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
                     className={
                       settings?.customOrigin
                         ? 'truncate font-mono text-xs text-brass-200'
-                        : 'truncate text-xs text-mist-500'
+                        : 'truncate text-xs text-fg-subtle'
                     }
                     title={settings?.customOrigin ?? undefined}
                   >
@@ -322,7 +322,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
                     variant="ghost"
                     onClick={() => setClearModalOpen(true)}
                     disabled={saving || verifying}
-                    className="text-mist-400 hover:bg-coral-500/10 hover:text-coral-300"
+                    className="text-fg-muted hover:bg-coral-500/10 hover:text-coral-300"
                   >
                     {t('customDomain.clearButton')}
                   </Button>
@@ -356,7 +356,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
                       {verification.records.map((record) => (
                         <code
                           key={record}
-                          className="rounded border border-white/10 bg-black/20 px-1.5 py-0.5 font-mono text-[10px]"
+                          className="rounded border border-edge bg-surface-sunken px-1.5 py-0.5 font-mono text-[10px]"
                         >
                           {record}
                         </code>
@@ -379,9 +379,9 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
               />
             </div>
 
-            <div className="mt-4 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5">
+            <div className="mt-4 rounded-xl border border-edge bg-surface-subtle p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-medium text-mist-200">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-fg-secondary">
                   <SparkIcon className="h-3.5 w-3.5 text-brass-300" />
                   {t('customDomain.deploySnippetTitle')}
                 </div>
@@ -402,10 +402,10 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
                   />
                 </div>
               </div>
-              <pre className="mt-2 overflow-x-auto rounded-lg border border-white/[0.06] bg-black/25 px-3 py-2 font-mono text-[11px] text-brass-200">
+              <pre className="mt-2 overflow-x-auto rounded-lg border border-edge-subtle bg-surface-sunken px-3 py-2 font-mono text-[11px] text-brass-200">
                 <code>{view.deployCommand}</code>
               </pre>
-              <p className="mt-2 text-[11px] leading-relaxed text-mist-500">
+              <p className="mt-2 text-[11px] leading-relaxed text-fg-subtle">
                 {t('customDomain.deploySnippetHint')}
               </p>
             </div>
@@ -420,20 +420,20 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
             ) : null}
 
             {settings?.customDomain ? (
-              <div className="mt-3 flex items-start gap-2 text-[11px] leading-relaxed text-mist-500">
+              <div className="mt-3 flex items-start gap-2 text-[11px] leading-relaxed text-fg-subtle">
                 <ShieldIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brass-300" />
                 <span>{t('customDomain.passkeyNote')}</span>
               </div>
             ) : null}
 
-            <div className="mt-3 flex items-start gap-2 text-[11px] leading-relaxed text-mist-500">
+            <div className="mt-3 flex items-start gap-2 text-[11px] leading-relaxed text-fg-subtle">
               <MailIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>
                 {settings?.mailDomain ? (
                   settings.mailDomainMxOk ? (
                     <>
                       {t('customDomain.mailReadyLink')}{' '}
-                      <code className="font-mono text-mist-300">{settings.mailDomain}</code>
+                      <code className="font-mono text-fg-secondary">{settings.mailDomain}</code>
                     </>
                   ) : (
                     t('customDomain.mailPendingLink')

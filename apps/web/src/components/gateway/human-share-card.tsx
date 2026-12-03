@@ -69,8 +69,8 @@ export function HumanShareCard({
           <ShareIcon className="h-4 w-4" />
         </div>
         <div>
-          <h2 className="font-display text-lg text-mist-50">{t('gwShare.humanTitle')}</h2>
-          <p className="mt-1 text-xs leading-relaxed text-mist-400">
+          <h2 className="font-display text-lg text-fg-primary">{t('gwShare.humanTitle')}</h2>
+          <p className="mt-1 text-xs leading-relaxed text-fg-muted">
             {t('gwShare.humanDescPrefix')}
             <code className="font-mono">#key=</code>
             {t('gwShare.humanDescSuffix')}
@@ -149,11 +149,11 @@ export function HumanShareCard({
             return (
               <div
                 key={s.id}
-                className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-xs"
+                className="flex items-center justify-between gap-2 rounded-lg border border-edge bg-surface-subtle px-3 py-2 text-xs"
               >
                 <div className="min-w-0">
-                  <div className="truncate font-medium text-mist-100">{s.label}</div>
-                  <div className="text-mist-500 tabular-nums">
+                  <div className="truncate font-medium text-fg-primary">{s.label}</div>
+                  <div className="text-fg-subtle tabular-nums">
                     {t('gwShare.viewsMeta', { used: s.viewsUsed, max: s.maxViews, status: statusText })}
                   </div>
                 </div>

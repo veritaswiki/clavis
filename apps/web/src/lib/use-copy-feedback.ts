@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { copyToClipboard } from '@clavis/shared';
+import { copyToClipboard } from '@clavis/shared/browser';
 import { scheduleClipboardClear } from './format';
 import { useI18n } from './i18n';
 import { useToast } from './toast';

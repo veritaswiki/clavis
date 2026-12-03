@@ -121,13 +121,13 @@ export function OidcClientsCard({ onAuditChange }: { onAuditChange?: () => void 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <ShieldIcon className="h-4 w-4 text-brass-300" />
-          <h2 className="font-display text-xl text-mist-50">{t('oidc.title')}</h2>
+          <h2 className="font-display text-xl text-fg-primary">{t('oidc.title')}</h2>
         </div>
         <Badge tone="green">{t('oidc.badgeActive')}</Badge>
       </div>
-      <p className="mt-1 text-xs leading-relaxed text-mist-500">{t('oidc.desc')}</p>
+      <p className="mt-1 text-xs leading-relaxed text-fg-subtle">{t('oidc.desc')}</p>
 
-      <div className="mt-4 space-y-2 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 text-xs">
+      <div className="mt-4 space-y-2 rounded-xl border border-edge-subtle bg-surface-subtle p-3 text-xs">
         <KeyValueRow
           label={t('oidc.issuerLabel')}
           value={issuer}
@@ -156,7 +156,7 @@ export function OidcClientsCard({ onAuditChange }: { onAuditChange?: () => void 
           <Callout tone="warning" title={t('oidc.secretOnceTitle')}>
             <p className="text-xs leading-relaxed">{t('oidc.secretOnceDesc')}</p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <code className="break-all rounded bg-ink-950/80 px-2 py-1 font-mono text-[11px] text-mist-100">
+              <code className="break-all rounded bg-surface-sunken px-2 py-1 font-mono text-[11px] text-fg-primary">
                 {createdSecret.clientSecret}
               </code>
               <CopyButton value={createdSecret.clientSecret} label={t('oidc.copySecret')} sensitive />
@@ -228,27 +228,27 @@ export function OidcClientsCard({ onAuditChange }: { onAuditChange?: () => void 
         {loading ? (
           <Skeleton className="h-14 w-full" />
         ) : clients.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-white/[0.08] p-4 text-center text-xs text-mist-500">
+          <div className="rounded-xl border border-dashed border-edge p-4 text-center text-xs text-fg-subtle">
             {t('oidc.emptyClients')}
           </div>
         ) : (
           clients.map((client) => (
             <div
               key={client.clientId}
-              className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-white/[0.06] bg-white/[0.015] p-3"
+              className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-edge-subtle bg-surface-subtle p-3"
             >
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-medium text-mist-100">{client.name}</span>
+                  <span className="text-xs font-medium text-fg-primary">{client.name}</span>
                   <Badge tone={client.confidential ? 'brass' : 'neutral'}>
                     {client.confidential ? t('oidc.typeConfidential') : t('oidc.typePublic')}
                   </Badge>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-mist-400">
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-fg-muted">
                   <span className="truncate">{client.clientId}</span>
                   <CopyButton value={client.clientId} label={t('oidc.copyClientId')} />
                 </div>
-                <div className="truncate font-mono text-[10px] text-mist-500">
+                <div className="truncate font-mono text-[10px] text-fg-subtle">
                   {client.redirectUris.join(' · ')}
                 </div>
               </div>
@@ -256,7 +256,7 @@ export function OidcClientsCard({ onAuditChange }: { onAuditChange?: () => void 
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="text-mist-500 hover:bg-coral-500/10 hover:text-coral-300"
+                className="text-fg-subtle hover:bg-coral-500/10 hover:text-coral-300"
                 aria-label={t('oidc.deleteAria', { name: client.name })}
                 onClick={() => setDeletingTarget(client)}
               >

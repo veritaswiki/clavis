@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { errorMessage, resolveSafeNextPath } from '@clavis/shared';
+import { errorMessage } from '@clavis/shared/format';
+import { resolveSafeNextPath } from '@clavis/shared/host';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { Link, useRouter } from '../lib/router';
@@ -96,36 +97,36 @@ export function LoginPage() {
 
   return (
     <StandaloneLayout showFooterBrand>
-      <div className="animate-rise w-full max-w-5xl overflow-hidden rounded-3xl border border-white/[0.08] bg-ink-900/60 shadow-[0_50px_160px_-50px_rgba(0,0,0,0.95)] backdrop-blur-sm lg:grid lg:grid-cols-[1.05fr_0.95fr]">
-        <div className="relative hidden flex-col justify-between overflow-hidden border-r border-white/[0.06] p-9 lg:flex">
+      <div className="surface-modal animate-rise w-full max-w-5xl overflow-hidden rounded-3xl border backdrop-blur-sm lg:grid lg:grid-cols-[1.05fr_0.95fr]">
+        <div className="relative hidden flex-col justify-between overflow-hidden border-r border-edge-subtle p-9 lg:flex">
           <div className="absolute -left-24 -top-24 h-72 w-72 rounded-full bg-brass-300/[0.07] blur-3xl" />
           <div>
             <Wordmark />
-            <h1 className="mt-14 max-w-sm font-display text-4xl leading-[1.1] text-mist-50">
+            <h1 className="mt-14 max-w-sm font-display text-4xl leading-[1.1] text-fg-primary">
               {t('login.heroTitle')}
             </h1>
-            <p className="mt-4 max-w-sm text-sm leading-relaxed text-mist-400">
+            <p className="mt-4 max-w-sm text-sm leading-relaxed text-fg-muted">
               {t('login.heroDesc')}
             </p>
           </div>
 
           <div className="relative mt-10 space-y-3">
-            <div className="rounded-2xl border border-white/[0.08] bg-ink-950/50 p-4">
-              <div className="flex items-center gap-2 text-xs text-mist-300">
+            <div className="rounded-2xl border border-edge bg-surface-sunken p-4">
+              <div className="flex items-center gap-2 text-xs text-fg-secondary">
                 <KeyIcon className="h-4 w-4 text-brass-300" />
                 {t('login.previewTitle')}
               </div>
-              <div className="mt-3 rounded-lg border border-white/[0.07] bg-white/[0.03] px-3 py-2 font-mono text-[11px] text-mist-400">
+              <div className="mt-3 rounded-lg border border-edge bg-surface-subtle px-3 py-2 font-mono text-[11px] text-fg-muted">
                 {session?.setup.domain
                   ? `github.k7m4q9@${session.setup.domain}`
                   : 'you@example.com'}
               </div>
-              <div className="mt-2 flex items-center gap-1.5 text-[10px] text-mist-600">
+              <div className="mt-2 flex items-center gap-1.5 text-[10px] text-fg-subtle">
                 <ShieldIcon className="h-3 w-3 text-mint-400" />
                 {t('login.previewBound')}
               </div>
             </div>
-            <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.2em] text-mist-600">
+            <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.2em] text-fg-subtle">
               <LockIcon className="h-3 w-3" />
               {t('login.previewFooter')}
             </div>
@@ -140,8 +141,8 @@ export function LoginPage() {
           <div className="hidden lg:block">
             <Badge tone="brass">{t('login.badgeDesktop')}</Badge>
           </div>
-          <h2 className="mt-4 font-display text-3xl text-mist-50">{t('login.heading')}</h2>
-          <p className="mt-2 text-sm text-mist-400">
+          <h2 className="mt-4 font-display text-3xl text-fg-primary">{t('login.heading')}</h2>
+          <p className="mt-2 text-sm text-fg-muted">
             {ownerCreated ? t('login.subReady') : t('login.subNotReady')}
           </p>
 
@@ -181,10 +182,10 @@ export function LoginPage() {
                     <FingerprintIcon className="h-4 w-4 text-brass-300" />
                     {t('login.passkeyBtn')}
                   </Button>
-                  <div className="flex items-center gap-3 text-[11px] uppercase tracking-[0.18em] text-mist-600">
-                    <span className="h-px flex-1 bg-white/[0.08]" />
+                  <div className="flex items-center gap-3 text-[11px] uppercase tracking-[0.18em] text-fg-subtle">
+                    <span className="h-px flex-1 bg-surface-hover" />
                     <span>{t('login.orPassphrase')}</span>
-                    <span className="h-px flex-1 bg-white/[0.08]" />
+                    <span className="h-px flex-1 bg-surface-hover" />
                   </div>
                 </div>
               ) : null}
@@ -218,8 +219,8 @@ export function LoginPage() {
                 </Button>
               </form>
 
-              <div className="mt-6 flex items-center justify-between gap-3 text-xs text-mist-500">
-                <Link to="/setup" className="transition-colors hover:text-mist-200">
+              <div className="mt-6 flex items-center justify-between gap-3 text-xs text-fg-subtle">
+                <Link to="/setup" className="transition-colors hover:text-fg-secondary">
                   {t('login.setupStatus')}
                 </Link>
                 <span className="inline-flex items-center gap-1.5">
@@ -228,8 +229,8 @@ export function LoginPage() {
                 </span>
               </div>
 
-              <div className="mt-6 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 text-[11px] leading-relaxed text-mist-500">
-                <span className="font-medium text-mist-300">{t('login.vaultNoteTitle')}</span>{' '}
+              <div className="mt-6 rounded-xl border border-edge-subtle bg-surface-subtle p-3 text-[11px] leading-relaxed text-fg-subtle">
+                <span className="font-medium text-fg-secondary">{t('login.vaultNoteTitle')}</span>{' '}
                 {t('login.vaultNoteBody')}
               </div>
             </>

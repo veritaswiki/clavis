@@ -5,7 +5,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
-import { prefersReducedMotion } from '@clavis/shared';
+import { prefersReducedMotion } from '@clavis/shared/browser';
 import { lockBodyScroll } from './motion';
 
 const FOCUSABLE_SELECTOR =

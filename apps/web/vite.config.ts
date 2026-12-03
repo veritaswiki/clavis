@@ -3,7 +3,19 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: 'clavis-tldts-pure',
+      transform(_code, id) {
+        if (id.includes('/node_modules/tldts/') || id.includes('/node_modules/tldts-core/')) {
+          return { moduleSideEffects: false };
+        }
+        return null;
+      },
+    },
+  ],
   build: {
     outDir: 'dist',
     emptyOutDir: true,

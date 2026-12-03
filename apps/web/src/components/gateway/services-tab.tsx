@@ -127,8 +127,8 @@ export function GatewayServicesTab({
           />
         ) : (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-2.5">
-              <span className="text-xs text-mist-400">{t('gwSvc.varlockBarHint')}</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-edge bg-surface-subtle px-3.5 py-2.5">
+              <span className="text-xs text-fg-muted">{t('gwSvc.varlockBarHint')}</span>
               <Button variant="secondary" size="sm" onClick={() => setVarlockOpen(true)}>
                 <DownloadIcon className="h-3.5 w-3.5" />
                 {t('gwSvc.exportVarlock')}
@@ -158,13 +158,13 @@ export function GatewayServicesTab({
                 return (
                   <Card
                     key={cred.id}
-                    className="flex flex-col justify-between p-5 transition-[border-color,box-shadow] duration-150 ease-[var(--ease-apple)] hover:border-white/[0.15]"
+                    className="flex flex-col justify-between p-5 transition-[border-color,box-shadow] duration-150 ease-[var(--ease-apple)] hover:border-edge-strong"
                   >
                     <div>
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="font-display text-lg text-mist-50">{cred.service}</h3>
+                            <h3 className="font-display text-lg text-fg-primary">{cred.service}</h3>
                             <Badge tone="neutral">
                               {t('gwSvc.groupBadge', { group: cred.groupName })}
                             </Badge>
@@ -195,23 +195,23 @@ export function GatewayServicesTab({
                               </Badge>
                             ) : null}
                           </div>
-                          <div className="mt-1 text-xs text-mist-400">{cred.label}</div>
+                          <div className="mt-1 text-xs text-fg-muted">{cred.label}</div>
                         </div>
                         <StatusPill status={cred.status} />
                       </div>
 
-                    <div className="mt-4 space-y-2 rounded-xl border border-white/[0.06] bg-ink-925/60 p-3 text-xs">
+                    <div className="mt-4 space-y-2 rounded-xl border border-edge-subtle bg-surface-subtle p-3 text-xs">
                       <KeyValueRow
                         label={t('gwSvc.keyFingerprint')}
                         value={cred.secretFingerprint}
                         mono
-                        valueClassName="text-xs text-mist-200"
+                        valueClassName="text-xs text-fg-secondary"
                       />
                       <KeyValueRow
                         label={t('gwSvc.allowedUpstream')}
                         value={cred.allowedDomains.join(', ')}
                         mono
-                        valueClassName="text-xs text-mist-300"
+                        valueClassName="text-xs text-fg-secondary"
                       />
                       {linkedIdentity ? (
                         <KeyValueRow
@@ -226,12 +226,12 @@ export function GatewayServicesTab({
                         value={
                           cred.lastUsedAt ? relativeTime(cred.lastUsedAt, locale) : t('gwSvc.never')
                         }
-                        valueClassName="text-mist-400"
+                        valueClassName="text-fg-muted"
                       />
                     </div>
                   </div>
 
-                  <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3">
+                  <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-edge-subtle pt-3">
                     <Button
                       variant="secondary"
                       size="sm"
@@ -261,7 +261,7 @@ export function GatewayServicesTab({
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="ml-auto text-mist-500 hover:bg-coral-500/10 hover:text-coral-300"
+                      className="ml-auto text-fg-subtle hover:bg-coral-500/10 hover:text-coral-300"
                       onClick={() => setDeleteTarget(cred)}
                       aria-label={t('gwSvc.deleteAria', { label: cred.label })}
                     >
@@ -292,11 +292,11 @@ export function GatewayServicesTab({
         loading={deleting}
       >
         {deleteTarget ? (
-          <div className="rounded-lg border border-white/[0.08] bg-ink-950/50 p-3 text-xs">
-            <div className="font-medium text-mist-100">
+          <div className="rounded-lg border border-edge bg-surface-sunken p-3 text-xs">
+            <div className="font-medium text-fg-primary">
               {deleteTarget.service} · {deleteTarget.label}
             </div>
-            <div className="mt-1 font-mono text-mist-500">{deleteTarget.secretFingerprint}</div>
+            <div className="mt-1 font-mono text-fg-subtle">{deleteTarget.secretFingerprint}</div>
           </div>
         ) : null}
       </ConfirmModal>

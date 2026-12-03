@@ -174,7 +174,7 @@ function ToastCard({
             type="button"
             disabled={item.exiting}
             onClick={() => onDismiss(item.id)}
-            className="shrink-0 rounded-md p-1 opacity-65 transition-[opacity,background-color] duration-150 hover:bg-white/[0.08] hover:opacity-100"
+            className="shrink-0 rounded-md p-1 opacity-65 transition-[opacity,background-color] duration-150 hover:bg-surface-hover hover:opacity-100"
             aria-label={t('common.dismissNotification')}
           >
             <XIcon className="h-3.5 w-3.5" />

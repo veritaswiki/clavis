@@ -2,7 +2,7 @@ import type { FormEvent } from 'react';
 import { generatePassword, type IdentityDTO, type VaultKdf } from '@clavis/shared';
 import { useI18n } from '../lib/i18n';
 import type { DecryptedVaultItem, VaultEditorState } from '../lib/vault-sync';
-import { PasswordStrengthBar } from './clavis-widgets';
+import { PasswordStrengthBar } from './password-strength-bar';
 import { LockIcon, UnlockIcon } from './icons';
 import { ConfirmModal, Modal } from './modal';
 import {
@@ -48,8 +48,8 @@ export function VaultUnlockView({
           <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-2xl border border-brass-300/20 bg-brass-300/[0.07] text-brass-300">
             <LockIcon className="h-5 w-5" />
           </div>
-          <h2 className="font-display text-2xl text-mist-50">{t('vaultUnlock.heading')}</h2>
-          <p className="mt-2 max-w-md text-sm leading-relaxed text-mist-400">
+          <h2 className="font-display text-2xl text-fg-primary">{t('vaultUnlock.heading')}</h2>
+          <p className="mt-2 max-w-md text-sm leading-relaxed text-fg-muted">
             {t('vaultUnlock.body', { minutes: autoLockMinutes })}
           </p>
           <form className="mt-6 max-w-md space-y-4" onSubmit={onSubmit}>
@@ -78,10 +78,10 @@ export function VaultUnlockView({
 
         <div className="space-y-3">
           <Card className="p-5">
-            <div className="text-[11px] uppercase tracking-[0.18em] text-mist-500">
+            <div className="text-[11px] uppercase tracking-[0.18em] text-fg-subtle">
               {t('vaultUnlock.cardHeading')}
             </div>
-            <div className="mt-3 space-y-2 text-xs text-mist-300">
+            <div className="mt-3 space-y-2 text-xs text-fg-secondary">
               <KeyValueRow label="KDF" value={activeKdf?.name ?? 'Argon2id'} mono className="gap-3" />
               <KeyValueRow
                 label={t('vaultUnlock.rowParams')}
@@ -280,9 +280,9 @@ export function VaultModals({
         loading={deleting}
       >
         {deleteFor?.plaintext ? (
-          <div className="rounded-lg border border-white/[0.08] bg-ink-950/50 p-3">
-            <div className="text-sm font-medium text-mist-100">{deleteFor.plaintext.label}</div>
-            <div className="mt-1 font-mono text-xs text-mist-500">
+          <div className="rounded-lg border border-edge bg-surface-sunken p-3">
+            <div className="text-sm font-medium text-fg-primary">{deleteFor.plaintext.label}</div>
+            <div className="mt-1 font-mono text-xs text-fg-subtle">
               {deleteFor.plaintext.username}
             </div>
           </div>

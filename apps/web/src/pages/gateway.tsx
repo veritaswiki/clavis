@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { ServiceCredentialDTO } from '@clavis/shared';
+import type { ServiceCredentialDTO } from '@clavis/shared/gateway/types';
 import { formatTime } from '../lib/format';
 import { useI18n } from '../lib/i18n';
 import { CopyButton } from '../components/clavis-widgets';
@@ -18,12 +18,10 @@ import {
   Card,
   PageHeader,
   SegmentedControl,
-  Skeleton,
+  SkeletonCard,
   cn,
 } from '../components/ui';
-import { useGatewayData } from './use-gateway-data';
-
-type GatewayTab = 'services' | 'agents' | 'limits' | 'drafts' | 'activity' | 'share';
+import { useGatewayData, type GatewayTab } from './use-gateway-data';
 
 export function GatewayPage() {
   const { locale, t } = useI18n();
@@ -33,6 +31,8 @@ export function GatewayPage() {
 
   const {
     loading,
+    tabLoading,
+    loadedTabs,
     refreshing,
     summary,
     setSummary,
@@ -61,7 +61,7 @@ export function GatewayPage() {
     refreshApprovals,
     refreshShare,
     resolveApproval,
-  } = useGatewayData();
+  } = useGatewayData(tab, { needAgents: credModalOpen });
 
   const openCreateCredential = () => {
     setEditingCred(null);
@@ -75,25 +75,54 @@ export function GatewayPage() {
 
   const mcpUrl = summary?.mcpUrl ?? `${window.location.origin}/mcp`;
 
+  const agentsLoaded = loadedTabs.has('agents');
+  const limitsLoaded = loadedTabs.has('limits');
+  const activityLoaded = loadedTabs.has('activity');
+  const shareLoaded = loadedTabs.has('share');
+
   const gatewayTabOptions = useMemo(
     () =>
       [
-        { value: 'services' as const, label: t('gw.tabServices'), count: credentials.length },
-        { value: 'agents' as const, label: t('gw.tabAgents'), count: agents.length },
-        { value: 'limits' as const, label: t('gw.tabLimits'), count: usage.length },
+        {
+          value: 'services' as const,
+          label: t('gw.tabServices'),
+          count: summary?.credentialCount ?? credentials.length,
+        },
+        {
+          value: 'agents' as const,
+          label: t('gw.tabAgents'),
+          count: agentsLoaded ? agents.length : summary?.activeAgentCount,
+        },
+        {
+          value: 'limits' as const,
+          label: t('gw.tabLimits'),
+          count: limitsLoaded ? usage.length : undefined,
+        },
         { value: 'drafts' as const, label: t('gw.tabDrafts') },
-        { value: 'activity' as const, label: t('gw.tabActivity'), count: audit.length },
+        {
+          value: 'activity' as const,
+          label: t('gw.tabActivity'),
+          count: activityLoaded ? audit.length : undefined,
+        },
         {
           value: 'share' as const,
           label: t('gw.tabShare'),
-          count: passkeys.length + shares.length + capabilities.length,
+          count: shareLoaded
+            ? passkeys.length + shares.length + capabilities.length
+            : undefined,
         },
       ] as const,
     [
+      summary?.credentialCount,
+      summary?.activeAgentCount,
       credentials.length,
+      agentsLoaded,
       agents.length,
+      limitsLoaded,
       usage.length,
+      activityLoaded,
       audit.length,
+      shareLoaded,
       passkeys.length,
       shares.length,
       capabilities.length,
@@ -141,15 +170,15 @@ export function GatewayPage() {
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge tone="brass">{t('gw.approvalRequested')}</Badge>
-                      <span className="text-sm font-semibold text-mist-50">{app.agentName}</span>
-                      <span className="text-xs text-mist-400">→ {app.service}</span>
+                      <span className="text-sm font-semibold text-fg-primary">{app.agentName}</span>
+                      <span className="text-xs text-fg-muted">→ {app.service}</span>
                     </div>
-                    <p className="mt-1 font-mono text-xs text-mist-200">{app.scopeSummary}</p>
-                    <p className="mt-1 text-xs text-mist-400">
+                    <p className="mt-1 font-mono text-xs text-fg-secondary">{app.scopeSummary}</p>
+                    <p className="mt-1 text-xs text-fg-muted">
                       {t('gw.approvalExpires', {
                         time: formatTime(app.expiresAt, locale),
                         hint:
-                          passkeys.length > 0
+                          (summary?.passkeyCount ?? passkeys.length) > 0
                             ? t('gw.approvalHintPasskey')
                             : t('gw.approvalHintNoPasskey'),
                       })}
@@ -195,50 +224,52 @@ export function GatewayPage() {
         <button
           type="button"
           onClick={() => setTab('services')}
-          className="interactive-lift rounded-2xl border border-white/[0.08] bg-ink-900/70 p-4 text-left hover:border-brass-300/30"
+          className="surface-card interactive-lift rounded-2xl border p-4 text-left hover:border-edge-accent"
         >
-          <div className="text-[11px] uppercase tracking-[0.14em] text-mist-500">
+          <div className="text-[11px] uppercase tracking-[0.14em] text-fg-subtle">
             {t('gw.statKeys')}
           </div>
-          <div className="mt-2 font-display text-2xl text-mist-50 tabular-nums">
+          <div className="mt-2 font-display text-2xl tracking-tight text-fg-primary tabular-nums">
             <AnimatedNumber value={summary?.credentialCount ?? credentials.length} />
           </div>
-          <div className="mt-1 text-xs text-mist-400">{t('gw.statKeysSub')}</div>
+          <div className="mt-1 text-xs text-fg-muted">{t('gw.statKeysSub')}</div>
         </button>
 
         <button
           type="button"
           onClick={() => setTab('agents')}
-          className="interactive-lift rounded-2xl border border-white/[0.08] bg-ink-900/70 p-4 text-left hover:border-brass-300/30"
+          className="surface-card interactive-lift rounded-2xl border p-4 text-left hover:border-edge-accent"
         >
-          <div className="text-[11px] uppercase tracking-[0.14em] text-mist-500">
+          <div className="text-[11px] uppercase tracking-[0.14em] text-fg-subtle">
             {t('gw.statAgents')}
           </div>
-          <div className="mt-2 font-display text-2xl text-mist-50 tabular-nums">
+          <div className="mt-2 font-display text-2xl tracking-tight text-fg-primary tabular-nums">
             <AnimatedNumber value={summary?.activeAgentCount ?? 0} />
           </div>
-          <div className="mt-1 text-xs text-mist-400">
-            {t('gw.statAgentsSub', { count: agents.length })}
+          <div className="mt-1 text-xs text-fg-muted">
+            {t('gw.statAgentsSub', {
+              count: agentsLoaded ? agents.length : (summary?.activeAgentCount ?? 0),
+            })}
           </div>
         </button>
 
         <button
           type="button"
           onClick={() => setTab('limits')}
-          className="interactive-lift rounded-2xl border border-white/[0.08] bg-ink-900/70 p-4 text-left hover:border-brass-300/30"
+          className="surface-card interactive-lift rounded-2xl border p-4 text-left hover:border-edge-accent"
         >
-          <div className="text-[11px] uppercase tracking-[0.14em] text-mist-500">
+          <div className="text-[11px] uppercase tracking-[0.14em] text-fg-subtle">
             {t('gw.statUsage')}
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="font-display text-2xl text-mist-50 tabular-nums">
+            <span className="font-display text-2xl tracking-tight text-fg-primary tabular-nums">
               <AnimatedNumber value={summary?.callsToday ?? 0} />
             </span>
-            <span className="font-mono text-xs text-mist-400 tabular-nums">
+            <span className="font-mono text-xs text-fg-muted tabular-nums">
               ${(summary?.costTodayUsd ?? 0).toFixed(2)}
             </span>
           </div>
-          <div className="mt-1 text-xs text-mist-400">
+          <div className="mt-1 text-xs text-fg-muted">
             {summary && summary.stoppedToolsToday > 0 ? (
               <span className="text-coral-300">
                 {summary.stoppedToolsToday === 1
@@ -253,7 +284,7 @@ export function GatewayPage() {
 
         <Card className="min-w-0 p-4">
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-            <span className="whitespace-nowrap text-[11px] uppercase tracking-[0.12em] text-mist-500">
+            <span className="whitespace-nowrap text-[11px] uppercase tracking-[0.12em] text-fg-subtle">
               {t('gw.remoteMcp')}
             </span>
             <CopyButton
@@ -266,7 +297,7 @@ export function GatewayPage() {
           <div className="mt-2 truncate font-mono text-xs text-brass-200" title={mcpUrl}>
             {mcpUrl}
           </div>
-          <div className="mt-1.5 text-xs text-mist-400">{t('gw.mcpDesc')}</div>
+          <div className="mt-1.5 text-xs text-fg-muted">{t('gw.mcpDesc')}</div>
         </Card>
       </div>
 
@@ -280,19 +311,14 @@ export function GatewayPage() {
         className="w-full"
       />
 
-      {loading ? (
+      {loading || tabLoading ? (
         <div className="grid gap-4 md:grid-cols-2">
-          {[0, 1].map((item) => (
-            <Card key={item} className="p-5">
-              <Skeleton className="h-5 w-40" />
-              <Skeleton className="mt-3 h-24 w-full" />
-              <Skeleton className="mt-4 h-8 w-full" />
-            </Card>
-          ))}
+          <SkeletonCard />
+          <SkeletonCard />
         </div>
       ) : null}
 
-      {!loading && tab === 'services' ? (
+      {!loading && !tabLoading && tab === 'services' ? (
         <GatewayServicesTab
           credentials={credentials}
           identities={identities}
@@ -305,7 +331,7 @@ export function GatewayPage() {
         />
       ) : null}
 
-      {!loading && tab === 'agents' ? (
+      {!loading && !tabLoading && tab === 'agents' ? (
         <GatewayAgentsTab
           agents={agents}
           credentials={credentials}
@@ -321,7 +347,7 @@ export function GatewayPage() {
         />
       ) : null}
 
-      {!loading && tab === 'limits' ? (
+      {!loading && !tabLoading && tab === 'limits' ? (
         <GatewayLimitsTab
           credentials={credentials}
           quotas={quotas}
@@ -330,7 +356,7 @@ export function GatewayPage() {
         />
       ) : null}
 
-      {!loading && tab === 'drafts' ? (
+      {!loading && !tabLoading && tab === 'drafts' ? (
         <GatewayDraftsTab
           identities={identities}
           credentials={credentials}
@@ -339,9 +365,9 @@ export function GatewayPage() {
         />
       ) : null}
 
-      {!loading && tab === 'activity' ? <GatewayActivityTab audit={audit} /> : null}
+      {!loading && !tabLoading && tab === 'activity' ? <GatewayActivityTab audit={audit} /> : null}
 
-      {!loading && tab === 'share' ? (
+      {!loading && !tabLoading && tab === 'share' ? (
         <GatewaySharePasskeysTab
           credentials={credentials}
           passkeys={passkeys}

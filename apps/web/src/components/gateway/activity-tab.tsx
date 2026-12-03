@@ -38,7 +38,7 @@ export function GatewayActivityTab({ audit }: { audit: ReadonlyArray<CustodyAudi
           ariaLabel={t('gwAct.filterAria')}
           size="xs"
         />
-        <span className="text-xs text-mist-500">{t('gwAct.permanentNote')}</span>
+        <span className="text-xs text-fg-subtle">{t('gwAct.permanentNote')}</span>
       </div>
 
       {filteredAudit.length === 0 ? (
@@ -58,7 +58,7 @@ export function GatewayActivityTab({ audit }: { audit: ReadonlyArray<CustodyAudi
         />
       ) : (
         <Card className="overflow-hidden">
-          <div className="divide-y divide-white/[0.06]">
+          <div className="divide-y divide-edge-subtle">
             {filteredAudit.map((entry) => (
               <div
                 key={entry.id}
@@ -82,21 +82,21 @@ export function GatewayActivityTab({ audit }: { audit: ReadonlyArray<CustodyAudi
                       ) : null}
                       {formatStatusLabel(entry.outcome, t)}
                     </Badge>
-                    <span className="font-medium text-mist-100">{entry.agentName}</span>
-                    <span className="text-mist-500">→</span>
+                    <span className="font-medium text-fg-primary">{entry.agentName}</span>
+                    <span className="text-fg-subtle">→</span>
                     <span className="font-medium text-brass-200">{entry.service}</span>
-                    <code className="rounded bg-white/[0.05] px-1.5 py-0.5 font-mono text-[11px] text-mist-300">
+                    <code className="rounded bg-surface-hover px-1.5 py-0.5 font-mono text-[11px] text-fg-secondary">
                       {entry.toolName}
                     </code>
                   </div>
-                  <div className="truncate font-mono text-[11px] text-mist-400">
+                  <div className="truncate font-mono text-[11px] text-fg-muted">
                     {entry.actionSummary}
                   </div>
                   {entry.refusalReason ? (
                     <div className="text-coral-300">{entry.refusalReason}</div>
                   ) : null}
                 </div>
-                <div className="flex shrink-0 items-center gap-3 font-mono text-[11px] text-mist-500 tabular-nums">
+                <div className="flex shrink-0 items-center gap-3 font-mono text-[11px] text-fg-subtle tabular-nums">
                   {entry.httpStatus ? <span>HTTP {entry.httpStatus}</span> : null}
                   {entry.latencyMs > 0 ? <span>{entry.latencyMs}ms</span> : null}
                   {entry.costEstimateUsd > 0 ? (

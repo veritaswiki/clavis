@@ -8,11 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import {
-  DEFAULT_VAULT_AUTO_LOCK_MINUTES,
-  unlockVaultMaterial,
-  type VaultKdf,
-} from '@clavis/shared';
+import { DEFAULT_VAULT_AUTO_LOCK_MINUTES, type VaultKdf } from '@clavis/shared/types';
 import { api } from './api';
 import { useSession } from './session';
 
@@ -85,7 +81,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   const unlock = useCallback(
     async (masterPassphrase: string) => {
-      const vaultKey = await api.getVaultKey();
+      const [vaultKey, { unlockVaultMaterial }] = await Promise.all([
+        api.getVaultKey(),
+        import('@clavis/shared'),
+      ]);
       const material = await unlockVaultMaterial(masterPassphrase, vaultKey, {
         fallbackAccountId: session?.owner?.id ?? null,
       });

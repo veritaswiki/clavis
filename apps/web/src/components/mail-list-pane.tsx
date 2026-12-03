@@ -1,9 +1,9 @@
-import type { MailSummaryDTO } from '@clavis/shared';
+import type { MailSummaryDTO } from '@clavis/shared/types';
 import { formatRelative } from '../lib/format';
 import { useI18n } from '../lib/i18n';
 import { TrustBadge } from './clavis-widgets';
 import { CheckIcon, CopyIcon, LinkIcon, MailIcon, PaperclipIcon } from './icons';
-import { Badge, Button, Card, EmptyState, Skeleton, cn } from './ui';
+import { Badge, Button, Card, EmptyState, SkeletonRow, cn } from './ui';
 
 export function MailListPane({
   mobileView,
@@ -37,9 +37,9 @@ export function MailListPane({
         mobileView === 'detail' ? 'hidden lg:block' : 'animate-slide-in-left lg:animate-none',
       )}
     >
-      <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
-        <span className="text-xs font-medium text-mist-200">{t('mail.inboxHeading')}</span>
-        <span className="text-[10px] uppercase tracking-wide text-mist-500 tabular-nums">
+      <div className="flex items-center justify-between border-b border-edge-subtle px-4 py-3">
+        <span className="text-xs font-medium text-fg-secondary">{t('mail.inboxHeading')}</span>
+        <span className="text-[10px] uppercase tracking-wide text-fg-subtle tabular-nums">
           {t('mail.loadedCount', { count: messages.length })}
         </span>
       </div>
@@ -47,7 +47,7 @@ export function MailListPane({
         {loading ? (
           <div className="space-y-2 p-3">
             {[0, 1, 2, 3].map((item) => (
-              <Skeleton key={item} className="h-20 w-full" />
+              <SkeletonRow key={item} className="rounded-xl p-3 shadow-none" />
             ))}
           </div>
         ) : messages.length === 0 ? (
@@ -68,10 +68,10 @@ export function MailListPane({
                 <div
                   key={message.id}
                   className={cn(
-                    'border-b border-white/[0.04] px-4 py-3 text-left transition-[background-color,box-shadow] duration-150 ease-[var(--ease-apple)] last:border-0',
+                    'cv-row border-b border-edge-subtle px-4 py-3 text-left transition-[background-color,box-shadow] duration-150 ease-[var(--ease-apple)] last:border-0',
                     isSelected
                       ? 'bg-brass-300/[0.08] shadow-[inset_2px_0_0_var(--color-brass-300)]'
-                      : 'hover:bg-white/[0.035]',
+                      : 'hover:bg-surface-subtle',
                   )}
                 >
                   <button
@@ -91,18 +91,18 @@ export function MailListPane({
                         <span
                           className={cn(
                             'truncate text-xs',
-                            message.readAt ? 'font-normal text-mist-300' : 'font-semibold text-mist-50',
+                            message.readAt ? 'font-normal text-fg-secondary' : 'font-semibold text-fg-primary',
                           )}
                         >
                           {message.from.name || message.from.address}
                         </span>
                       </div>
-                      <span className="shrink-0 text-[10px] text-mist-500">
+                      <span className="shrink-0 text-[10px] text-fg-subtle">
                         {formatRelative(message.receivedAt, locale)}
                       </span>
                     </div>
-                    <div className="mt-1 truncate text-xs text-mist-300">{message.subject}</div>
-                    <div className="mt-1 truncate text-[11px] text-mist-500">{message.snippet}</div>
+                    <div className="mt-1 truncate text-xs text-fg-secondary">{message.subject}</div>
+                    <div className="mt-1 truncate text-[11px] text-fg-subtle">{message.snippet}</div>
                   </button>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <TrustBadge trust={message.trust} />

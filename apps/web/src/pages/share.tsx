@@ -75,14 +75,14 @@ export function ShareClaimPage({ shareId }: { shareId: string }) {
               {claimed ? <UnlockIcon className="h-3 w-3" /> : <LockIcon className="h-3 w-3" />}
               {claimed ? t('share.badgeDecrypted') : t('share.badgeEncrypted')}
             </Badge>
-            <span className="font-mono text-[11px] text-mist-500">AES-256-GCM</span>
+            <span className="font-mono text-[11px] text-fg-subtle">AES-256-GCM</span>
           </div>
 
           {!claimed ? (
             <div className="mt-5 space-y-4">
               <div>
-                <h1 className="font-display text-2xl text-mist-50">{t('share.receivedTitle')}</h1>
-                <p className="mt-2 text-sm leading-relaxed text-mist-400">
+                <h1 className="font-display text-2xl text-fg-primary">{t('share.receivedTitle')}</h1>
+                <p className="mt-2 text-sm leading-relaxed text-fg-muted">
                   {t('share.receivedDesc')}
                 </p>
               </div>
@@ -106,22 +106,22 @@ export function ShareClaimPage({ shareId }: { shareId: string }) {
                     {t('share.decryptBtn')}
                   </Button>
 
-                  <p className="text-center text-xs text-mist-500">{t('share.burnHint')}</p>
+                  <p className="text-center text-xs text-fg-subtle">{t('share.burnHint')}</p>
                 </>
               )}
             </div>
           ) : (
             <div className="mt-5 animate-panel-swap space-y-4">
               <div>
-                <div className="text-xs uppercase tracking-[0.14em] text-mist-500">
+                <div className="text-xs uppercase tracking-[0.14em] text-fg-subtle">
                   {t('share.sharedSecretLabel')}
                 </div>
-                <h1 className="mt-1 font-display text-2xl text-mist-50">{claimed.meta.label}</h1>
+                <h1 className="mt-1 font-display text-2xl text-fg-primary">{claimed.meta.label}</h1>
               </div>
 
-              <div className="rounded-xl border border-white/10 bg-ink-925/90 p-4">
+              <div className="rounded-xl border border-edge bg-surface-subtle p-4">
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="text-[11px] uppercase tracking-[0.14em] text-mist-500">
+                  <span className="text-[11px] uppercase tracking-[0.14em] text-fg-subtle">
                     {t('share.plaintextLabel')}
                   </span>
                   <CopyButton
@@ -130,7 +130,7 @@ export function ShareClaimPage({ shareId }: { shareId: string }) {
                     sensitive
                   />
                 </div>
-                <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-sm text-mist-50">
+                <pre className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-sm text-fg-primary">
                   {claimed.plaintext}
                 </pre>
               </div>

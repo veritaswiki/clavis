@@ -136,16 +136,16 @@ export function PairPage() {
         <div className="space-y-5">
           <Card className="p-6">
             <div>
-              <div className="flex items-center gap-2 text-xs font-medium text-mist-200">
+              <div className="flex items-center gap-2 text-xs font-medium text-fg-secondary">
                 <ChromeIcon className="h-4 w-4 text-brass-300" />
                 {t('pair.cardTitle')}
               </div>
-              <p className="mt-1 text-xs leading-relaxed text-mist-500">{t('pair.cardDesc')}</p>
+              <p className="mt-1 text-xs leading-relaxed text-fg-subtle">{t('pair.cardDesc')}</p>
             </div>
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-ink-950/40 px-3 py-2">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-edge bg-surface-sunken px-3 py-2">
               <code
                 title={workerUrl}
-                className="min-w-0 flex-1 select-all truncate font-mono text-xs text-mist-200"
+                className="min-w-0 flex-1 select-all truncate font-mono text-xs text-fg-secondary"
               >
                 {workerUrl}
               </code>
@@ -192,7 +192,7 @@ export function PairPage() {
                       sensitive
                     />
                   </div>
-                  <p className="max-w-sm text-[11px] leading-relaxed text-mist-500">
+                  <p className="max-w-sm text-[11px] leading-relaxed text-fg-subtle">
                     {t('pair.pasteTip')}
                   </p>
                 </div>
@@ -201,8 +201,8 @@ export function PairPage() {
                   <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-brass-300/20 bg-brass-300/[0.07] text-brass-300">
                     <KeyIcon className="h-5 w-5" />
                   </div>
-                  <div className="font-display text-xl text-mist-100">{t('pair.readyTitle')}</div>
-                  <p className="max-w-sm text-xs leading-relaxed text-mist-500">
+                  <div className="font-display text-xl text-fg-primary">{t('pair.readyTitle')}</div>
+                  <p className="max-w-sm text-xs leading-relaxed text-fg-subtle">
                     {t('pair.readyDesc')}
                   </p>
                   <Button onClick={generate} loading={creating}>
@@ -217,8 +217,8 @@ export function PairPage() {
           <Card className="p-6">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h2 className="font-display text-xl text-mist-50">{t('pair.devicesTitle')}</h2>
-                <p className="mt-1 text-xs text-mist-500">{t('pair.devicesDesc')}</p>
+                <h2 className="font-display text-xl text-fg-primary">{t('pair.devicesTitle')}</h2>
+                <p className="mt-1 text-xs text-fg-subtle">{t('pair.devicesDesc')}</p>
               </div>
               <Button
                 variant="secondary"
@@ -249,15 +249,15 @@ export function PairPage() {
                   {devices.map((device) => (
                     <div
                       key={device.id}
-                      className="flex flex-col gap-2 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-3 sm:flex-row sm:items-center sm:justify-between"
+                      className="flex flex-col gap-2 rounded-xl border border-edge bg-surface-subtle px-3 py-3 sm:flex-row sm:items-center sm:justify-between"
                     >
                       <div className="flex items-center gap-3">
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-ink-800 text-mist-300">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-edge bg-surface-hover text-fg-secondary">
                           <ChromeIcon className="h-4 w-4" />
                         </div>
                         <div>
-                          <div className="text-xs font-medium text-mist-100">{device.label}</div>
-                          <div className="mt-0.5 text-[10px] text-mist-500">
+                          <div className="text-xs font-medium text-fg-primary">{device.label}</div>
+                          <div className="mt-0.5 text-[10px] text-fg-subtle">
                             {t('pair.deviceMeta', {
                               created: formatDateTime(device.createdAt, locale),
                               lastUsed: formatRelative(device.lastUsedAt, locale),
@@ -269,7 +269,7 @@ export function PairPage() {
                         variant="ghost"
                         size="sm"
                         onClick={() => setRevokeTarget(device)}
-                        className="text-mist-400 hover:bg-coral-500/10 hover:text-coral-300"
+                        className="text-fg-muted hover:bg-coral-500/10 hover:text-coral-300"
                       >
                         <BanIcon className="h-3.5 w-3.5" />
                         {t('common.revoke')}
@@ -285,13 +285,13 @@ export function PairPage() {
             <DisclosureSection
               open={showInstallGuide}
               onToggle={() => setInstallGuideOpen(!showInstallGuide)}
-              buttonClassName="gap-3 px-6 py-4 hover:bg-white/[0.02]"
-              bodyClassName="border-t border-white/[0.06] px-6 py-5"
+              buttonClassName="gap-3 px-6 py-4 hover:bg-surface-subtle"
+              bodyClassName="border-t border-edge-subtle px-6 py-5"
               header={
                 <div>
-                  <h2 className="font-display text-xl text-mist-50">{t('pair.installTitle')}</h2>
+                  <h2 className="font-display text-xl text-fg-primary">{t('pair.installTitle')}</h2>
                   {!showInstallGuide ? (
-                    <p className="mt-0.5 text-xs text-mist-500">
+                    <p className="mt-0.5 text-xs text-fg-subtle">
                       {t('pair.installCollapsedPrefix')}
                       <code className="font-mono">apps/extension/dist</code>
                       {t('pair.installCollapsedSuffix')}
@@ -300,12 +300,12 @@ export function PairPage() {
                 </div>
               }
             >
-              <ol className="space-y-3 text-sm text-mist-300">
+              <ol className="space-y-3 text-sm text-fg-secondary">
                 {[
                   {
                     title: t('pair.step1Title'),
                     body: (
-                      <code className="rounded border border-white/10 bg-ink-950/60 px-1.5 py-0.5 font-mono text-[11px]">
+                      <code className="rounded border border-edge bg-surface-sunken px-1.5 py-0.5 font-mono text-[11px]">
                         pnpm install &amp;&amp; pnpm build:extension
                       </code>
                     ),
@@ -315,7 +315,7 @@ export function PairPage() {
                     body: (
                       <span>
                         {t('pair.step2Prefix')}
-                        <code className="rounded border border-white/10 bg-ink-950/60 px-1.5 py-0.5 font-mono text-[11px]">
+                        <code className="rounded border border-edge bg-surface-sunken px-1.5 py-0.5 font-mono text-[11px]">
                           chrome://extensions
                         </code>
                         {t('pair.step2Suffix')}
@@ -327,9 +327,9 @@ export function PairPage() {
                     body: (
                       <span>
                         {t('pair.step3Prefix')}
-                        <span className="text-mist-100">{t('pair.step3Action')}</span>
+                        <span className="text-fg-primary">{t('pair.step3Action')}</span>
                         {t('pair.step3Mid')}
-                        <code className="rounded border border-white/10 bg-ink-950/60 px-1.5 py-0.5 font-mono text-[11px]">
+                        <code className="rounded border border-edge bg-surface-sunken px-1.5 py-0.5 font-mono text-[11px]">
                           apps/extension/dist
                         </code>
                         .
@@ -342,12 +342,12 @@ export function PairPage() {
                   },
                 ].map((step, index) => (
                   <li key={step.title} className="flex gap-3">
-                    <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] font-mono text-[10px] text-brass-300">
+                    <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-edge bg-surface-subtle font-mono text-[10px] text-brass-300">
                       {index + 1}
                     </span>
                     <div>
-                      <div className="text-mist-100">{step.title}</div>
-                      <div className="mt-1 text-xs leading-relaxed text-mist-500">{step.body}</div>
+                      <div className="text-fg-primary">{step.title}</div>
+                      <div className="mt-1 text-xs leading-relaxed text-fg-subtle">{step.body}</div>
                     </div>
                   </li>
                 ))}
@@ -361,29 +361,29 @@ export function PairPage() {
             <div className="text-[10px] uppercase tracking-[0.2em] text-brass-400">
               {t('pair.previewEyebrow')}
             </div>
-            <div className="mt-3 overflow-hidden rounded-xl border border-white/[0.09] bg-ink-950/70 p-3 shadow-[0_20px_60px_-25px_rgba(0,0,0,0.9)]">
+            <div className="surface-card mt-3 overflow-hidden rounded-xl border p-3">
               <div className="flex items-center gap-2">
                 <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-brass-300/30 bg-brass-300/10 text-brass-300">
                   <KeyIcon className="h-3.5 w-3.5" />
                 </div>
                 <div>
-                  <div className="text-[11px] font-medium text-mist-100">
+                  <div className="text-[11px] font-medium text-fg-primary">
                     {t('pair.previewTitle')}
                   </div>
-                  <div className="text-[9px] text-mist-500">
+                  <div className="text-[9px] text-fg-subtle">
                     {t('pair.previewSub', { domain: previewDomain })}
                   </div>
                 </div>
               </div>
-              <div className="mt-3 truncate rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-1.5 font-mono text-[9px] text-mist-400">
+              <div className="mt-3 truncate rounded-md border border-edge bg-surface-subtle px-2 py-1.5 font-mono text-[9px] text-fg-muted">
                 github.k7m4q9xz2a@{previewDomain}
               </div>
-              <div className="mt-2 flex items-center gap-1 text-[8px] text-mist-500">
+              <div className="mt-2 flex items-center gap-1 text-[8px] text-fg-subtle">
                 <ShieldIcon className="h-2.5 w-2.5 text-mint-400" />
                 {t('pair.previewVerified')}
               </div>
             </div>
-            <p className="mt-3 text-[11px] leading-relaxed text-mist-500">
+            <p className="mt-3 text-[11px] leading-relaxed text-fg-subtle">
               {t('pair.previewNote')}
             </p>
           </Card>
@@ -394,7 +394,7 @@ export function PairPage() {
           <Callout tone="success" title={t('pair.noSecretTitle')}>
             {t('pair.noSecretBody')}
           </Callout>
-          <div className="flex items-start gap-2 px-1 text-[11px] leading-relaxed text-mist-600">
+          <div className="flex items-start gap-2 px-1 text-[11px] leading-relaxed text-fg-subtle">
             <LockIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             {t('pair.replayNote')}
           </div>
@@ -411,9 +411,9 @@ export function PairPage() {
         loading={revoking}
       >
         {revokeTarget ? (
-          <div className="rounded-lg border border-white/[0.08] bg-ink-950/50 p-3 text-xs">
-            <div className="font-medium text-mist-100">{revokeTarget.label}</div>
-            <div className="mt-1 text-mist-500">
+          <div className="rounded-lg border border-edge bg-surface-sunken p-3 text-xs">
+            <div className="font-medium text-fg-primary">{revokeTarget.label}</div>
+            <div className="mt-1 text-fg-subtle">
               {t('pair.deviceMeta', {
                 created: formatDateTime(revokeTarget.createdAt, locale),
                 lastUsed: formatRelative(revokeTarget.lastUsedAt, locale),

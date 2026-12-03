@@ -56,27 +56,27 @@ export function AgentPermissionsCard({
 
   return (
     <Card key={agent.id} className="animate-panel-swap min-w-0 p-5 sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.06] pb-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-edge-subtle pb-4">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-display text-xl text-mist-50">{agent.name}</h3>
+            <h3 className="font-display text-xl text-fg-primary">{agent.name}</h3>
             <Badge tone="neutral">
               {t('gwAg.defaultBadge', {
                 tier: getApiTierLabel(agent.defaultTier, t),
               })}
             </Badge>
           </div>
-          <p className="mt-1 text-xs text-mist-400">
-            <strong className="text-mist-200">{t('gw.tier.off')}</strong> {t('gwAg.legendOff')} ·{' '}
-            <strong className="text-mist-200">{t('gw.tier.read')}</strong> {t('gwAg.legendRead')} ·{' '}
-            <strong className="text-mist-200">{t('gw.tier.confirm')}</strong> {t('gwAg.legendConfirm')} ·{' '}
-            <strong className="text-mist-200">{t('gw.tier.full')}</strong> {t('gwAg.legendFull')}
+          <p className="mt-1 text-xs text-fg-muted">
+            <strong className="text-fg-secondary">{t('gw.tier.off')}</strong> {t('gwAg.legendOff')} ·{' '}
+            <strong className="text-fg-secondary">{t('gw.tier.read')}</strong> {t('gwAg.legendRead')} ·{' '}
+            <strong className="text-fg-secondary">{t('gw.tier.confirm')}</strong> {t('gwAg.legendConfirm')} ·{' '}
+            <strong className="text-fg-secondary">{t('gw.tier.full')}</strong> {t('gwAg.legendFull')}
           </p>
         </div>
       </div>
 
       <div className="mt-5 space-y-3">
-        <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-mist-500">
+        <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-fg-subtle">
           {t('gwAg.globalHeading')}
         </div>
         <PermissionRow
@@ -125,7 +125,7 @@ export function AgentPermissionsCard({
 
       {serviceGroups.length > 0 ? (
         <div className="mt-6 space-y-3">
-          <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-mist-500">
+          <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-fg-subtle">
             {t('gwAg.groupsHeading')}
           </div>
           <div className="space-y-2">
@@ -179,7 +179,7 @@ export function AgentPermissionsCard({
 
       {credentials.length > 0 ? (
         <div className="mt-6 space-y-3">
-          <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-mist-500">
+          <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-fg-subtle">
             {t('gwAg.overridesHeading')}
           </div>
           <div className="space-y-2">

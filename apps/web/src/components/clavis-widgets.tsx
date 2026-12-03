@@ -1,4 +1,4 @@
-import { passwordStrength, type MxCheck, type TrustLevel } from '@clavis/shared';
+import type { MxCheck, TrustLevel } from '@clavis/shared/types';
 import { monogram, statusLabel, trustLabel } from '../lib/format';
 import { useI18n } from '../lib/i18n';
 import { useTheme } from '../lib/theme';
@@ -66,7 +66,7 @@ export function AuthBadge({ method, verdict }: { method: string; verdict: string
           ? 'border-mint-400/25 bg-mint-400/10 text-mint-300'
           : hardFail
             ? 'border-coral-400/25 bg-coral-400/10 text-coral-300'
-            : 'border-white/10 bg-white/[0.03] text-mist-400',
+            : 'border-edge bg-surface-subtle text-fg-muted',
       )}
       title={`${method.toUpperCase()}: ${verdict}`}
     >
@@ -106,7 +106,7 @@ export function CopyButton({
       : variant === 'ghost'
         ? buttonClass('ghost', 'sm', className)
         : cn(
-            'inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-mist-400 transition-[background-color,color,transform] duration-150 ease-[var(--ease-snappy)] hover:bg-white/[0.06] hover:text-white active:scale-[0.96]',
+            'inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-fg-muted transition-[background-color,color,transform] duration-150 ease-[var(--ease-snappy)] hover:bg-surface-hover hover:text-fg-primary active:scale-[0.96]',
             className,
           );
 
@@ -150,70 +150,6 @@ export function CopyButton({
   );
 }
 
-export function PasswordStrengthBar({
-  password,
-  confirmPassword,
-}: {
-  password: string;
-  confirmPassword?: string;
-}) {
-  const { t } = useI18n();
-  if (!password) return null;
-  const info = passwordStrength(password);
-  const strengthLabels = [
-    t('password.strength0'),
-    t('password.strength1'),
-    t('password.strength2'),
-    t('password.strength3'),
-    t('password.strength4'),
-  ] as const;
-  const fillClass =
-    info.score <= 1
-      ? 'bg-coral-400'
-      : info.score === 2
-        ? 'bg-amber-400'
-        : info.score === 3
-          ? 'bg-sky-400'
-          : 'bg-mint-400';
-
-  const hasConfirm = typeof confirmPassword === 'string' && confirmPassword.length > 0;
-  const matches = hasConfirm && password === confirmPassword;
-
-  return (
-    <div className="mt-2 space-y-1.5">
-      <div className="flex gap-1">
-        {[0, 1, 2, 3].map((index) => (
-          <div
-            key={index}
-            className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.08]"
-          >
-            <div
-              className={cn(
-                'h-full w-full origin-left rounded-full transition-transform duration-200 ease-[var(--ease-apple)]',
-                fillClass,
-              )}
-              style={{ transform: index < info.score ? 'scaleX(1)' : 'scaleX(0)' }}
-            />
-          </div>
-        ))}
-      </div>
-      <div className="flex items-center justify-between gap-2 text-[11px]">
-        <span className="text-mist-500">
-          {t('password.entropy', {
-            label: strengthLabels[info.score] ?? info.label,
-            bits: info.entropyBits,
-          })}
-        </span>
-        {hasConfirm ? (
-          <span className={matches ? 'text-mint-300' : 'text-coral-300'}>
-            {matches ? t('password.match') : t('password.mismatch')}
-          </span>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
 /**
  * Unified 3-state appearance control (System / Light / Dark) used identically
  * across desktop sidebar, mobile header, mobile drawer, and standalone auth pages.
@@ -246,7 +182,7 @@ export function ThemeControl({
       type="button"
       onClick={cycleTheme}
       className={cn(
-        'interactive-lift inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] text-xs font-medium text-mist-300 hover:border-white/20 hover:text-mist-50',
+        'interactive-lift inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface-subtle text-xs font-medium text-fg-secondary hover:border-edge-strong hover:text-fg-primary',
         compact ? 'h-8 px-2' : 'h-8 px-2.5 text-[11px]',
         className,
       )}
@@ -323,7 +259,7 @@ export function MxCheckCallout({
             {mx.records.map((record) => (
               <code
                 key={record}
-                className="rounded border border-white/10 bg-black/20 px-1.5 py-0.5 font-mono text-[10px]"
+                className="rounded border border-edge bg-surface-sunken px-1.5 py-0.5 font-mono text-[10px]"
               >
                 {record}
               </code>
@@ -346,7 +282,7 @@ export function MxCheckCallout({
               {mx.sendingDkim.records.map((record) => (
                 <code
                   key={record}
-                  className="max-w-full truncate rounded border border-white/10 bg-black/20 px-1.5 py-0.5 font-mono text-[10px]"
+                  className="max-w-full truncate rounded border border-edge bg-surface-sunken px-1.5 py-0.5 font-mono text-[10px]"
                 >
                   {record}
                 </code>
@@ -356,8 +292,8 @@ export function MxCheckCallout({
         </Callout>
       ) : null}
       {showChecklist && !mx.cloudflare ? (
-        <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-4 text-xs leading-relaxed text-mist-400">
-          <div className="mb-2 flex items-center gap-2 font-medium text-mist-200">
+        <div className="rounded-xl border border-edge-subtle bg-surface-subtle p-4 text-xs leading-relaxed text-fg-muted">
+          <div className="mb-2 flex items-center gap-2 font-medium text-fg-primary">
             <SparkIcon className="h-3.5 w-3.5 text-brass-300" />
             {t('mx.checklistTitle')}
           </div>
@@ -406,11 +342,11 @@ export function Wordmark({ compact = false }: { compact?: boolean }) {
     <div className="flex items-center gap-2.5">
       <LogoMark />
       <div>
-        <div className="font-display text-[22px] leading-none tracking-[0.04em] text-mist-50">
+        <div className="font-display text-[22px] leading-none tracking-[0.04em] text-fg-primary">
           Clavis
         </div>
         {!compact ? (
-          <div className="mt-1 text-[9px] font-medium uppercase tracking-[0.28em] text-mist-500">
+          <div className="mt-1 text-[9px] font-medium uppercase tracking-[0.28em] text-fg-subtle">
             {t('brand.tagline')}
           </div>
         ) : null}

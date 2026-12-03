@@ -4,17 +4,125 @@ import { fileURLToPath } from 'node:url';
 import { createElement, type SetStateAction } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { DisclosureSection } from '../src/components/ui';
+import { DisclosureSection, SkeletonCard, SkeletonRow } from '../src/components/ui';
 import { THEME_STORAGE_KEY } from '../src/lib/theme';
 import type { ToastOptions, ToastTone } from '../src/lib/toast';
 import { runOptimisticToggle, type OptimisticToggleConfig } from '../src/lib/use-optimistic-toggle';
+import {
+  fetchGatewayMountData,
+  fetchGatewayTabData,
+  type GatewayDataDeps,
+} from '../src/pages/use-gateway-data';
 
-describe('theme-init.js storage key parity', () => {
+describe('theme-init.js storage key parity & semantic styles.css guardrails', () => {
   it('reads the exact canonical THEME_STORAGE_KEY to prevent dark/light FOUC', () => {
     const themeInitPath = resolve(dirname(fileURLToPath(import.meta.url)), '../public/theme-init.js');
     const source = readFileSync(themeInitPath, 'utf8');
     expect(source).toContain(`'${THEME_STORAGE_KEY}'`);
     expect(source).not.toContain('clavis_theme');
+  });
+
+  it('keeps styles.css free of [class~=] light-mode override hacks and <= 450 LOC', () => {
+    const stylesPath = resolve(dirname(fileURLToPath(import.meta.url)), '../src/styles.css');
+    const css = readFileSync(stylesPath, 'utf8');
+    expect(css).not.toContain('[class~=');
+    expect(css).not.toContain('[class*=');
+    expect(css).toContain(":root[data-theme='light']");
+    expect(css).toContain('content-visibility: auto');
+    expect(css.split('\n').length).toBeLessThanOrEqual(450);
+  });
+
+  it('renders shimmer SkeletonCard and SkeletonRow primitives cleanly', () => {
+    const cardHtml = renderToStaticMarkup(createElement(SkeletonCard));
+    const rowHtml = renderToStaticMarkup(createElement(SkeletonRow));
+    expect(cardHtml).toContain('surface-card');
+    expect(cardHtml).toContain('animate-shimmer');
+    expect(rowHtml).toContain('animate-shimmer');
+  });
+});
+
+describe('lazy /gateway tab data loading', () => {
+  function makeDeps(pendingApprovalCount = 0) {
+    const summary = {
+      credentialCount: 2,
+      activeAgentCount: 1,
+      pendingApprovalCount,
+      stoppedToolsToday: 0,
+      callsToday: 4,
+      costTodayUsd: 0.12,
+      passkeyCount: 1,
+      mcpUrl: 'https://clavis.example.com/mcp',
+    };
+    const deps: GatewayDataDeps = {
+      gatewayApi: {
+        summary: vi.fn(async () => summary),
+        listCredentials: vi.fn(async () => ({ items: [] })),
+        listAgents: vi.fn(async () => ({ items: [] })),
+        listRules: vi.fn(async () => ({ items: [] })),
+        listQuotas: vi.fn(async () => ({ quotas: [], usage: [] })),
+        listAudit: vi.fn(async () => ({ items: [] })),
+        listApprovals: vi.fn(async () => ({ items: [], trustWindows: [] })),
+        listWebAuthn: vi.fn(async () => ({ items: [] })),
+        listShares: vi.fn(async () => ({ items: [] })),
+        listCapabilities: vi.fn(async () => ({ items: [] })),
+      },
+      api: {
+        listIdentities: vi.fn(async () => ({ items: [] })),
+      },
+    };
+    return deps;
+  }
+
+  it('fetches ONLY summary + active services tab on mount (3 calls instead of 11)', async () => {
+    const deps = makeDeps(0);
+    const result = await fetchGatewayMountData('services', deps);
+
+    expect(result.summary.credentialCount).toBe(2);
+    expect(deps.gatewayApi.summary).toHaveBeenCalledTimes(1);
+    expect(deps.gatewayApi.listCredentials).toHaveBeenCalledTimes(1);
+    expect(deps.api.listIdentities).toHaveBeenCalledTimes(1);
+
+    // Non-active tabs must NOT be fetched eagerly on mount
+    expect(deps.gatewayApi.listAgents).not.toHaveBeenCalled();
+    expect(deps.gatewayApi.listRules).not.toHaveBeenCalled();
+    expect(deps.gatewayApi.listQuotas).not.toHaveBeenCalled();
+    expect(deps.gatewayApi.listAudit).not.toHaveBeenCalled();
+    expect(deps.gatewayApi.listApprovals).not.toHaveBeenCalled();
+    expect(deps.gatewayApi.listWebAuthn).not.toHaveBeenCalled();
+    expect(deps.gatewayApi.listShares).not.toHaveBeenCalled();
+    expect(deps.gatewayApi.listCapabilities).not.toHaveBeenCalled();
+  });
+
+  it('auto-fetches pending approvals on mount when summary reports pendingApprovalCount > 0', async () => {
+    const deps = makeDeps(2);
+    await fetchGatewayMountData('services', deps);
+    expect(deps.gatewayApi.listApprovals).toHaveBeenCalledTimes(1);
+    expect(deps.gatewayApi.listAgents).not.toHaveBeenCalled();
+    expect(deps.gatewayApi.listAudit).not.toHaveBeenCalled();
+  });
+
+  it('fetches only tab-scoped endpoints when switching to agents, limits, activity, or share', async () => {
+    const deps = makeDeps(0);
+
+    await fetchGatewayTabData('agents', deps);
+    expect(deps.gatewayApi.listAgents).toHaveBeenCalledTimes(1);
+    expect(deps.gatewayApi.listRules).toHaveBeenCalledTimes(1);
+    expect(deps.gatewayApi.listApprovals).toHaveBeenCalledTimes(1);
+    expect(deps.gatewayApi.listQuotas).not.toHaveBeenCalled();
+    expect(deps.gatewayApi.listAudit).not.toHaveBeenCalled();
+
+    await fetchGatewayTabData('limits', deps);
+    expect(deps.gatewayApi.listQuotas).toHaveBeenCalledTimes(1);
+    expect(deps.gatewayApi.listAudit).not.toHaveBeenCalled();
+
+    await fetchGatewayTabData('activity', deps);
+    expect(deps.gatewayApi.listAudit).toHaveBeenCalledWith(100);
+    expect(deps.gatewayApi.listShares).not.toHaveBeenCalled();
+
+    await fetchGatewayTabData('share', deps);
+    expect(deps.gatewayApi.listWebAuthn).toHaveBeenCalledTimes(1);
+    expect(deps.gatewayApi.listShares).toHaveBeenCalledTimes(1);
+    expect(deps.gatewayApi.listCapabilities).toHaveBeenCalledTimes(1);
   });
 });
 

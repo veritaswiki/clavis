@@ -73,7 +73,7 @@ export function Modal({
     <>
       <div className="px-5 py-5">{children}</div>
       {footer ? (
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-white/[0.06] px-5 py-4">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-edge-subtle px-5 py-4">
           {footer}
         </div>
       ) : null}
@@ -87,7 +87,7 @@ export function Modal({
     >
       <div
         className={cn(
-          'clavis-backdrop absolute inset-0 bg-black/70 backdrop-blur-[3px]',
+          'absolute inset-0 bg-surface-overlay backdrop-blur-[4px]',
           closing ? 'animate-fade-out' : 'animate-fade',
         )}
         style={backdropOpacity !== undefined ? { opacity: backdropOpacity } : undefined}
@@ -115,7 +115,7 @@ export function Modal({
             : undefined
         }
         className={cn(
-          'relative max-h-[92vh] w-full overflow-y-auto rounded-t-2xl border border-white/10 bg-ink-900 shadow-[0_40px_120px_-30px_rgba(0,0,0,0.95)] focus:outline-none sm:rounded-2xl',
+          'surface-modal relative max-h-[92vh] w-full overflow-y-auto rounded-t-2xl border focus:outline-none sm:rounded-2xl',
           dismissedByDrag
             ? ''
             : closing
@@ -134,18 +134,18 @@ export function Modal({
           style={{ touchAction: 'none' }}
           aria-hidden="true"
         >
-          <div className="h-1 w-9 rounded-full bg-white/20" />
+          <div className="h-1 w-9 rounded-full bg-surface-active" />
         </div>
         <div
-          className="flex items-start justify-between gap-4 border-b border-white/[0.06] px-5 py-4"
+          className="flex items-start justify-between gap-4 border-b border-edge-subtle px-5 py-4"
           {...pointerHandlers}
           style={isMobile ? { touchAction: 'none' } : undefined}
         >
           <div>
-            <h2 id={titleId} className="font-display text-xl text-mist-50">
+            <h2 id={titleId} className="font-display text-xl tracking-tight text-fg-primary">
               {title}
             </h2>
-            {description ? <p className="mt-1 text-sm text-mist-400">{description}</p> : null}
+            {description ? <p className="mt-1 text-sm text-fg-muted">{description}</p> : null}
           </div>
           <button
             type="button"
@@ -154,7 +154,7 @@ export function Modal({
             onClick={() => {
               if (dismissible) onClose();
             }}
-            className="rounded-md p-1 text-mist-500 transition-[background-color,color,transform] duration-150 hover:bg-white/[0.06] hover:text-white active:scale-90 disabled:pointer-events-none disabled:opacity-40"
+            className="rounded-md p-1 text-fg-subtle transition-[background-color,color,transform] duration-150 hover:bg-surface-hover hover:text-fg-primary active:scale-90 disabled:pointer-events-none disabled:opacity-40"
             aria-label={t('common.close')}
           >
             <XIcon className="h-4 w-4" />

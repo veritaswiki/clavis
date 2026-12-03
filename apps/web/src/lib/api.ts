@@ -1,3 +1,4 @@
+import type { BwKdfType } from '@clavis/shared';
 import {
   API_PREFIX,
   type AliasKeyCreatedDTO,
@@ -6,7 +7,6 @@ import {
   type AuditEntryDTO,
   type BitwardenKeyMaterialDTO,
   type BitwardenStatusDTO,
-  type BwKdfType,
   type CloudflareConnectResponseDTO,
   type CloudflareDiscoverResponseDTO,
   type CustomDomainDnsCheckDTO,
@@ -37,7 +37,7 @@ import {
   type VaultKdf,
   type VaultKeyDTO,
   type VaultSyncDeltaDTO,
-} from '@clavis/shared';
+} from '@clavis/shared/types';
 
 export class ApiError extends Error {
   readonly status: number;

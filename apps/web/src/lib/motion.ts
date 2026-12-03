@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { prefersReducedMotion } from '@clavis/shared';
+import { prefersReducedMotion } from '@clavis/shared/browser';
 
 /**
  * Smoothly interpolates numeric KPI values using an Apple ease-out-expo curve.

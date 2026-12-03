@@ -4,7 +4,7 @@ import {
   LOCALE_SHORT_LABELS,
   SUPPORTED_LOCALES,
   type Locale,
-} from '@clavis/shared';
+} from '@clavis/shared/i18n';
 import { useI18n } from '../lib/i18n';
 import { CheckIcon, ChevronDownIcon, GlobeIcon } from './icons';
 import { cn } from './ui/button';
@@ -49,8 +49,8 @@ export function LanguageControl({
   const buttonText = compact ? LOCALE_SHORT_LABELS[locale] : currentLabel;
 
   const choose = (next: Locale) => {
-    setLocale(next);
     setOpen(false);
+    void setLocale(next);
   };
 
   return (
@@ -59,7 +59,7 @@ export function LanguageControl({
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         className={cn(
-          'interactive-lift inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] text-xs font-medium text-mist-300 hover:border-white/20 hover:text-mist-50',
+          'interactive-lift inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface-subtle text-xs font-medium text-fg-secondary hover:border-edge-strong hover:text-fg-primary',
           compact ? 'h-8 px-2' : 'h-8 px-2.5 text-[11px]',
         )}
         aria-haspopup="menu"
@@ -71,7 +71,7 @@ export function LanguageControl({
         <span className={compact ? 'text-[10px]' : ''}>{buttonText}</span>
         <ChevronDownIcon
           className={cn(
-            'h-3 w-3 shrink-0 text-mist-500 transition-transform duration-150',
+            'h-3 w-3 shrink-0 text-fg-subtle transition-transform duration-150',
             open && 'rotate-180',
           )}
         />
@@ -82,7 +82,7 @@ export function LanguageControl({
           role="menu"
           aria-label={t('lang.menuAria')}
           className={cn(
-            'animate-rise absolute right-0 z-50 min-w-[148px] overflow-hidden rounded-xl border border-white/12 bg-ink-900/95 p-1 shadow-[0_20px_50px_-15px_rgba(0,0,0,0.85)] backdrop-blur-xl',
+            'surface-popover animate-rise absolute right-0 z-50 min-w-[148px] overflow-hidden rounded-xl border p-1 backdrop-blur-xl',
             placement === 'up' ? 'bottom-full mb-1.5' : 'top-full mt-1.5',
           )}
         >
@@ -99,7 +99,7 @@ export function LanguageControl({
                   'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors duration-150',
                   active
                     ? 'bg-brass-300/15 font-medium text-brass-200'
-                    : 'text-mist-300 hover:bg-white/[0.06] hover:text-mist-50',
+                    : 'text-fg-secondary hover:bg-surface-hover hover:text-fg-primary',
                 )}
               >
                 <span>{LOCALE_LABELS[item]}</span>

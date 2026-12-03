@@ -94,8 +94,8 @@ export function CapabilityTokensCard({
             <ShieldIcon className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="font-display text-lg text-mist-50">{t('gwShare.delegateTitle')}</h2>
-            <p className="mt-1 text-xs leading-relaxed text-mist-400">
+            <h2 className="font-display text-lg text-fg-primary">{t('gwShare.delegateTitle')}</h2>
+            <p className="mt-1 text-xs leading-relaxed text-fg-muted">
               {t('gwShare.delegateDescPrefix')}
               <strong>{t('gwShare.delegateDescStrong')}</strong> (<code className="font-mono">clv_cap_</code>
               {t('gwShare.delegateDescSuffix')}
@@ -114,7 +114,7 @@ export function CapabilityTokensCard({
           </Field>
           <Field label={t('gwShare.allowedServicesField')}>
             {delegatableCredentials.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-white/10 px-3 py-2 text-xs text-mist-500">
+              <div className="rounded-lg border border-dashed border-edge px-3 py-2 text-xs text-fg-subtle">
                 {credentials.length === 0 ? t('gwShare.noServicesYet') : t('gwShare.noDelegatable')}
               </div>
             ) : (
@@ -129,7 +129,7 @@ export function CapabilityTokensCard({
                       className={`interactive-lift rounded-lg border px-2.5 py-1 text-xs ${
                         selected
                           ? 'border-brass-300/60 bg-brass-300/15 text-brass-200'
-                          : 'border-white/10 bg-white/[0.02] text-mist-400 hover:text-mist-100'
+                          : 'border-edge bg-surface-subtle text-fg-muted hover:text-fg-primary'
                       }`}
                     >
                       {cred.service} · {cred.label}
@@ -199,16 +199,16 @@ export function CapabilityTokensCard({
             {capabilities.map((cap) => (
               <div
                 key={cap.id}
-                className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-xs"
+                className="flex items-center justify-between gap-2 rounded-lg border border-edge bg-surface-subtle px-3 py-2 text-xs"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="truncate font-medium text-mist-100">{cap.label}</span>
+                    <span className="truncate font-medium text-fg-primary">{cap.label}</span>
                     <Badge tone={cap.revokedAt ? 'red' : 'violet'}>
                       {cap.tier === 'read' ? t('gw.tier.read') : t('gw.tier.full')}
                     </Badge>
                   </div>
-                  <div className="mt-0.5 text-mist-500 tabular-nums">
+                  <div className="mt-0.5 text-fg-subtle tabular-nums">
                     {t('gwShare.capTodayMeta', {
                       used: cap.callsToday,
                       limit: cap.dailyCallLimit,
@@ -239,9 +239,9 @@ export function CapabilityTokensCard({
         loading={revokingCap}
       >
         {revokeCapTarget ? (
-          <div className="rounded-lg border border-white/[0.08] bg-ink-950/50 p-3 text-xs">
-            <div className="font-medium text-mist-100">{revokeCapTarget.label}</div>
-            <div className="mt-1 font-mono text-mist-500">{revokeCapTarget.tokenPrefix}…</div>
+          <div className="rounded-lg border border-edge bg-surface-sunken p-3 text-xs">
+            <div className="font-medium text-fg-primary">{revokeCapTarget.label}</div>
+            <div className="mt-1 font-mono text-fg-subtle">{revokeCapTarget.tokenPrefix}…</div>
           </div>
         ) : null}
       </ConfirmModal>

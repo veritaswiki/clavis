@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { errorMessage } from '@clavis/shared';
+import { errorMessage } from '@clavis/shared/format';
 import { useToast, type ToastOptions, type ToastTone } from './toast';
 
 export interface OptimisticToggleConfig<TItem extends { id: string }, TValue> {

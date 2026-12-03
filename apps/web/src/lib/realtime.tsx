@@ -5,7 +5,7 @@ import {
   useRef,
   type ReactNode,
 } from 'react';
-import { API_PATHS, type RealtimeEvent } from '@clavis/shared';
+import { API_PATHS, type RealtimeEvent } from '@clavis/shared/types';
 import { ApiError, api } from './api';
 import { useSession } from './session';
 

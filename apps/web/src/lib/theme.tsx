@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { prefersReducedMotion } from '@clavis/shared';
+import { prefersReducedMotion } from '@clavis/shared/browser';
 
 export type ThemeMode = 'dark' | 'light';
 export type ThemePreference = 'system' | ThemeMode;

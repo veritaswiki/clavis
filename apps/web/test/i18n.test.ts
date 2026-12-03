@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
@@ -9,7 +9,18 @@ import {
   extractPlaceholderNames,
   type Locale,
 } from '@clavis/shared';
-import { WEB_CATALOGS, translateWeb, type WebTranslationKey } from '../src/i18n';
+import {
+  WEB_EN_CATALOG,
+  getLoadedWebCatalog,
+  isWebLocaleLoaded,
+  loadWebLocale,
+  preloadAllWebLocales,
+  resetLoadedWebCatalogsForTest,
+  setLoadedWebCatalog,
+  translateWeb,
+  type WebCatalog,
+  type WebTranslationKey,
+} from '../src/i18n';
 import { WEB_COMMON_EN } from '../src/i18n/locales/en/common';
 import { WEB_GATEWAY_EN } from '../src/i18n/locales/en/gateway';
 import { WEB_VAULT_EN } from '../src/i18n/locales/en/vault';
@@ -66,22 +77,58 @@ afterEach(() => {
   applyLocaleToDom('en');
 });
 
+describe('async web locale lazy-loading', () => {
+  it('keeps en loaded synchronously, falls back to en before dynamic load, and loads target locales on demand', async () => {
+    resetLoadedWebCatalogsForTest();
+    expect(isWebLocaleLoaded('en')).toBe(true);
+    expect(isWebLocaleLoaded('zh-CN')).toBe(false);
+    expect(isWebLocaleLoaded('ja')).toBe(false);
+
+    // Unloaded non-English locale cleanly falls back to synchronous English strings (never raw keys)
+    expect(translateWeb('zh-CN', 'gw.title')).toBe(WEB_EN_CATALOG['gw.title']);
+
+    // Concurrent calls to loadWebLocale deduplicate and populate the cache
+    const [first, second] = await Promise.all([loadWebLocale('zh-CN'), loadWebLocale('zh-CN')]);
+    expect(first).toBe(second);
+    expect(isWebLocaleLoaded('zh-CN')).toBe(true);
+    expect(isWebLocaleLoaded('ja')).toBe(false);
+    expect(getLoadedWebCatalog('zh-CN')).toBe(first);
+    expect(translateWeb('zh-CN', 'gw.title')).toBe('AI 托管网关');
+
+    // Manual catalog injection works deterministically for SSR/test harnesses
+    const customCatalog: WebCatalog = { ...WEB_EN_CATALOG, 'gw.title': 'Injected Gateway' };
+    setLoadedWebCatalog('es', customCatalog);
+    expect(isWebLocaleLoaded('es')).toBe(true);
+    expect(translateWeb('es', 'gw.title')).toBe('Injected Gateway');
+
+    // Restore clean dynamic catalogs
+    resetLoadedWebCatalogsForTest();
+    await preloadAllWebLocales();
+    expect(translateWeb('es', 'gw.title')).toBe('Pasarela de custodia IA');
+  });
+});
+
 describe('web i18n catalog parity', () => {
-  const enKeys = Object.keys(WEB_CATALOGS.en).sort() as WebTranslationKey[];
+  let catalogs: Readonly<Record<Locale, WebCatalog>>;
+  const enKeys = Object.keys(WEB_EN_CATALOG).sort() as WebTranslationKey[];
+
+  beforeAll(async () => {
+    catalogs = await preloadAllWebLocales();
+  });
 
   it('has identical key sets across all 5 locales', () => {
     expect(enKeys.length).toBeGreaterThan(250);
     for (const locale of SUPPORTED_LOCALES) {
-      const keys = Object.keys(WEB_CATALOGS[locale]).sort();
+      const keys = Object.keys(catalogs[locale]).sort();
       expect(keys, `key mismatch for locale ${locale}`).toEqual(enKeys);
     }
   });
 
   it('has non-empty strings and matching {{placeholders}} for every key in every locale', () => {
     for (const key of enKeys) {
-      const expectedPlaceholders = extractPlaceholderNames(WEB_CATALOGS.en[key]);
+      const expectedPlaceholders = extractPlaceholderNames(catalogs.en[key]);
       for (const locale of SUPPORTED_LOCALES) {
-        const value = WEB_CATALOGS[locale][key];
+        const value = catalogs[locale][key];
         expect(value.trim().length, `empty value for ${locale}:${key}`).toBeGreaterThan(0);
         expect(
           extractPlaceholderNames(value),
@@ -109,9 +156,9 @@ describe('web i18n catalog parity', () => {
     for (const locale of SUPPORTED_LOCALES.filter((l) => l !== 'en')) {
       for (const key of sampleKeys) {
         expect(
-          WEB_CATALOGS[locale][key],
+          catalogs[locale][key],
           `${locale}:${key} should be translated`,
-        ).not.toBe(WEB_CATALOGS.en[key]);
+        ).not.toBe(catalogs.en[key]);
       }
     }
   });
@@ -146,6 +193,10 @@ describe('web i18n catalog parity', () => {
 });
 
 describe('web locale resolution, persistence, and provider rendering', () => {
+  beforeAll(async () => {
+    await preloadAllWebLocales();
+  });
+
   it('resolves stored preference before browser languages and falls back to en', () => {
     stubBrowserEnv({ stored: 'ja', languages: ['es-ES', 'en-US'] });
     expect(resolveInitialWebLocale()).toBe('ja');
@@ -201,6 +252,10 @@ describe('web locale resolution, persistence, and provider rendering', () => {
 });
 
 describe('locale-aware formatting helpers', () => {
+  beforeAll(async () => {
+    await preloadAllWebLocales();
+  });
+
   it('formats dates, times, relative labels, status, trust, and counts per locale', () => {
     const sampleIso = '2026-06-15T14:30:00.000Z';
     const fiveMinAgo = new Date(Date.now() - 5 * 60_000).toISOString();

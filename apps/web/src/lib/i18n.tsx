@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -14,8 +15,13 @@ import {
   isSupportedLocale,
   type Locale,
   type TranslationParams,
-} from '@clavis/shared';
-import { translateWeb, type WebTranslationKey } from '../i18n/index';
+} from '@clavis/shared/i18n';
+import {
+  isWebLocaleLoaded,
+  loadWebLocale,
+  translateWeb,
+  type WebTranslationKey,
+} from '../i18n/index';
 
 export const LOCALE_STORAGE_KEY = 'clavis-locale';
 
@@ -42,13 +48,13 @@ export function applyLocaleToDom(locale: Locale): void {
 
 export interface I18nValue {
   locale: Locale;
-  setLocale: (next: Locale) => void;
+  setLocale: (next: Locale) => Promise<void>;
   t: (key: WebTranslationKey, params?: TranslationParams) => string;
 }
 
 const defaultI18nValue: I18nValue = {
   locale: DEFAULT_LOCALE,
-  setLocale: () => undefined,
+  setLocale: async () => undefined,
   t: (key, params) => translateWeb(DEFAULT_LOCALE, key, params),
 };
 
@@ -64,14 +70,36 @@ export function I18nProvider({
   const [locale, setLocaleState] = useState<Locale>(
     () => initialLocale ?? resolveInitialWebLocale(),
   );
+  const [catalogRevision, setCatalogRevision] = useState(0);
+  const switchSeqRef = useRef(0);
 
   useEffect(() => {
     applyLocaleToDom(locale);
+    if (isWebLocaleLoaded(locale)) return;
+    let cancelled = false;
+    void loadWebLocale(locale)
+      .then(() => {
+        if (!cancelled) setCatalogRevision((n) => n + 1);
+      })
+      .catch(() => {
+        // Keep English fallback catalog if the chunk fails to load.
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [locale]);
 
-  const setLocale = useCallback((next: Locale) => {
+  const setLocale = useCallback(async (next: Locale) => {
     if (!isSupportedLocale(next)) return;
+    const seq = ++switchSeqRef.current;
+    try {
+      await loadWebLocale(next);
+    } catch {
+      // Fall back to English catalog while still honoring the user's locale choice.
+    }
+    if (switchSeqRef.current !== seq) return;
     setLocaleState(next);
+    setCatalogRevision((n) => n + 1);
     try {
       window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
     } catch {
@@ -81,7 +109,7 @@ export function I18nProvider({
 
   const t = useCallback(
     (key: WebTranslationKey, params?: TranslationParams) => translateWeb(locale, key, params),
-    [locale],
+    [locale, catalogRevision],
   );
 
   const value = useMemo(() => ({ locale, setLocale, t }), [locale, setLocale, t]);

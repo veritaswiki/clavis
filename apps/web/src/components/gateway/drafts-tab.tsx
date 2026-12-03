@@ -30,7 +30,7 @@ import {
   Field,
   Input,
   Select,
-  Skeleton,
+  SkeletonRow,
   Textarea,
   buttonClass,
   cn,
@@ -206,8 +206,8 @@ export function GatewayDraftsTab({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-xl text-mist-50">{t('gwDraft.title')}</h2>
-          <p className="mt-1 text-xs text-mist-400">{t('gwDraft.desc')}</p>
+          <h2 className="font-display text-xl text-fg-primary">{t('gwDraft.title')}</h2>
+          <p className="mt-1 text-xs text-fg-muted">{t('gwDraft.desc')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {outboundCreds.length > 0 ? (
@@ -255,8 +255,8 @@ export function GatewayDraftsTab({
 
       {loading ? (
         <div className="space-y-3">
-          <Skeleton className="h-24 w-full" />
-          <Skeleton className="h-24 w-full" />
+          <SkeletonRow />
+          <SkeletonRow />
         </div>
       ) : drafts.length === 0 ? (
         <EmptyState
@@ -278,25 +278,25 @@ export function GatewayDraftsTab({
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium text-mist-100">{draft.subject}</span>
+                      <span className="font-medium text-fg-primary">{draft.subject}</span>
                       <Badge tone={isSent ? 'green' : 'brass'}>
                         {isSent ? t('gwDraft.statusSent') : t('gwDraft.statusDraft')}
                       </Badge>
                       <Badge tone="neutral">{author}</Badge>
                     </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-mist-400">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
                       <span className="font-mono">
                         {t('gwDraft.fromLabel')}: {ident?.alias ?? draft.identityId}
                       </span>
                       <span className="font-mono">
                         {t('gwDraft.toLabel')}: {draft.toAddress}
                       </span>
-                      <span className="text-[11px] text-mist-500">
+                      <span className="text-[11px] text-fg-subtle">
                         {formatDateTime(draft.updatedAt, locale)}
                       </span>
                     </div>
                     {draft.body ? (
-                      <pre className="mt-2.5 max-h-32 overflow-auto whitespace-pre-wrap rounded-lg border border-white/[0.06] bg-ink-950/50 p-3 font-sans text-xs leading-relaxed text-mist-300">
+                      <pre className="mt-2.5 max-h-32 overflow-auto whitespace-pre-wrap rounded-lg border border-edge-subtle bg-surface-sunken p-3 font-sans text-xs leading-relaxed text-fg-secondary">
                         {draft.body}
                       </pre>
                     ) : null}
@@ -432,7 +432,7 @@ export function GatewayDraftsTab({
         loading={deleting}
       >
         {deletingDraft ? (
-          <div className="rounded-lg border border-white/[0.08] bg-white/[0.02] p-3 text-xs text-mist-300">
+          <div className="rounded-lg border border-edge bg-surface-subtle p-3 text-xs text-fg-secondary">
             {deletingDraft.subject} → {deletingDraft.toAddress}
           </div>
         ) : null}

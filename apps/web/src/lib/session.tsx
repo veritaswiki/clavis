@@ -7,7 +7,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { errorMessage, type SessionDTO, type SetupStateDTO } from '@clavis/shared';
+import { errorMessage } from '@clavis/shared/format';
+import type { SessionDTO, SetupStateDTO } from '@clavis/shared/types';
 import { api } from './api';
 
 interface SessionValue {

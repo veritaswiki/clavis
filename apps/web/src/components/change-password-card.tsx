@@ -3,7 +3,7 @@ import { errorMessage } from '@clavis/shared';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { useToast } from '../lib/toast';
-import { PasswordStrengthBar } from './clavis-widgets';
+import { PasswordStrengthBar } from './password-strength-bar';
 import { LockIcon } from './icons';
 import { Button, Callout, Card, Field, PasswordInput } from './ui';
 
@@ -55,9 +55,9 @@ export function ChangePasswordCard({ onAuditChange }: { onAuditChange?: () => vo
     <Card className="p-6">
       <div className="flex items-center gap-2">
         <LockIcon className="h-4 w-4 text-brass-300" />
-        <h2 className="font-display text-xl text-mist-50">{t('changePass.title')}</h2>
+        <h2 className="font-display text-xl text-fg-primary">{t('changePass.title')}</h2>
       </div>
-      <p className="mt-1 text-xs leading-relaxed text-mist-500">{t('changePass.desc')}</p>
+      <p className="mt-1 text-xs leading-relaxed text-fg-subtle">{t('changePass.desc')}</p>
 
       {error ? (
         <div className="mt-4">

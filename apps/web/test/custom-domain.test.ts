@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { SUPPORTED_LOCALES, type CustomDomainSettingsDTO, type Locale } from '@clavis/shared';
@@ -8,7 +8,7 @@ import {
   deriveCustomDomainViewState,
   getCustomDomainCopy,
 } from '../src/components/custom-domain-card';
-import { translateWeb } from '../src/i18n';
+import { preloadAllWebLocales, translateWeb } from '../src/i18n';
 import { api } from '../src/lib/api';
 import { I18nProvider, LOCALE_STORAGE_KEY } from '../src/lib/i18n';
 import { SessionProvider } from '../src/lib/session';
@@ -147,6 +147,10 @@ describe('web api custom domain endpoints', () => {
 });
 
 describe('CustomDomainCard i18n across all 5 locales', () => {
+  beforeAll(async () => {
+    await preloadAllWebLocales();
+  });
+
   it('derives localized badge labels and renders translated CustomDomainCard headings', () => {
     const expectedTitles: Record<Locale, string> = {
       en: 'Custom app domain',

@@ -198,8 +198,8 @@ export function GatewayAgentsTab({
       <div className="animate-panel-swap space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-display text-xl text-mist-50">{t('gwAg.title')}</h2>
-            <p className="text-xs text-mist-400">{t('gwAg.desc')}</p>
+            <h2 className="font-display text-xl text-fg-primary">{t('gwAg.title')}</h2>
+            <p className="text-xs text-fg-muted">{t('gwAg.desc')}</p>
           </div>
           <Button size="sm" onClick={() => setAgentModalOpen(true)}>
             <PlusIcon className="h-4 w-4" />
@@ -239,7 +239,7 @@ export function GatewayAgentsTab({
                       'interactive-lift rounded-2xl border p-4',
                       selected
                         ? 'border-brass-300/45 bg-brass-300/[0.06]'
-                        : 'border-white/[0.08] bg-ink-900/70 hover:border-white/20',
+                        : 'surface-card hover:border-edge-strong',
                     )}
                   >
                     <button
@@ -250,15 +250,15 @@ export function GatewayAgentsTab({
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="truncate text-sm font-semibold text-mist-50">{ag.name}</div>
-                          <div className="mt-0.5 font-mono text-[11px] text-mist-500">
+                          <div className="truncate text-sm font-semibold text-fg-primary">{ag.name}</div>
+                          <div className="mt-0.5 font-mono text-[11px] text-fg-subtle">
                             {ag.clientType.toUpperCase()} · {ag.tokenPrefix}…
                           </div>
                         </div>
                         <Badge tone={statusTone}>{formatStatusLabel(ag.status, t)}</Badge>
                       </div>
 
-                      <div className="mt-3 flex items-center justify-between text-[11px] text-mist-400">
+                      <div className="mt-3 flex items-center justify-between text-[11px] text-fg-muted">
                         <span>
                           {ag.lastActiveAt
                             ? t('gwAg.activeAt', { time: relativeTime(ag.lastActiveAt, locale) })
@@ -270,7 +270,7 @@ export function GatewayAgentsTab({
                       </div>
                     </button>
 
-                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-edge-subtle pt-3">
                       <Button
                         type="button"
                         variant={ag.status === 'killed' ? 'secondary' : 'danger'}
@@ -291,7 +291,7 @@ export function GatewayAgentsTab({
                         variant="ghost"
                         size="sm"
                         onClick={() => setDeleteTarget(ag)}
-                        className="h-7 px-1.5 text-mist-500 hover:bg-coral-500/10 hover:text-coral-300"
+                        className="h-7 px-1.5 text-fg-subtle hover:bg-coral-500/10 hover:text-coral-300"
                         aria-label={t('gwAg.removeAria', { name: ag.name })}
                       >
                         <TrashIcon className="h-3.5 w-3.5" />
@@ -336,9 +336,9 @@ export function GatewayAgentsTab({
         loading={deleting}
       >
         {deleteTarget ? (
-          <div className="rounded-lg border border-white/[0.08] bg-ink-950/50 p-3 text-xs">
-            <div className="font-medium text-mist-100">{deleteTarget.name}</div>
-            <div className="mt-1 font-mono text-mist-500">
+          <div className="rounded-lg border border-edge bg-surface-sunken p-3 text-xs">
+            <div className="font-medium text-fg-primary">{deleteTarget.name}</div>
+            <div className="mt-1 font-mono text-fg-subtle">
               {deleteTarget.clientType.toUpperCase()} · {deleteTarget.tokenPrefix}…
             </div>
           </div>

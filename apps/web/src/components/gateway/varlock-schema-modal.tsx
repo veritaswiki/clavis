@@ -132,11 +132,11 @@ export function VarlockSchemaModal({
           ) : null}
         </div>
 
-        <div className="rounded-xl border border-white/10 bg-ink-950/75 p-3">
-          <div className="mb-1.5 text-[11px] font-medium uppercase tracking-[0.14em] text-mist-500">
+        <div className="rounded-xl border border-edge bg-surface-sunken p-3">
+          <div className="mb-1.5 text-[11px] font-medium uppercase tracking-[0.14em] text-fg-subtle">
             {t('gwVarlock.previewLabel')}
           </div>
-          <pre className="max-h-80 overflow-auto font-mono text-[11px] leading-relaxed text-mist-200 scrollbar-thin">
+          <pre className="max-h-80 overflow-auto font-mono text-[11px] leading-relaxed text-fg-secondary scrollbar-thin">
             {schemaText}
           </pre>
         </div>

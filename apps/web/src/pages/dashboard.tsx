@@ -30,7 +30,7 @@ import {
   PageHeader,
   SearchInput,
   SegmentedControl,
-  Skeleton,
+  SkeletonCard,
   Stat,
 } from '../components/ui';
 
@@ -223,10 +223,13 @@ export function DashboardPage() {
     onErrorRefresh: load,
   });
 
-  const toggleStatus = (identity: IdentityDTO) => {
-    const next = identity.status === 'active' ? 'paused' : 'active';
-    void applyStatus(identity.id, next, true);
-  };
+  const toggleStatus = useCallback(
+    (identity: IdentityDTO) => {
+      const next = identity.status === 'active' ? 'paused' : 'active';
+      void applyStatus(identity.id, next, true);
+    },
+    [applyStatus],
+  );
 
   const revoke = async () => {
     if (!revokeFor) return;
@@ -244,23 +247,29 @@ export function DashboardPage() {
     }
   };
 
-  const openTrace = async (identity: IdentityDTO) => {
-    setTraceFor(identity);
-    setTrace(null);
-    setTraceLoading(true);
-    try {
-      const result = await api.getTrace(identity.id);
-      setTrace(result.senders);
-    } catch (error) {
-      toast.push(errorMessage(error), 'error');
-    } finally {
-      setTraceLoading(false);
-    }
-  };
+  const openTrace = useCallback(
+    async (identity: IdentityDTO) => {
+      setTraceFor(identity);
+      setTrace(null);
+      setTraceLoading(true);
+      try {
+        const result = await api.getTrace(identity.id);
+        setTrace(result.senders);
+      } catch (error) {
+        toast.push(errorMessage(error), 'error');
+      } finally {
+        setTraceLoading(false);
+      }
+    },
+    [toast],
+  );
 
-  const openMail = (identity: IdentityDTO) => {
-    navigate(`/mail?identity=${encodeURIComponent(identity.id)}`);
-  };
+  const openMail = useCallback(
+    (identity: IdentityDTO) => {
+      navigate(`/mail?identity=${encodeURIComponent(identity.id)}`);
+    },
+    [navigate],
+  );
 
   return (
     <>
@@ -334,12 +343,7 @@ export function DashboardPage() {
       {loading ? (
         <div className="grid gap-4 md:grid-cols-2">
           {[0, 1, 2, 3].map((item) => (
-            <Card key={item} className="p-5">
-              <Skeleton className="h-10 w-10" />
-              <Skeleton className="mt-4 h-5 w-40" />
-              <Skeleton className="mt-2 h-4 w-56" />
-              <Skeleton className="mt-5 h-9 w-full" />
-            </Card>
+            <SkeletonCard key={item} />
           ))}
         </div>
       ) : filtered.length === 0 ? (
@@ -377,7 +381,7 @@ export function DashboardPage() {
               identity={identity}
               busy={busyIds.has(identity.id)}
               onOpenMail={openMail}
-              onOpenTrace={(item) => void openTrace(item)}
+              onOpenTrace={openTrace}
               onToggleStatus={toggleStatus}
               onRequestRevoke={setRevokeFor}
             />
@@ -393,10 +397,10 @@ export function DashboardPage() {
             { icon: MailIcon, title: t('dash.pillar2Title'), text: t('dash.pillar2Text') },
             { icon: VaultIcon, title: t('dash.pillar3Title'), text: t('dash.pillar3Text') },
           ].map((item) => (
-            <div key={item.title} className="rounded-xl border border-white/[0.06] bg-white/[0.015] p-4">
+            <div key={item.title} className="rounded-xl border border-edge-subtle bg-surface-subtle p-4">
               <item.icon className="h-4 w-4 text-brass-300" />
-              <div className="mt-2 text-sm text-mist-200">{item.title}</div>
-              <p className="mt-1 text-xs leading-relaxed text-mist-500">{item.text}</p>
+              <div className="mt-2 text-sm text-fg-secondary">{item.title}</div>
+              <p className="mt-1 text-xs leading-relaxed text-fg-subtle">{item.text}</p>
             </div>
           ))}
         </div>
@@ -445,15 +449,15 @@ export function DashboardPage() {
       >
         {revokeFor ? (
           <div className="space-y-3">
-            <div className="rounded-lg border border-white/[0.08] bg-ink-950/50 p-3 font-mono text-xs text-mist-300">
+            <div className="rounded-lg border border-edge bg-surface-sunken p-3 font-mono text-xs text-fg-secondary">
               {revokeFor.alias}
             </div>
-            <p className="text-sm leading-relaxed text-mist-400">
+            <p className="text-sm leading-relaxed text-fg-muted">
               {t('dash.revokeBodyPrefix', {
                 messages: revokeFor.messageCount,
                 vault: revokeFor.vaultItemCount,
               })}
-              <strong className="text-mist-200">{t('dash.revokeBodyPause')}</strong>
+              <strong className="text-fg-secondary">{t('dash.revokeBodyPause')}</strong>
               {t('dash.revokeBodySuffix')}
             </p>
           </div>

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { formatRelative } from '../lib/format';
 import { useI18n } from '../lib/i18n';
 import { Link } from '../lib/router';
@@ -6,7 +7,7 @@ import { Avatar, CopyButton } from './clavis-widgets';
 import { EyeIcon, EyeOffIcon, TrashIcon } from './icons';
 import { Badge, Button, Card, buttonClass, cn } from './ui';
 
-export function VaultItemRow({
+export const VaultItemRow = memo(function VaultItemRow({
   entry,
   isRevealed,
   onToggleReveal,
@@ -21,12 +22,12 @@ export function VaultItemRow({
 }) {
   const { locale, t } = useI18n();
   return (
-    <Card className="p-4 transition-[border-color,box-shadow] duration-150 ease-[var(--ease-apple)] hover:border-white/[0.15]">
+    <Card className="cv-row p-4 transition-[border-color,box-shadow] duration-150 ease-[var(--ease-apple)] hover:border-edge-strong">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <Avatar name={entry.identity.site} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-mist-100">
+            <span className="font-medium text-fg-primary">
               {entry.plaintext?.label ??
                 (entry.item.nativeStale
                   ? t('vaultRow.reconcileNeeded')
@@ -41,11 +42,11 @@ export function VaultItemRow({
               </Badge>
             ) : null}
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-mist-500">
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-subtle">
             {entry.error ? (
               <span className="text-amber-300/90">{entry.error}</span>
             ) : (
-              <span className="font-mono text-mist-400">
+              <span className="font-mono text-fg-muted">
                 {entry.plaintext?.username || t('vaultRow.noUsername')}
               </span>
             )}
@@ -54,12 +55,12 @@ export function VaultItemRow({
                 href={entry.plaintext.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="truncate transition-colors duration-150 hover:text-mist-300"
+                className="truncate transition-colors duration-150 hover:text-fg-secondary"
               >
                 {entry.plaintext.url}
               </a>
             ) : null}
-            <span className="text-mist-600">
+            <span className="text-fg-subtle">
               {t('vaultRow.updated', { time: formatRelative(entry.item.updatedAt, locale) })}
             </span>
           </div>
@@ -76,14 +77,14 @@ export function VaultItemRow({
                   variant="ghost"
                 />
               ) : null}
-              <div className="flex items-center gap-1 rounded-lg border border-white/[0.07] bg-ink-950/40 px-2 py-1">
-                <code className="max-w-[160px] truncate font-mono text-xs text-mist-300">
+              <div className="flex items-center gap-1 rounded-lg border border-edge bg-surface-sunken px-2 py-1">
+                <code className="max-w-[160px] truncate font-mono text-xs text-fg-secondary">
                   {isRevealed ? entry.plaintext.password : '••••••••••••'}
                 </code>
                 <button
                   type="button"
                   onClick={() => onToggleReveal(entry.item.id)}
-                  className="rounded p-1 text-mist-500 transition-[color,transform] duration-150 hover:text-white active:scale-90"
+                  className="rounded p-1 text-fg-subtle transition-[color,transform] duration-150 hover:text-fg-primary active:scale-90"
                   aria-label={
                     isRevealed ? t('vaultRow.hidePasswordAria') : t('vaultRow.revealPasswordAria')
                   }
@@ -126,7 +127,7 @@ export function VaultItemRow({
             variant="ghost"
             size="sm"
             onClick={() => onDelete(entry)}
-            className="text-mist-500 hover:bg-coral-500/10 hover:text-coral-300"
+            className="text-fg-subtle hover:bg-coral-500/10 hover:text-coral-300"
             aria-label={t('vaultRow.deleteAria', {
               label: entry.plaintext?.label ?? t('vaultRow.credentialFallback'),
             })}
@@ -137,4 +138,4 @@ export function VaultItemRow({
       </div>
     </Card>
   );
-}
+});

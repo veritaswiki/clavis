@@ -77,7 +77,7 @@ export function MailRetentionCard({ onAuditChange }: { onAuditChange?: () => voi
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <ClockIcon className="h-4 w-4 text-brass-300" />
-          <h2 className="font-display text-xl text-mist-50">{t('retention.title')}</h2>
+          <h2 className="font-display text-xl text-fg-primary">{t('retention.title')}</h2>
         </div>
         <Badge tone={settings && settings.retentionDays > 0 ? 'brass' : 'neutral'}>
           {settings && settings.retentionDays > 0
@@ -85,7 +85,7 @@ export function MailRetentionCard({ onAuditChange }: { onAuditChange?: () => voi
             : t('retention.badgeForever')}
         </Badge>
       </div>
-      <p className="mt-1 text-xs leading-relaxed text-mist-500">{t('retention.desc')}</p>
+      <p className="mt-1 text-xs leading-relaxed text-fg-subtle">{t('retention.desc')}</p>
 
       {loading ? (
         <div className="mt-4 space-y-2">
@@ -130,7 +130,7 @@ export function MailRetentionCard({ onAuditChange }: { onAuditChange?: () => voi
           </form>
 
           {settings?.lastPurgeAt ? (
-            <p className="mt-3 text-[11px] text-mist-500">
+            <p className="mt-3 text-[11px] text-fg-subtle">
               {t('retention.lastPurge', {
                 at: formatDateTime(settings.lastPurgeAt, locale),
                 count: settings.lastPurgeDeletedCount,
@@ -149,7 +149,7 @@ export function MailRetentionCard({ onAuditChange }: { onAuditChange?: () => voi
         confirmLabel={t('retention.purgeConfirmBtn')}
         loading={purging}
       >
-        <p className="text-xs leading-relaxed text-mist-400">{t('retention.purgeModalNote')}</p>
+        <p className="text-xs leading-relaxed text-fg-muted">{t('retention.purgeModalNote')}</p>
       </ConfirmModal>
     </Card>
   );

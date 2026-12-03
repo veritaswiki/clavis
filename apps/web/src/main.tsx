@@ -1,19 +1,31 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './app';
+import { isWebLocaleLoaded, loadWebLocale } from './i18n/index';
 import { applyLocaleToDom, resolveInitialWebLocale } from './lib/i18n';
 import './styles.css';
 
-applyLocaleToDom(resolveInitialWebLocale());
+const initialLocale = resolveInitialWebLocale();
+applyLocaleToDom(initialLocale);
 
-const root = document.getElementById('root');
-if (!root) throw new Error('Missing #root');
+const rootEl = document.getElementById('root');
+if (!rootEl) throw new Error('Missing #root');
 
-createRoot(root).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+function mountApp() {
+  createRoot(rootEl!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+}
+
+if (isWebLocaleLoaded(initialLocale)) {
+  mountApp();
+} else {
+  void loadWebLocale(initialLocale)
+    .catch(() => undefined)
+    .finally(mountApp);
+}
 
 if ('serviceWorker' in navigator && window.isSecureContext) {
   window.addEventListener('load', () => {

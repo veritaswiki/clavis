@@ -116,8 +116,8 @@ export function ConnectAgentModal({
             {t('gwConn.readyDesc')}
           </Callout>
 
-          <div className="rounded-xl border border-white/10 bg-ink-925/80 p-3">
-            <div className="mb-1 flex items-center justify-between text-xs text-mist-400">
+          <div className="rounded-xl border border-edge bg-surface-subtle p-3">
+            <div className="mb-1 flex items-center justify-between text-xs text-fg-muted">
               <span>{t('gwConn.bearerLabel')}</span>
               <CopyButton value={createdAgent.token} label={t('gwConn.copyToken')} sensitive />
             </div>
@@ -126,18 +126,18 @@ export function ConnectAgentModal({
             </code>
           </div>
 
-          <div className="rounded-xl border border-white/10 bg-ink-925/80 p-3">
-            <div className="mb-1 flex items-center justify-between text-xs text-mist-400">
+          <div className="rounded-xl border border-edge bg-surface-subtle p-3">
+            <div className="mb-1 flex items-center justify-between text-xs text-fg-muted">
               <span>{t('gwConn.mcpConfigLabel')}</span>
               <CopyButton value={mcpSnippetJson} label={t('gwConn.copyJson')} sensitive />
             </div>
-            <pre className="overflow-x-auto font-mono text-[11px] text-mist-200">
+            <pre className="overflow-x-auto font-mono text-[11px] text-fg-secondary">
               {mcpSnippetJson}
             </pre>
           </div>
 
-          <div className="rounded-xl border border-white/10 bg-ink-925/80 p-3">
-            <div className="mb-1 flex items-center justify-between text-xs text-mist-400">
+          <div className="rounded-xl border border-edge bg-surface-subtle p-3">
+            <div className="mb-1 flex items-center justify-between text-xs text-fg-muted">
               <span>{t('gwConn.cliLabel')}</span>
               <CopyButton
                 value={`clavis login --url ${origin} --token ${createdAgent.token}`}
@@ -145,17 +145,17 @@ export function ConnectAgentModal({
                 sensitive
               />
             </div>
-            <code className="block break-all font-mono text-[11px] text-mist-200">
+            <code className="block break-all font-mono text-[11px] text-fg-secondary">
               clavis login --url {origin} --token {createdAgent.token}
             </code>
           </div>
 
-          <div className="rounded-xl border border-white/10 bg-ink-925/80 p-3">
-            <div className="mb-1 flex items-center justify-between text-xs text-mist-400">
+          <div className="rounded-xl border border-edge bg-surface-subtle p-3">
+            <div className="mb-1 flex items-center justify-between text-xs text-fg-muted">
               <span>{t('gwConn.varlockLabel')}</span>
               <CopyButton value={varlockSnippet} label={t('gwConn.copySnippet')} sensitive />
             </div>
-            <pre className="overflow-x-auto font-mono text-[11px] text-mist-200">
+            <pre className="overflow-x-auto font-mono text-[11px] text-fg-secondary">
               {varlockSnippet}
             </pre>
           </div>

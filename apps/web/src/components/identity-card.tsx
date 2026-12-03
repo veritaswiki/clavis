@@ -1,11 +1,12 @@
-import type { IdentityDTO } from '@clavis/shared';
+import { memo } from 'react';
+import type { IdentityDTO } from '@clavis/shared/types';
 import { formatCount, formatRelative } from '../lib/format';
 import { useI18n } from '../lib/i18n';
 import { Avatar, CopyButton, StatusPill } from './clavis-widgets';
 import { BanIcon, MailIcon, PauseIcon, PlayIcon, SearchIcon } from './icons';
 import { Button, Card } from './ui';
 
-export function IdentityCard({
+export const IdentityCard = memo(function IdentityCard({
   identity,
   busy,
   onOpenMail,
@@ -16,27 +17,27 @@ export function IdentityCard({
   identity: IdentityDTO;
   busy: boolean;
   onOpenMail: (identity: IdentityDTO) => void;
-  onOpenTrace: (identity: IdentityDTO) => void;
+  onOpenTrace: (identity: IdentityDTO) => void | Promise<void>;
   onToggleStatus: (identity: IdentityDTO) => void;
   onRequestRevoke: (identity: IdentityDTO) => void;
 }) {
   const { locale, t } = useI18n();
 
   return (
-    <Card className="group relative overflow-hidden p-5 transition-[border-color,box-shadow] duration-150 ease-[var(--ease-apple)] hover:border-white/[0.15]">
+    <Card className="cv-row group relative overflow-hidden p-5 transition-[border-color,box-shadow] duration-150 ease-[var(--ease-apple)] hover:border-edge-strong">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <Avatar name={identity.site} />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="truncate font-display text-xl text-mist-50">{identity.label}</h3>
+              <h3 className="truncate font-display text-xl text-fg-primary">{identity.label}</h3>
               <StatusPill status={identity.status} />
             </div>
             <a
               href={identity.origin}
               target="_blank"
               rel="noopener noreferrer"
-              className="mt-0.5 block truncate text-xs text-mist-500 transition-colors duration-150 hover:text-mist-300"
+              className="mt-0.5 block truncate text-xs text-fg-subtle transition-colors duration-150 hover:text-fg-secondary"
             >
               {identity.origin}
             </a>
@@ -44,7 +45,7 @@ export function IdentityCard({
         </div>
       </div>
 
-      <div className="mt-4 flex items-center gap-2 rounded-lg border border-white/[0.07] bg-ink-950/40 px-3 py-2 transition-colors duration-150 hover:border-white/[0.12]">
+      <div className="mt-4 flex items-center gap-2 rounded-lg border border-edge bg-surface-sunken px-3 py-2 transition-colors duration-150 hover:border-edge-strong">
         <code className="min-w-0 flex-1 select-all truncate font-mono text-[12px] text-brass-200">
           {identity.alias}
         </code>
@@ -57,26 +58,26 @@ export function IdentityCard({
 
       <div className="mt-4 grid grid-cols-3 gap-2 text-[11px]">
         <div>
-          <div className="text-mist-500">{t('dash.received')}</div>
-          <div className="mt-0.5 font-medium text-mist-200 tabular-nums">
+          <div className="text-fg-subtle">{t('dash.received')}</div>
+          <div className="mt-0.5 font-medium text-fg-secondary tabular-nums">
             {formatCount(identity.messageCount, locale)}
           </div>
         </div>
         <div>
-          <div className="text-mist-500">{t('dash.lastMail')}</div>
-          <div className="mt-0.5 font-medium text-mist-200">
+          <div className="text-fg-subtle">{t('dash.lastMail')}</div>
+          <div className="mt-0.5 font-medium text-fg-secondary">
             {formatRelative(identity.lastReceivedAt, locale)}
           </div>
         </div>
         <div>
-          <div className="text-mist-500">{t('dash.vault')}</div>
-          <div className="mt-0.5 font-medium text-mist-200 tabular-nums">
+          <div className="text-fg-subtle">{t('dash.vault')}</div>
+          <div className="mt-0.5 font-medium text-fg-secondary tabular-nums">
             {identity.vaultItemCount}
           </div>
         </div>
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-3">
+      <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-edge-subtle pt-3">
         <Button
           type="button"
           variant="ghost"
@@ -119,7 +120,7 @@ export function IdentityCard({
             type="button"
             variant="ghost"
             size="sm"
-            className="ml-auto px-2 text-mist-500 hover:bg-coral-500/10 hover:text-coral-300"
+            className="ml-auto px-2 text-fg-subtle hover:bg-coral-500/10 hover:text-coral-300"
             onClick={() => onRequestRevoke(identity)}
           >
             <BanIcon className="h-3.5 w-3.5" />
@@ -133,4 +134,4 @@ export function IdentityCard({
       </div>
     </Card>
   );
-}
+});

@@ -21,6 +21,7 @@ import {
   PageHeader,
   SearchInput,
   Skeleton,
+  SkeletonRow,
   Stat,
   buttonClass,
 } from '../components/ui';
@@ -75,14 +76,19 @@ export function VaultPage() {
 
   if (loading) {
     return (
-      <>
+      <div className="space-y-6">
         <PageHeader eyebrow={t('vault.eyebrow')} title={t('vault.title')} />
         <div className="grid gap-3 sm:grid-cols-3">
           {[0, 1, 2].map((item) => (
-            <Skeleton key={item} className="h-24" />
+            <Skeleton key={item} className="h-24 rounded-2xl" />
           ))}
         </div>
-      </>
+        <div className="space-y-2.5">
+          {[0, 1, 2].map((item) => (
+            <SkeletonRow key={item} />
+          ))}
+        </div>
+      </div>
     );
   }
 
@@ -195,7 +201,7 @@ export function VaultPage() {
         <div className="mb-5">
           <Callout tone="info" title={t('vault.upgradeTitle')}>
             <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs leading-relaxed text-mist-400">{t('vault.upgradeDesc')}</p>
+              <p className="text-xs leading-relaxed text-fg-muted">{t('vault.upgradeDesc')}</p>
               <Button size="sm" variant="secondary" onClick={() => setMigrateOpen(true)}>
                 {t('vault.upgradeBtn')}
               </Button>

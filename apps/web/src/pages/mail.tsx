@@ -422,7 +422,7 @@ export function MailPage() {
           </Select>
         </div>
         {identity ? (
-          <div className="flex flex-wrap items-center gap-2 text-xs text-mist-500">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-fg-subtle">
             <StatusPill status={identity.status} />
             <CopyButton value={identity.alias} label={t('mail.copyAlias')} variant="ghost" />
           </div>
@@ -483,9 +483,9 @@ export function MailPage() {
         loading={deleting}
       >
         {selected ? (
-          <div className="rounded-lg border border-white/[0.08] bg-white/[0.02] p-3 text-xs text-mist-300">
-            <div className="font-medium text-mist-100">{selected.subject}</div>
-            <div className="mt-1 font-mono text-[11px] text-mist-500">{selected.from.address}</div>
+          <div className="rounded-lg border border-edge bg-surface-subtle p-3 text-xs text-fg-secondary">
+            <div className="font-medium text-fg-primary">{selected.subject}</div>
+            <div className="mt-1 font-mono text-[11px] text-fg-subtle">{selected.from.address}</div>
           </div>
         ) : null}
       </ConfirmModal>

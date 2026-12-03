@@ -144,13 +144,13 @@ export function MobileNotificationsCard({ onAuditChange }: { onAuditChange: () =
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <MailIcon className="h-4 w-4 text-brass-300" />
-          <h2 className="font-display text-xl text-mist-50">{t('notif.title')}</h2>
+          <h2 className="font-display text-xl text-fg-primary">{t('notif.title')}</h2>
         </div>
         <Badge tone={otpForward.enabled ? 'green' : 'neutral'}>
           {otpForward.enabled ? t('notif.badgeOn') : t('notif.badgeOff')}
         </Badge>
       </div>
-      <p className="mt-1 text-xs leading-relaxed text-mist-500">{t('notif.desc')}</p>
+      <p className="mt-1 text-xs leading-relaxed text-fg-subtle">{t('notif.desc')}</p>
 
       <div className="mt-4 space-y-3">
         <Field label={t('notif.forwardLabel')} hint={t('notif.forwardHint')}>
@@ -186,9 +186,9 @@ export function MobileNotificationsCard({ onAuditChange }: { onAuditChange: () =
           </div>
         </Field>
 
-        <div className="rounded-lg border border-white/[0.06] bg-white/[0.015] p-3.5">
+        <div className="rounded-lg border border-edge-subtle bg-surface-subtle p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs text-mist-200">
+            <div className="flex items-center gap-2 text-xs text-fg-secondary">
               <ShieldIcon className="h-3.5 w-3.5 text-brass-300" />
               {pushSubs.length === 1
                 ? t('notif.pushTitleOne')
@@ -223,26 +223,26 @@ export function MobileNotificationsCard({ onAuditChange }: { onAuditChange: () =
             ) : null}
           </div>
           {!webPushConfigured ? (
-            <p className="mt-2 text-[11px] text-mist-500">
+            <p className="mt-2 text-[11px] text-fg-subtle">
               {t('notif.vapidHelpPrefix')}
-              <code className="font-mono text-mist-400">VAPID_PUBLIC_KEY</code>
+              <code className="font-mono text-fg-muted">VAPID_PUBLIC_KEY</code>
               {t('notif.vapidHelpMid')}
-              <code className="font-mono text-mist-400">VAPID_PRIVATE_KEY</code>
+              <code className="font-mono text-fg-muted">VAPID_PRIVATE_KEY</code>
               {t('notif.vapidHelpSuffix')}
             </p>
           ) : !pushBrowserSupported ? (
-            <p className="mt-2 text-[11px] text-mist-500">{t('notif.unsupportedBrowser')}</p>
+            <p className="mt-2 text-[11px] text-fg-subtle">{t('notif.unsupportedBrowser')}</p>
           ) : null}
           {pushSubs.length > 0 ? (
             <div className="mt-3 space-y-1.5">
               {pushSubs.map((sub) => (
                 <div
                   key={sub.id}
-                  className="flex items-center justify-between gap-2 rounded border border-white/[0.05] px-2.5 py-1.5 text-[11px]"
+                  className="flex items-center justify-between gap-2 rounded border border-edge-subtle px-2.5 py-1.5 text-[11px]"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="truncate font-mono text-mist-300">{sub.endpointHost}</span>
+                      <span className="truncate font-mono text-fg-secondary">{sub.endpointHost}</span>
                       <Badge
                         tone={
                           sub.lastPushError
@@ -259,7 +259,7 @@ export function MobileNotificationsCard({ onAuditChange }: { onAuditChange: () =
                             : t('notif.statusNotTested')}
                       </Badge>
                     </div>
-                    <div className="text-[10px] text-mist-600">
+                    <div className="text-[10px] text-fg-subtle">
                       {t('notif.addedMeta', { created: formatDateTime(sub.createdAt, locale) })}
                       {sub.lastPushError
                         ? t('notif.lastErrorMeta', { error: sub.lastPushError })

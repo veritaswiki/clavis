@@ -1,22 +1,22 @@
-import {
-  API_PREFIX,
-  type AgentClientType,
-  type AgentConnectionCreatedDTO,
-  type AgentConnectionDTO,
-  type ApiPermissionTier,
-  type ApprovalRequestDTO,
-  type AuthInjectionConfig,
-  type CapabilityTokenCreatedDTO,
-  type CapabilityTokenDTO,
-  type ConnectorFamily,
-  type ConnectorKind,
-  type CredentialOwnerMode,
-  type CustodyAuditEntryDTO,
-  type GatewayProbeResultDTO,
-  type GatewaySummaryDTO,
-  type MailDraftDTO,
-  type MailDraftStatus,
-  type PermissionRuleDTO,
+import { API_PREFIX } from '@clavis/shared/types';
+import type {
+  AgentClientType,
+  AgentConnectionCreatedDTO,
+  AgentConnectionDTO,
+  ApiPermissionTier,
+  ApprovalRequestDTO,
+  AuthInjectionConfig,
+  CapabilityTokenCreatedDTO,
+  CapabilityTokenDTO,
+  ConnectorFamily,
+  ConnectorKind,
+  CredentialOwnerMode,
+  CustodyAuditEntryDTO,
+  GatewayProbeResultDTO,
+  GatewaySummaryDTO,
+  MailDraftDTO,
+  MailDraftStatus,
+  PermissionRuleDTO,
   PermissionTargetKind,
   SecretShareDTO,
   SecretSharePublicDTO,
@@ -30,7 +30,7 @@ import {
   ToolUsageDTO,
   TrustWindowDTO,
   WebAuthnCredentialDTO,
-} from '@clavis/shared';
+} from '@clavis/shared/gateway/types';
 import { query, requestJson } from './api';
 
 export const gatewayApi = {
@@ -284,3 +284,25 @@ export const gatewayApi = {
   mailDraftEmlUrl: (id: string) =>
     `${API_PREFIX}/gateway/mail-drafts/${encodeURIComponent(id)}/eml`,
 };
+
+const GATEWAY_SUMMARY_EVENT = 'clavis:gateway-summary';
+
+/** Broadcast a freshly fetched gateway summary so Shell avoids duplicate requests on `/gateway`. */
+export function publishGatewaySummary(summary: GatewaySummaryDTO): void {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+  window.dispatchEvent(new CustomEvent<GatewaySummaryDTO>(GATEWAY_SUMMARY_EVENT, { detail: summary }));
+}
+
+export function subscribeGatewaySummary(
+  listener: (summary: GatewaySummaryDTO) => void,
+): () => void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => undefined;
+  }
+  const handler = (event: Event) => {
+    const detail = (event as CustomEvent<GatewaySummaryDTO>).detail;
+    if (detail) listener(detail);
+  };
+  window.addEventListener(GATEWAY_SUMMARY_EVENT, handler);
+  return () => window.removeEventListener(GATEWAY_SUMMARY_EVENT, handler);
+}

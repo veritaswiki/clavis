@@ -193,7 +193,7 @@ export function SettingsPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <GlobeIcon className="h-4 w-4 text-brass-300" />
-                <h2 className="font-display text-xl text-mist-50">{t('settings.domainTitle')}</h2>
+                <h2 className="font-display text-xl text-fg-primary">{t('settings.domainTitle')}</h2>
               </div>
               {mxVerified ? (
                 <Badge tone="green">
@@ -202,7 +202,7 @@ export function SettingsPage() {
                 </Badge>
               ) : null}
             </div>
-            <p className="mt-1 text-xs leading-relaxed text-mist-500">{t('settings.domainDesc')}</p>
+            <p className="mt-1 text-xs leading-relaxed text-fg-subtle">{t('settings.domainDesc')}</p>
             <form className="mt-4 flex flex-col gap-2 sm:flex-row" onSubmit={saveDomain}>
               <Input
                 value={domain}
@@ -228,7 +228,7 @@ export function SettingsPage() {
             </form>
             {mx ? <MxCheckCallout mx={mx} className="mt-4" /> : null}
             {!mxVerified ? (
-              <div className="mt-4 flex items-center gap-2 text-[11px] text-mist-500">
+              <div className="mt-4 flex items-center gap-2 text-[11px] text-fg-subtle">
                 <MailIcon className="h-3.5 w-3.5 shrink-0" />
                 Cloudflare → Email → Email Routing → Routing rules → Catch-all → Send to a Worker →
                 Clavis
@@ -248,7 +248,7 @@ export function SettingsPage() {
             <Card className="p-6">
               <div className="flex items-center gap-2">
                 <SettingsIcon className="h-4 w-4 text-brass-300" />
-                <h2 className="font-display text-xl text-mist-50">
+                <h2 className="font-display text-xl text-fg-primary">
                   {t('settings.checklistTitle')}
                 </h2>
               </div>
@@ -294,10 +294,10 @@ export function SettingsPage() {
           <ChangePasswordCard onAuditChange={() => void loadAudit()} />
 
           <Card className="overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-edge-subtle px-5 py-4">
               <div>
-                <h2 className="font-display text-xl text-mist-50">{t('settings.auditTitle')}</h2>
-                <p className="mt-1 text-xs text-mist-500">{t('settings.auditDesc')}</p>
+                <h2 className="font-display text-xl text-fg-primary">{t('settings.auditTitle')}</h2>
+                <p className="mt-1 text-xs text-fg-subtle">{t('settings.auditDesc')}</p>
               </div>
               <Button
                 variant="ghost"
@@ -317,7 +317,7 @@ export function SettingsPage() {
                   ))}
                 </div>
               ) : audit.length === 0 ? (
-                <div className="p-6 text-center text-sm text-mist-500">
+                <div className="p-6 text-center text-sm text-fg-subtle">
                   {t('settings.auditEmpty')}
                 </div>
               ) : (
@@ -326,19 +326,19 @@ export function SettingsPage() {
                   return (
                     <div
                       key={entry.id}
-                      className="flex items-start gap-3 border-b border-white/[0.04] px-5 py-3 last:border-0"
+                      className="flex items-start gap-3 border-b border-edge-subtle px-5 py-3 last:border-0"
                     >
-                      <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.07] bg-white/[0.03] text-mist-500">
+                      <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-edge bg-surface-subtle text-fg-subtle">
                         <EventIcon event={entry.event} />
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs text-mist-200">
+                          <span className="text-xs text-fg-secondary">
                             {labelKey ? t(labelKey) : entry.event}
                           </span>
-                          <span className="font-mono text-[10px] text-mist-600">{entry.event}</span>
+                          <span className="font-mono text-[10px] text-fg-subtle">{entry.event}</span>
                         </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-mist-600">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-fg-subtle">
                           <span>{formatDateTime(entry.createdAt, locale)}</span>
                           <span>· {entry.actor}</span>
                           {entry.ip ? <span>· {entry.ip}</span> : null}
@@ -354,7 +354,7 @@ export function SettingsPage() {
 
         <div className="space-y-4">
           <Card className="p-5">
-            <div className="text-[10px] uppercase tracking-[0.18em] text-mist-500">
+            <div className="text-[10px] uppercase tracking-[0.18em] text-fg-subtle">
               {t('settings.instanceHeading')}
             </div>
             <div className="mt-3 space-y-2.5 text-xs">
@@ -367,42 +367,42 @@ export function SettingsPage() {
                 label={t('settings.rowDomain')}
                 value={session?.setup.domain ?? '—'}
                 mono
-                valueClassName="text-mist-300"
+                valueClassName="text-fg-secondary"
                 className="gap-3"
               />
               <KeyValueRow
                 label={t('settings.rowVersion')}
                 value={CLAVIS_VERSION}
                 mono
-                valueClassName="text-mist-300"
+                valueClassName="text-fg-secondary"
                 className="gap-3"
               />
               <KeyValueRow
                 label={t('settings.rowWorker')}
                 value={window.location.host}
                 mono
-                valueClassName="text-mist-300"
+                valueClassName="text-fg-secondary"
                 className="gap-3"
               />
             </div>
           </Card>
 
           <Card className="p-5">
-            <div className="flex items-center gap-2 text-xs font-medium text-mist-200">
+            <div className="flex items-center gap-2 text-xs font-medium text-fg-secondary">
               <ShieldIcon className="h-4 w-4 text-brass-300" />
               {t('settings.securityModelTitle')}
             </div>
-            <div className="mt-3 space-y-3 text-[11px] leading-relaxed text-mist-500">
+            <div className="mt-3 space-y-3 text-[11px] leading-relaxed text-fg-subtle">
               <p>
-                <span className="text-mist-300">{t('settings.secVaultTitle')}</span>{' '}
+                <span className="text-fg-secondary">{t('settings.secVaultTitle')}</span>{' '}
                 {t('settings.secVaultBody')}
               </p>
               <p>
-                <span className="text-mist-300">{t('settings.secOriginTitle')}</span>{' '}
+                <span className="text-fg-secondary">{t('settings.secOriginTitle')}</span>{' '}
                 {t('settings.secOriginBody')}
               </p>
               <p>
-                <span className="text-mist-300">{t('settings.secSenderTitle')}</span>{' '}
+                <span className="text-fg-secondary">{t('settings.secSenderTitle')}</span>{' '}
                 {t('settings.secSenderBody')}
               </p>
             </div>
@@ -412,7 +412,7 @@ export function SettingsPage() {
             {t('settings.selfHostedBody')}
           </Callout>
 
-          <div className="flex items-center gap-2 px-1 text-[10px] text-mist-600">
+          <div className="flex items-center gap-2 px-1 text-[10px] text-fg-subtle">
             <SparkIcon className="h-3.5 w-3.5" />
             {t('settings.licenseNote')}
           </div>
@@ -438,19 +438,19 @@ function ChecklistRow({
   pendingLabel: string;
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-white/[0.06] bg-white/[0.015] px-3 py-2.5">
+    <div className="flex items-center gap-3 rounded-lg border border-edge-subtle bg-surface-subtle px-3 py-2.5">
       <div
         className={
           done
             ? 'flex h-7 w-7 items-center justify-center rounded-md border border-mint-400/20 bg-mint-400/10 text-mint-300'
-            : 'flex h-7 w-7 items-center justify-center rounded-md border border-white/10 bg-white/[0.03] text-mist-500'
+            : 'flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-surface-subtle text-fg-subtle'
         }
       >
         {done ? <CheckIcon className="h-3.5 w-3.5" /> : icon}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="text-xs text-mist-200">{title}</div>
-        <div className="mt-0.5 truncate font-mono text-[10px] text-mist-600">{detail}</div>
+        <div className="text-xs text-fg-secondary">{title}</div>
+        <div className="mt-0.5 truncate font-mono text-[10px] text-fg-subtle">{detail}</div>
       </div>
       <Badge tone={done ? 'green' : 'neutral'}>{done ? doneLabel : pendingLabel}</Badge>
     </div>

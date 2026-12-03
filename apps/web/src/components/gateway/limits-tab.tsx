@@ -66,11 +66,11 @@ export function GatewayLimitsTab({
   return (
     <div className="animate-panel-swap grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
       <Card className="p-5 sm:p-6">
-        <h2 className="font-display text-xl text-mist-50">{t('gwLim.title')}</h2>
-        <p className="mt-1 text-xs text-mist-400">{t('gwLim.desc')}</p>
+        <h2 className="font-display text-xl text-fg-primary">{t('gwLim.title')}</h2>
+        <p className="mt-1 text-xs text-fg-muted">{t('gwLim.desc')}</p>
 
         {usage.length === 0 && quotas.length === 0 ? (
-          <div className="mt-6 rounded-xl border border-dashed border-white/10 p-6 text-center text-xs leading-relaxed text-mist-500">
+          <div className="mt-6 rounded-xl border border-dashed border-edge p-6 text-center text-xs leading-relaxed text-fg-subtle">
             {t('gwLim.empty', {
               reads: DEFAULT_TOOL_DAILY_LIMITS['http.get'],
               posts: DEFAULT_TOOL_DAILY_LIMITS['http.post'],
@@ -89,11 +89,11 @@ export function GatewayLimitsTab({
               return (
                 <div
                   key={`${u.credentialId}:${u.toolName}`}
-                  className="rounded-xl border border-white/[0.08] bg-ink-925/60 p-4"
+                  className="rounded-xl border border-edge bg-surface-subtle p-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="font-mono text-sm font-medium text-mist-50">
+                      <span className="font-mono text-sm font-medium text-fg-primary">
                         {u.toolName}
                       </span>
                       <Badge tone="neutral">
@@ -115,7 +115,7 @@ export function GatewayLimitsTab({
                           {t('gwLim.pctUsed', { pct })}
                         </Badge>
                       )}
-                      <span className="font-mono text-xs text-mist-300 tabular-nums">
+                      <span className="font-mono text-xs text-fg-secondary tabular-nums">
                         {t('gwLim.callsCount', { used: u.callsUsed, limit: u.dailyCallLimit })}
                         {u.dailyCostLimitUsd != null
                           ? ` · $${u.costUsedUsd.toFixed(2)}/$${u.dailyCostLimitUsd.toFixed(2)}`
@@ -144,10 +144,10 @@ export function GatewayLimitsTab({
 
             {quotas.length > 0 ? (
               <div className="pt-3">
-                <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.14em] text-mist-500">
+                <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.14em] text-fg-subtle">
                   {t('gwLim.customHeading')}
                 </div>
-                <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.08]">
+                <div className="divide-y divide-edge-subtle rounded-xl border border-edge">
                   {quotas.map((q) => {
                     const cred = credentials.find((c) => c.id === q.credentialId);
                     const scopeName = cred
@@ -161,12 +161,12 @@ export function GatewayLimitsTab({
                         className="flex items-center justify-between px-4 py-2.5 text-xs"
                       >
                         <div className="flex items-center gap-2">
-                          <code className="font-mono text-mist-100">{q.toolName}</code>
-                          <span className="text-mist-500">
+                          <code className="font-mono text-fg-primary">{q.toolName}</code>
+                          <span className="text-fg-subtle">
                             {t('gwLim.onScope', { scope: scopeName })}
                           </span>
                         </div>
-                        <div className="font-mono text-mist-200 tabular-nums">
+                        <div className="font-mono text-fg-secondary tabular-nums">
                           {t('gwLim.perDay', { limit: q.dailyCallLimit })}
                           {q.dailyCostLimitUsd != null
                             ? ` · ${t('gwLim.perDay', { limit: `$${q.dailyCostLimitUsd}` })}`
@@ -183,8 +183,8 @@ export function GatewayLimitsTab({
       </Card>
 
       <Card className="h-fit p-5 sm:p-6">
-        <h3 className="font-display text-lg text-mist-50">{t('gwLim.formTitle')}</h3>
-        <p className="mt-1 text-xs text-mist-400">{t('gwLim.formDesc')}</p>
+        <h3 className="font-display text-lg text-fg-primary">{t('gwLim.formTitle')}</h3>
+        <p className="mt-1 text-xs text-fg-muted">{t('gwLim.formDesc')}</p>
         <form onSubmit={handleSaveQuota} className="mt-4 space-y-3">
           <Field label={t('gwLim.serviceScope')}>
             <Select value={quotaCredId} onChange={(e) => setQuotaCredId(e.target.value)}>

@@ -8,13 +8,13 @@ import { cn } from './button';
 export type BadgeTone = 'neutral' | 'brass' | 'green' | 'red' | 'blue' | 'violet' | 'amber';
 
 const badgeTones: Record<BadgeTone, string> = {
-  neutral: 'border-white/10 bg-white/[0.04] text-mist-300',
-  brass: 'border-brass-300/25 bg-brass-300/10 text-brass-200',
-  green: 'border-mint-400/25 bg-mint-400/10 text-mint-300',
+  neutral: 'border-edge bg-surface-subtle text-fg-secondary',
+  brass: 'border-brass-300/30 bg-brass-300/10 text-brass-200',
+  green: 'border-mint-400/28 bg-mint-400/10 text-mint-300',
   red: 'border-coral-400/30 bg-coral-400/10 text-coral-300',
-  blue: 'border-sky-400/25 bg-sky-400/10 text-sky-300',
-  violet: 'border-violet-400/25 bg-violet-400/10 text-violet-300',
-  amber: 'border-amber-400/25 bg-amber-400/10 text-amber-200',
+  blue: 'border-sky-400/28 bg-sky-400/10 text-sky-300',
+  violet: 'border-violet-400/28 bg-violet-400/10 text-violet-300',
+  amber: 'border-amber-400/30 bg-amber-400/10 text-amber-200',
 };
 
 export function Badge({
@@ -84,7 +84,7 @@ export function SegmentedControl<T extends string>({
       role={role}
       aria-label={ariaLabel}
       className={cn(
-        'relative inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-xl border border-white/[0.08] bg-ink-950/45 p-1 scrollbar-thin',
+        'relative inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-xl border border-edge bg-surface-sunken p-1 scrollbar-thin',
         fullWidth && 'flex w-full',
         className,
       )}
@@ -115,10 +115,10 @@ export function SegmentedControl<T extends string>({
             aria-checked={role === 'radiogroup' ? active : undefined}
             onClick={() => onChange(opt.value)}
             className={cn(
-              'relative z-10 inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition-colors duration-150 ease-[var(--ease-apple)] active:scale-[0.98]',
+              'relative z-10 inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition-colors duration-150 ease-[var(--ease-apple)] active:scale-[0.985]',
               fullWidth && 'flex-1 sm:flex-initial',
               padClass,
-              active ? 'text-mist-50' : 'text-mist-400 hover:text-mist-100',
+              active ? 'text-fg-primary' : 'text-fg-muted hover:text-fg-primary',
             )}
           >
             <span>{opt.label}</span>
@@ -126,7 +126,7 @@ export function SegmentedControl<T extends string>({
               <span
                 className={cn(
                   'rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums transition-colors duration-150',
-                  active ? 'bg-brass-300/20 text-brass-200' : 'bg-white/[0.05] text-mist-500',
+                  active ? 'bg-brass-300/20 text-brass-200' : 'bg-surface-hover text-fg-subtle',
                 )}
               >
                 {opt.count}
@@ -160,7 +160,7 @@ export function ProgressBar({
   }[tone];
 
   return (
-    <div className={cn('h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]', className)}>
+    <div className={cn('h-1.5 w-full overflow-hidden rounded-full bg-surface-hover', className)}>
       <div
         className={cn(
           'h-full w-full origin-left rounded-full transition-transform duration-300 ease-[var(--ease-apple)]',
@@ -200,15 +200,15 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        'animate-panel-swap flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-white/[0.015] px-6 py-14 text-center',
+        'animate-panel-swap flex flex-col items-center justify-center rounded-2xl border border-dashed border-edge bg-surface-subtle px-6 py-14 text-center',
         className,
       )}
     >
-      <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-brass-300/20 bg-brass-300/[0.07] text-brass-300">
+      <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-brass-300/25 bg-brass-300/[0.08] text-brass-300 shadow-[0_0_24px_-10px_var(--color-brass-300)]">
         {icon ?? <KeyIcon className="h-5 w-5" />}
       </div>
-      <h3 className="font-display text-xl text-mist-100">{title}</h3>
-      <p className="mt-2 max-w-sm text-sm leading-relaxed text-mist-400">{description}</p>
+      <h3 className="font-display text-xl tracking-tight text-fg-primary">{title}</h3>
+      <p className="mt-2 max-w-sm text-sm leading-relaxed text-fg-muted">{description}</p>
       {action ? <div className="mt-6">{action}</div> : null}
     </div>
   );
@@ -226,10 +226,10 @@ export function Callout({
   className?: string;
 }) {
   const styles = {
-    info: 'border-sky-400/20 bg-sky-400/[0.06] text-sky-200',
-    warning: 'border-amber-400/25 bg-amber-400/[0.07] text-amber-100',
-    danger: 'border-coral-400/25 bg-coral-400/[0.07] text-coral-200 animate-nudge',
-    success: 'border-mint-400/25 bg-mint-400/[0.06] text-mint-200',
+    info: 'border-sky-400/25 bg-sky-400/[0.07] text-sky-200',
+    warning: 'border-amber-400/30 bg-amber-400/[0.08] text-amber-100',
+    danger: 'border-coral-400/28 bg-coral-400/[0.07] text-coral-200 animate-nudge',
+    success: 'border-mint-400/28 bg-mint-400/[0.07] text-mint-200',
   }[tone];
   return (
     <div className={cn('rounded-xl border px-4 py-3 text-sm leading-relaxed', styles, className)}>
@@ -240,5 +240,60 @@ export function Callout({
 }
 
 export function Skeleton({ className }: { className?: string }) {
-  return <div className={cn('animate-shimmer rounded-lg', className)} />;
+  return <div aria-hidden="true" className={cn('animate-shimmer rounded-lg', className)} />;
+}
+
+export function SkeletonRow({ className }: { className?: string }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={cn(
+        'surface-card flex items-center gap-3.5 rounded-2xl border p-4',
+        className,
+      )}
+    >
+      <Skeleton className="h-10 w-10 shrink-0 rounded-xl" />
+      <div className="min-w-0 flex-1 space-y-2">
+        <Skeleton className="h-4 w-44 max-w-[60%]" />
+        <Skeleton className="h-3 w-64 max-w-[85%]" />
+      </div>
+      <Skeleton className="hidden h-7 w-20 shrink-0 rounded-lg sm:block" />
+    </div>
+  );
+}
+
+export function SkeletonCard({
+  lines = 2,
+  className,
+}: {
+  lines?: number;
+  className?: string;
+}) {
+  return (
+    <div
+      aria-hidden="true"
+      className={cn('surface-card rounded-2xl border p-5', className)}
+    >
+      <div className="flex items-center gap-3">
+        <Skeleton className="h-10 w-10 shrink-0 rounded-xl" />
+        <div className="min-w-0 flex-1 space-y-2">
+          <Skeleton className="h-4 w-36 max-w-[65%]" />
+          <Skeleton className="h-3 w-48 max-w-[85%]" />
+        </div>
+      </div>
+      <div className="mt-4 space-y-2.5">
+        {Array.from({ length: lines }, (_, index) => (
+          <Skeleton
+            key={index}
+            className={index === 0 ? 'h-9 w-full rounded-lg' : 'h-4 w-3/4'}
+          />
+        ))}
+      </div>
+      <div className="mt-4 flex items-center gap-2 border-t border-edge-subtle pt-3">
+        <Skeleton className="h-7 w-16 rounded-md" />
+        <Skeleton className="h-7 w-16 rounded-md" />
+        <Skeleton className="ml-auto h-7 w-14 rounded-md" />
+      </div>
+    </div>
+  );
 }

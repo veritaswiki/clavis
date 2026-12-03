@@ -95,13 +95,13 @@ export function CredentialPolicyFields({
       ) : null}
 
       {value.mode === 'basic' ? (
-        <p className="rounded-lg border border-white/[0.07] bg-ink-950/50 px-3 py-2 text-xs leading-relaxed text-mist-400">
+        <p className="rounded-lg border border-edge bg-surface-sunken px-3 py-2 text-xs leading-relaxed text-fg-muted">
           {t('gwCred.basicHint')}
         </p>
       ) : null}
 
       {isHmacSigningMode(value.mode) ? (
-        <div className="space-y-3 rounded-xl border border-white/[0.07] bg-ink-950/45 p-3">
+        <div className="space-y-3 rounded-xl border border-edge bg-surface-sunken p-3">
           <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-brass-300">
             {t('gwCred.hmacHeading')}
           </div>
@@ -184,11 +184,11 @@ export function CredentialPolicyFields({
       ) : null}
 
       {value.mode === 'aws-sigv4' ? (
-        <div className="space-y-3 rounded-xl border border-white/[0.07] bg-ink-950/45 p-3">
+        <div className="space-y-3 rounded-xl border border-edge bg-surface-sunken p-3">
           <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-brass-300">
             {t('gwCred.sigv4Heading')}
           </div>
-          <p className="text-xs leading-relaxed text-mist-400">{t('gwCred.sigv4SecretHint')}</p>
+          <p className="text-xs leading-relaxed text-fg-muted">{t('gwCred.sigv4SecretHint')}</p>
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label={`${t('gwCred.accessKeyIdField')} *`}>
               <Input
@@ -221,12 +221,12 @@ export function CredentialPolicyFields({
         </div>
       ) : null}
 
-      <div className="space-y-2.5 rounded-xl border border-white/[0.07] bg-ink-950/45 p-3">
+      <div className="space-y-2.5 rounded-xl border border-edge bg-surface-sunken p-3">
         <div>
-          <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-mist-300">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fg-secondary">
             {t('gwCred.pathPolicyHeading')}
           </div>
-          <p className="mt-0.5 text-xs leading-relaxed text-mist-500">{t('gwCred.pathPolicyNote')}</p>
+          <p className="mt-0.5 text-xs leading-relaxed text-fg-subtle">{t('gwCred.pathPolicyNote')}</p>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t('gwCred.allowedPathsField')}>

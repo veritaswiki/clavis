@@ -57,7 +57,7 @@ export function CreateAliasModal({
             parsedOrigin?.cleaned ? (
               <span>
                 {t('dashModal.willBindPrefix')}
-                <code className="font-mono text-mist-300">{parsedOrigin.origin}</code>
+                <code className="font-mono text-fg-secondary">{parsedOrigin.origin}</code>
               </span>
             ) : (
               t('dashModal.websiteHint')
@@ -145,13 +145,13 @@ export function CreatedAliasModal({
           <div className="flex items-center gap-3 rounded-xl border border-brass-300/20 bg-brass-300/[0.05] p-4">
             <Avatar name={created.site} />
             <div className="min-w-0">
-              <div className="text-sm font-medium text-mist-100">{created.label}</div>
-              <div className="truncate text-xs text-mist-500">{created.origin}</div>
+              <div className="text-sm font-medium text-fg-primary">{created.label}</div>
+              <div className="truncate text-xs text-fg-subtle">{created.origin}</div>
             </div>
           </div>
-          <div className="rounded-xl border border-white/[0.08] bg-ink-950/60 p-4">
+          <div className="rounded-xl border border-edge bg-surface-sunken p-4">
             <div className="flex items-center justify-between gap-2">
-              <div className="text-[10px] uppercase tracking-[0.18em] text-mist-500">
+              <div className="text-[10px] uppercase tracking-[0.18em] text-fg-subtle">
                 {t('dashModal.aliasHeading')}
               </div>
               <CopyButton value={created.alias} label={t('dashModal.copyAlias')} variant="secondary" />
@@ -200,8 +200,8 @@ export function TraceAliasModal({
           ))}
         </div>
       ) : trace && trace.length > 0 ? (
-        <div className="overflow-hidden rounded-xl border border-white/[0.07]">
-          <div className="grid grid-cols-[1fr_auto_auto] gap-3 border-b border-white/[0.06] bg-white/[0.025] px-3 py-2 text-[10px] uppercase tracking-wide text-mist-500">
+        <div className="overflow-hidden rounded-xl border border-edge">
+          <div className="grid grid-cols-[1fr_auto_auto] gap-3 border-b border-edge-subtle bg-surface-subtle px-3 py-2 text-[10px] uppercase tracking-wide text-fg-subtle">
             <span>{t('dashModal.traceColSender')}</span>
             <span>{t('dashModal.traceColMail')}</span>
             <span>{t('dashModal.traceColLastSeen')}</span>
@@ -209,10 +209,10 @@ export function TraceAliasModal({
           {trace.map((sender) => (
             <div
               key={sender.address}
-              className="grid grid-cols-[1fr_auto_auto] items-center gap-3 border-b border-white/[0.04] px-3 py-2.5 last:border-0"
+              className="grid grid-cols-[1fr_auto_auto] items-center gap-3 border-b border-edge-subtle px-3 py-2.5 last:border-0"
             >
               <div className="min-w-0">
-                <div className="truncate font-mono text-xs text-mist-200">{sender.address}</div>
+                <div className="truncate font-mono text-xs text-fg-secondary">{sender.address}</div>
                 <div className="mt-0.5 flex items-center gap-1.5">
                   <Badge tone={sender.verifiedCount === sender.count ? 'green' : 'amber'}>
                     {t('dashModal.traceVerifiedRatio', {
@@ -222,8 +222,8 @@ export function TraceAliasModal({
                   </Badge>
                 </div>
               </div>
-              <span className="text-xs text-mist-400 tabular-nums">{sender.count}</span>
-              <span className="text-[11px] text-mist-500">
+              <span className="text-xs text-fg-muted tabular-nums">{sender.count}</span>
+              <span className="text-[11px] text-fg-subtle">
                 {formatRelative(sender.lastSeenAt, locale)}
               </span>
             </div>

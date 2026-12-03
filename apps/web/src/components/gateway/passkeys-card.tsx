@@ -123,8 +123,8 @@ export function PasskeysCard({
             <FingerprintIcon className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <h2 className="font-display text-xl text-mist-50">{t('gwShare.passkeysTitle')}</h2>
-            <p className="mt-1 text-sm text-mist-400">
+            <h2 className="font-display text-xl text-fg-primary">{t('gwShare.passkeysTitle')}</h2>
+            <p className="mt-1 text-sm text-fg-muted">
               {t('gwShare.passkeysDescPrefix')}
               <code className="font-mono text-xs">ES256 · UV required</code>
               {t('gwShare.passkeysDescSuffix')}
@@ -159,13 +159,13 @@ export function PasskeysCard({
       )}
 
       {passkeys.length > 0 ? (
-        <div className="mt-4 divide-y divide-white/[0.06] rounded-xl border border-white/[0.08]">
+        <div className="mt-4 divide-y divide-edge-subtle rounded-xl border border-edge">
           {passkeys.map((pk) => (
             <div key={pk.id} className="px-4 py-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-sm font-medium text-mist-100">{pk.label}</div>
-                  <div className="mt-0.5 text-xs text-mist-500">
+                  <div className="text-sm font-medium text-fg-primary">{pk.label}</div>
+                  <div className="mt-0.5 text-xs text-fg-subtle">
                     {t('gwShare.passkeyMeta', {
                       alg: pk.algorithm,
                       count: pk.signCount,
@@ -178,7 +178,7 @@ export function PasskeysCard({
                   size="sm"
                   disabled={deletingPasskey}
                   onClick={() => void handleDeletePasskeyBiometric(pk.id)}
-                  className="text-mist-400 hover:bg-coral-500/10 hover:text-coral-300"
+                  className="text-fg-muted hover:bg-coral-500/10 hover:text-coral-300"
                 >
                   <TrashIcon className="h-3.5 w-3.5" />
                   {t('gwShare.removeBtn')}
@@ -187,7 +187,7 @@ export function PasskeysCard({
               <Disclosure open={removingPasskeyId === pk.id}>
                 <form
                   onSubmit={handleDeletePasskeyWithPassphrase}
-                  className="mt-3 flex flex-col gap-2 rounded-lg border border-white/10 bg-ink-925/70 p-3 sm:flex-row sm:items-center"
+                  className="mt-3 flex flex-col gap-2 rounded-lg border border-edge bg-surface-subtle p-3 sm:flex-row sm:items-center"
                 >
                   <div className="flex-1">
                     <PasswordInput
@@ -222,7 +222,7 @@ export function PasskeysCard({
 
       {trustWindows.length > 0 ? (
         <div className="mt-5">
-          <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.14em] text-mist-500">
+          <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.14em] text-fg-subtle">
             <ClockIcon className="h-3.5 w-3.5" />
             {t('gwShare.trustHeading')}
           </div>
@@ -232,7 +232,7 @@ export function PasskeysCard({
                 key={tw.id}
                 className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-mint-400/20 bg-mint-400/[0.05] px-4 py-2.5 text-xs"
               >
-                <div className="text-mist-200">
+                <div className="text-fg-secondary">
                   {t('gwShare.trustScopePrefix')}
                   <strong className="font-mono text-mint-300">{tw.scope}</strong>
                   {t('gwShare.trustExpiresSuffix', { time: formatTime(tw.expiresAt, locale) })}

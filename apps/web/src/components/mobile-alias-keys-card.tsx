@@ -76,15 +76,15 @@ export function MobileAliasKeysCard({ onAuditChange }: { onAuditChange: () => vo
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <KeyIcon className="h-4 w-4 text-brass-300" />
-            <h2 className="font-display text-xl text-mist-50">{t('aliasKey.title')}</h2>
+            <h2 className="font-display text-xl text-fg-primary">{t('aliasKey.title')}</h2>
           </div>
           <Badge tone="neutral">{t('aliasKey.badge')}</Badge>
         </div>
-        <p className="mt-1 text-xs leading-relaxed text-mist-500">
+        <p className="mt-1 text-xs leading-relaxed text-fg-subtle">
           {t('aliasKey.descPrefix')}
-          <code className="font-mono text-mist-300">alias_gen</code>
+          <code className="font-mono text-fg-secondary">alias_gen</code>
           {t('aliasKey.descMid')}
-          <span className="font-mono text-mist-300">{serverOrigin}</span>
+          <span className="font-mono text-fg-secondary">{serverOrigin}</span>
           {t('aliasKey.descSuffix')}
         </p>
 
@@ -104,7 +104,7 @@ export function MobileAliasKeysCard({ onAuditChange }: { onAuditChange: () => vo
         {createdKey ? (
           <div className="animate-panel-swap mt-4">
             <Callout tone="warning" title={t('aliasKey.copyOnceTitle')}>
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-white/10 bg-black/30 px-2.5 py-2">
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-edge bg-surface-sunken px-2.5 py-2">
                 <code className="break-all font-mono text-[11px] text-brass-200">
                   {createdKey.token}
                 </code>
@@ -120,15 +120,15 @@ export function MobileAliasKeysCard({ onAuditChange }: { onAuditChange: () => vo
         ) : null}
 
         {aliasKeys.length > 0 ? (
-          <div className="mt-4 divide-y divide-white/[0.05] rounded-lg border border-white/[0.06]">
+          <div className="mt-4 divide-y divide-edge-subtle rounded-lg border border-edge-subtle">
             {aliasKeys.map((item) => (
               <div key={item.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="truncate text-xs text-mist-200">{item.label}</span>
+                    <span className="truncate text-xs text-fg-secondary">{item.label}</span>
                     <Badge tone="neutral">{item.scope}</Badge>
                   </div>
-                  <div className="mt-0.5 text-[10px] text-mist-500">
+                  <div className="mt-0.5 text-[10px] text-fg-subtle">
                     {item.lastUsedAt
                       ? t('aliasKey.metaUsed', {
                           created: formatDateTime(item.createdAt, locale),
@@ -145,7 +145,7 @@ export function MobileAliasKeysCard({ onAuditChange }: { onAuditChange: () => vo
                   size="sm"
                   onClick={() => setRevokeTarget(item)}
                   aria-label={t('aliasKey.revokeAria', { label: item.label })}
-                  className="text-mist-500 hover:bg-coral-500/10 hover:text-coral-300"
+                  className="text-fg-subtle hover:bg-coral-500/10 hover:text-coral-300"
                 >
                   <TrashIcon className="h-3.5 w-3.5" />
                 </Button>
@@ -165,9 +165,9 @@ export function MobileAliasKeysCard({ onAuditChange }: { onAuditChange: () => vo
         loading={revoking}
       >
         {revokeTarget ? (
-          <div className="rounded-lg border border-white/[0.08] bg-ink-950/50 p-3 text-xs">
-            <div className="font-medium text-mist-100">{revokeTarget.label}</div>
-            <div className="mt-1 text-mist-500">
+          <div className="rounded-lg border border-edge bg-surface-sunken p-3 text-xs">
+            <div className="font-medium text-fg-primary">{revokeTarget.label}</div>
+            <div className="mt-1 text-fg-subtle">
               {t('aliasKey.createdAt', { created: formatDateTime(revokeTarget.createdAt, locale) })}
             </div>
           </div>

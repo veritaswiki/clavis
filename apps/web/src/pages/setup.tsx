@@ -15,7 +15,7 @@ import { useSession } from '../lib/session';
 import { useToast } from '../lib/toast';
 import { useVault } from '../lib/vault';
 import { ArrowRightIcon, LockIcon } from '../components/icons';
-import { PasswordStrengthBar } from '../components/clavis-widgets';
+import { PasswordStrengthBar } from '../components/password-strength-bar';
 import { CloudflareConnectCard } from '../components/cloudflare-connect-card';
 import { SetupHero } from '../components/setup-hero';
 import {
@@ -202,8 +202,8 @@ export function SetupPage() {
           <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-brass-300/20 bg-brass-300/[0.07] text-brass-300">
             <LockIcon className="h-5 w-5" />
           </div>
-          <h1 className="font-display text-2xl text-mist-50">{t('setup.alreadyInitTitle')}</h1>
-          <p className="mt-2 text-sm leading-relaxed text-mist-400">{t('setup.alreadyInitDesc')}</p>
+          <h1 className="font-display text-2xl text-fg-primary">{t('setup.alreadyInitTitle')}</h1>
+          <p className="mt-2 text-sm leading-relaxed text-fg-muted">{t('setup.alreadyInitDesc')}</p>
           <Link to="/login" className={buttonClass('primary', 'lg', 'mt-6 w-full')}>
             {t('setup.goToSignIn')}
             <ArrowRightIcon className="h-4 w-4" />
@@ -219,13 +219,13 @@ export function SetupPage() {
         <SetupHero />
 
         <Card className="animate-rise overflow-hidden">
-          <div className="border-b border-white/[0.06] px-5 py-5 sm:px-7">
+          <div className="border-b border-edge-subtle px-5 py-5 sm:px-7">
             <div className="flex items-center justify-between gap-4">
               <div>
                 <div className="text-[11px] font-semibold uppercase tracking-[0.2em] text-brass-400">
                   {t('setup.eyebrow')}
                 </div>
-                <h2 className="mt-1 font-display text-2xl text-mist-50">
+                <h2 className="mt-1 font-display text-2xl text-fg-primary">
                   {completed
                     ? t('setup.allSetTitle')
                     : needsPartialFinish
@@ -236,7 +236,7 @@ export function SetupPage() {
               <Badge tone="brass">{completed ? t('setup.stepDone') : t('setup.quickBadge')}</Badge>
             </div>
             {!completed ? (
-              <p className="mt-2 text-xs leading-relaxed text-mist-400">
+              <p className="mt-2 text-xs leading-relaxed text-fg-muted">
                 {needsPartialFinish ? t('setup.resumeDesc') : t('setup.quickDesc')}
               </p>
             ) : null}
@@ -251,7 +251,7 @@ export function SetupPage() {
 
             {completed ? (
               <div className="space-y-4">
-                <p className="text-sm text-mist-300">{t('setup.readyDescUnlocked')}</p>
+                <p className="text-sm text-fg-secondary">{t('setup.readyDescUnlocked')}</p>
                 <Button size="lg" className="w-full" onClick={() => navigate('/')}>
                   {t('setup.openOverviewBtn')}
                   <ArrowRightIcon className="h-4 w-4" />
@@ -326,7 +326,7 @@ export function SetupPage() {
                     htmlFor="setup-email-prefix"
                     hint={t('setup.prefixEmailHint', { domain: cleanedDomain })}
                   >
-                    <div className="flex items-stretch overflow-hidden rounded-xl border border-white/10 bg-ink-950/70 focus-within:border-brass-300/60 focus-within:ring-2 focus-within:ring-brass-300/20">
+                    <div className="flex items-stretch overflow-hidden rounded-xl border border-edge bg-surface-sunken focus-within:border-brass-300/60 focus-within:ring-2 focus-within:ring-brass-300/20">
                       <input
                         id="setup-email-prefix"
                         type="text"
@@ -336,9 +336,9 @@ export function SetupPage() {
                         placeholder="admin"
                         autoFocus
                         required
-                        className="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 font-mono text-sm text-mist-100 placeholder:text-mist-600 focus:outline-none"
+                        className="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 font-mono text-sm text-fg-primary placeholder:text-fg-subtle focus:outline-none"
                       />
-                      <span className="flex items-center border-l border-white/10 bg-white/[0.03] px-3 font-mono text-xs text-mist-300">
+                      <span className="flex items-center border-l border-edge bg-surface-subtle px-3 font-mono text-xs text-fg-secondary">
                         @{cleanedDomain}
                       </span>
                     </div>
@@ -411,9 +411,9 @@ export function SetupPage() {
                 <DisclosureSection
                   open={advancedOpen}
                   onToggle={() => setAdvancedOpen((v) => !v)}
-                  className="rounded-xl border border-white/[0.06] bg-white/[0.015] px-3.5 py-2.5"
-                  buttonClassName="text-xs font-medium text-mist-300 hover:text-mist-100"
-                  chevronClassName="text-mist-500"
+                  className="rounded-xl border border-edge-subtle bg-surface-subtle px-3.5 py-2.5"
+                  buttonClassName="text-xs font-medium text-fg-secondary hover:text-fg-primary"
+                  chevronClassName="text-fg-subtle"
                   bodyClassName="space-y-4 pt-4"
                   header={<span>{t('setup.advancedToggle')}</span>}
                 >
@@ -492,7 +492,7 @@ export function SetupPage() {
                   {t('setup.launchBtn')}
                   <ArrowRightIcon className="h-4 w-4" />
                 </Button>
-                <p className="text-center text-[11px] text-mist-500">{t('setup.singleOwnerNote')}</p>
+                <p className="text-center text-[11px] text-fg-subtle">{t('setup.singleOwnerNote')}</p>
               </form>
               </div>
             )}
