@@ -1,11 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resolveSafeNextPath } from '@clavis/shared';
 import { ApiError, query, requestJson } from '../src/lib/api';
 import { gatewayApi } from '../src/lib/gateway-api';
-import {
-  parseRouteUrl,
-  resolveLegacyRouteRedirect,
-  resolveSafeNextPath,
-} from '../src/lib/router';
+import { parseRouteUrl, resolveLegacyRouteRedirect } from '../src/lib/router';
 import { resolveThemeMode } from '../src/lib/theme';
 import { registerBiometricPasskey } from '../src/lib/webauthn';
 

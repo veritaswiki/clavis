@@ -12,7 +12,6 @@ import { useSession } from '../lib/session';
 import { useToast } from '../lib/toast';
 import {
   BanIcon,
-  ChevronDownIcon,
   ChromeIcon,
   ClockIcon,
   KeyIcon,
@@ -27,7 +26,7 @@ import {
   Button,
   Callout,
   Card,
-  Disclosure,
+  DisclosureSection,
   EmptyState,
   PageHeader,
   ProgressBar,
@@ -283,85 +282,77 @@ export function PairPage() {
           </Card>
 
           <Card className="overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setInstallGuideOpen(!showInstallGuide)}
-              aria-expanded={showInstallGuide}
-              className="flex w-full items-center justify-between gap-3 px-6 py-4 text-left transition-colors hover:bg-white/[0.02]"
+            <DisclosureSection
+              open={showInstallGuide}
+              onToggle={() => setInstallGuideOpen(!showInstallGuide)}
+              buttonClassName="gap-3 px-6 py-4 hover:bg-white/[0.02]"
+              bodyClassName="border-t border-white/[0.06] px-6 py-5"
+              header={
+                <div>
+                  <h2 className="font-display text-xl text-mist-50">{t('pair.installTitle')}</h2>
+                  {!showInstallGuide ? (
+                    <p className="mt-0.5 text-xs text-mist-500">
+                      {t('pair.installCollapsedPrefix')}
+                      <code className="font-mono">apps/extension/dist</code>
+                      {t('pair.installCollapsedSuffix')}
+                    </p>
+                  ) : null}
+                </div>
+              }
             >
-              <div>
-                <h2 className="font-display text-xl text-mist-50">{t('pair.installTitle')}</h2>
-                {!showInstallGuide ? (
-                  <p className="mt-0.5 text-xs text-mist-500">
-                    {t('pair.installCollapsedPrefix')}
-                    <code className="font-mono">apps/extension/dist</code>
-                    {t('pair.installCollapsedSuffix')}
-                  </p>
-                ) : null}
-              </div>
-              <ChevronDownIcon
-                className={cn(
-                  'h-4 w-4 shrink-0 text-mist-400 transition-transform duration-200 ease-[var(--ease-apple)]',
-                  showInstallGuide && 'rotate-180',
-                )}
-              />
-            </button>
-            <Disclosure open={showInstallGuide}>
-              <div className="border-t border-white/[0.06] px-6 py-5">
-                <ol className="space-y-3 text-sm text-mist-300">
-                  {[
-                    {
-                      title: t('pair.step1Title'),
-                      body: (
+              <ol className="space-y-3 text-sm text-mist-300">
+                {[
+                  {
+                    title: t('pair.step1Title'),
+                    body: (
+                      <code className="rounded border border-white/10 bg-ink-950/60 px-1.5 py-0.5 font-mono text-[11px]">
+                        pnpm install &amp;&amp; pnpm build:extension
+                      </code>
+                    ),
+                  },
+                  {
+                    title: t('pair.step2Title'),
+                    body: (
+                      <span>
+                        {t('pair.step2Prefix')}
                         <code className="rounded border border-white/10 bg-ink-950/60 px-1.5 py-0.5 font-mono text-[11px]">
-                          pnpm install &amp;&amp; pnpm build:extension
+                          chrome://extensions
                         </code>
-                      ),
-                    },
-                    {
-                      title: t('pair.step2Title'),
-                      body: (
-                        <span>
-                          {t('pair.step2Prefix')}
-                          <code className="rounded border border-white/10 bg-ink-950/60 px-1.5 py-0.5 font-mono text-[11px]">
-                            chrome://extensions
-                          </code>
-                          {t('pair.step2Suffix')}
-                        </span>
-                      ),
-                    },
-                    {
-                      title: t('pair.step3Title'),
-                      body: (
-                        <span>
-                          {t('pair.step3Prefix')}
-                          <span className="text-mist-100">{t('pair.step3Action')}</span>
-                          {t('pair.step3Mid')}
-                          <code className="rounded border border-white/10 bg-ink-950/60 px-1.5 py-0.5 font-mono text-[11px]">
-                            apps/extension/dist
-                          </code>
-                          .
-                        </span>
-                      ),
-                    },
-                    {
-                      title: t('pair.step4Title'),
-                      body: t('pair.step4Body'),
-                    },
-                  ].map((step, index) => (
-                    <li key={step.title} className="flex gap-3">
-                      <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] font-mono text-[10px] text-brass-300">
-                        {index + 1}
+                        {t('pair.step2Suffix')}
                       </span>
-                      <div>
-                        <div className="text-mist-100">{step.title}</div>
-                        <div className="mt-1 text-xs leading-relaxed text-mist-500">{step.body}</div>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            </Disclosure>
+                    ),
+                  },
+                  {
+                    title: t('pair.step3Title'),
+                    body: (
+                      <span>
+                        {t('pair.step3Prefix')}
+                        <span className="text-mist-100">{t('pair.step3Action')}</span>
+                        {t('pair.step3Mid')}
+                        <code className="rounded border border-white/10 bg-ink-950/60 px-1.5 py-0.5 font-mono text-[11px]">
+                          apps/extension/dist
+                        </code>
+                        .
+                      </span>
+                    ),
+                  },
+                  {
+                    title: t('pair.step4Title'),
+                    body: t('pair.step4Body'),
+                  },
+                ].map((step, index) => (
+                  <li key={step.title} className="flex gap-3">
+                    <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] font-mono text-[10px] text-brass-300">
+                      {index + 1}
+                    </span>
+                    <div>
+                      <div className="text-mist-100">{step.title}</div>
+                      <div className="mt-1 text-xs leading-relaxed text-mist-500">{step.body}</div>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </DisclosureSection>
           </Card>
         </div>
 

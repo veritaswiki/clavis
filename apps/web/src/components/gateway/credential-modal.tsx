@@ -14,6 +14,7 @@ import {
   createDefaultCredentialPolicyState,
   credentialPolicyStateFromDto,
   formatAuthModeSummary,
+  formatPathPolicySummary,
   parsePathPatterns,
   shouldAutoExpandPolicySection,
   validateAndBuildCredentialPolicy,
@@ -22,9 +23,18 @@ import {
 import { gatewayApi } from '../../lib/gateway-api';
 import { useI18n } from '../../lib/i18n';
 import { useToast } from '../../lib/toast';
-import { ChevronDownIcon, SparkIcon } from '../icons';
+import { SparkIcon } from '../icons';
 import { Modal } from '../modal';
-import { Badge, Button, Disclosure, Field, Input, PasswordInput, Select, cn } from '../ui';
+import {
+  Badge,
+  Button,
+  DisclosureSection,
+  Field,
+  Input,
+  PasswordInput,
+  Select,
+  cn,
+} from '../ui';
 import { CredentialPolicyFields } from './credential-policy-fields';
 
 export function GatewayCredentialModal({
@@ -219,14 +229,8 @@ export function GatewayCredentialModal({
 
   const allowCount = parsePathPatterns(policy.allowedPathsText).valid.length;
   const denyCount = parsePathPatterns(policy.deniedPathsText).valid.length;
-  const pathSummary =
-    allowCount > 0 && denyCount > 0
-      ? ` · ${t('gwSvc.pathPolicyBoth', { allow: allowCount, deny: denyCount })}`
-      : allowCount > 0
-        ? ` · ${t('gwSvc.pathPolicyAllow', { allow: allowCount })}`
-        : denyCount > 0
-          ? ` · ${t('gwSvc.pathPolicyDeny', { deny: denyCount })}`
-          : '';
+  const pathPolicyLabel = formatPathPolicySummary(allowCount, denyCount, t);
+  const pathSummary = pathPolicyLabel ? ` · ${pathPolicyLabel}` : '';
 
   return (
     <Modal
@@ -239,8 +243,19 @@ export function GatewayCredentialModal({
       }
       description={editingCred ? t('gwCred.editDesc') : t('gwCred.addDesc')}
       width="max-w-2xl"
+      form={{ id: 'gateway-credential-form', onSubmit: handleSaveCredential }}
+      footer={
+        <>
+          <Button type="button" variant="ghost" onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
+          <Button type="submit" form="gateway-credential-form" loading={savingCred}>
+            {editingCred ? t('gwCred.saveChanges') : t('gwCred.storeCustody')}
+          </Button>
+        </>
+      }
     >
-      <form onSubmit={handleSaveCredential} className="space-y-4">
+      <div className="space-y-4">
         {!editingCred ? (
           <div>
             <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -328,13 +343,13 @@ export function GatewayCredentialModal({
           </Field>
         ) : null}
 
-        <div className="rounded-xl border border-white/[0.07] bg-white/[0.02]">
-          <button
-            type="button"
-            onClick={() => setShowAdvancedCred((v) => !v)}
-            aria-expanded={showAdvancedCred}
-            className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs text-mist-300 transition-colors hover:text-mist-50"
-          >
+        <DisclosureSection
+          open={showAdvancedCred}
+          onToggle={() => setShowAdvancedCred((v) => !v)}
+          className="rounded-xl border border-white/[0.07] bg-white/[0.02]"
+          buttonClassName="px-3.5 py-2.5 text-xs text-mist-300 hover:text-mist-50"
+          bodyClassName="space-y-3.5 border-t border-white/[0.06] px-3.5 py-3.5"
+          header={
             <div className="min-w-0">
               <span className="font-medium">{t('gwCred.routingToggle')}</span>
               <span className="ml-2 truncate font-mono text-[11px] text-mist-500">
@@ -342,76 +357,58 @@ export function GatewayCredentialModal({
                 {pathSummary} · group:{credGroup || 'default'}
               </span>
             </div>
-            <ChevronDownIcon
-              className={cn(
-                'h-4 w-4 shrink-0 text-mist-400 transition-transform duration-200 ease-[var(--ease-apple)]',
-                showAdvancedCred && 'rotate-180',
-              )}
-            />
-          </button>
-          <Disclosure open={showAdvancedCred}>
-            <div className="space-y-3.5 border-t border-white/[0.06] px-3.5 py-3.5">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label={t('gwCred.serviceField')}>
-                  <Input
-                    value={credService}
-                    onChange={(e) => setCredService(e.target.value)}
-                    disabled={Boolean(editingCred)}
-                  />
-                </Field>
-                <Field label={t('gwCred.groupField')}>
-                  <Input
-                    value={credGroup}
-                    onChange={(e) => setCredGroup(e.target.value)}
-                    placeholder="llm, infra, code"
-                  />
-                </Field>
-              </div>
+          }
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={t('gwCred.serviceField')}>
+              <Input
+                value={credService}
+                onChange={(e) => setCredService(e.target.value)}
+                disabled={Boolean(editingCred)}
+              />
+            </Field>
+            <Field label={t('gwCred.groupField')}>
+              <Input
+                value={credGroup}
+                onChange={(e) => setCredGroup(e.target.value)}
+                placeholder="llm, infra, code"
+              />
+            </Field>
+          </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label={t('gwCred.domainsField')} hint={t('gwCred.domainsHint')}>
-                  <Input
-                    value={credDomains}
-                    onChange={(e) => setCredDomains(e.target.value)}
-                    placeholder="api.openai.com, *.openai.com"
-                  />
-                </Field>
-                <Field label={t('gwCred.probeUrlField')}>
-                  <Input
-                    value={credProbeUrl}
-                    onChange={(e) => setCredProbeUrl(e.target.value)}
-                    placeholder="https://api.example.com/v1/health"
-                  />
-                </Field>
-              </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={t('gwCred.domainsField')} hint={t('gwCred.domainsHint')}>
+              <Input
+                value={credDomains}
+                onChange={(e) => setCredDomains(e.target.value)}
+                placeholder="api.openai.com, *.openai.com"
+              />
+            </Field>
+            <Field label={t('gwCred.probeUrlField')}>
+              <Input
+                value={credProbeUrl}
+                onChange={(e) => setCredProbeUrl(e.target.value)}
+                placeholder="https://api.example.com/v1/health"
+              />
+            </Field>
+          </div>
 
-              <CredentialPolicyFields value={policy} onChange={setPolicy} />
+          <CredentialPolicyFields value={policy} onChange={setPolicy} />
 
-              {credOwnerMode !== 'agent' && identities.length > 0 ? (
-                <Field label={t('gwCred.linkAliasField')}>
-                  <Select value={credIdentityId} onChange={(e) => setCredIdentityId(e.target.value)}>
-                    <option value="">{t('gwCred.noneOpt')}</option>
-                    {identities.map((id) => (
-                      <option key={id.id} value={id.id}>
-                        {id.site} ({id.alias})
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              ) : null}
-            </div>
-          </Disclosure>
-        </div>
-
-        <div className="flex justify-end gap-2 pt-2">
-          <Button type="button" variant="secondary" onClick={onClose}>
-            {t('common.cancel')}
-          </Button>
-          <Button type="submit" loading={savingCred}>
-            {editingCred ? t('gwCred.saveChanges') : t('gwCred.storeCustody')}
-          </Button>
-        </div>
-      </form>
+          {credOwnerMode !== 'agent' && identities.length > 0 ? (
+            <Field label={t('gwCred.linkAliasField')}>
+              <Select value={credIdentityId} onChange={(e) => setCredIdentityId(e.target.value)}>
+                <option value="">{t('gwCred.noneOpt')}</option>
+                {identities.map((id) => (
+                  <option key={id.id} value={id.id}>
+                    {id.site} ({id.alias})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : null}
+        </DisclosureSection>
+      </div>
     </Modal>
   );
 }

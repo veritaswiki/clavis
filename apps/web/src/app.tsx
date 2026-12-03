@@ -1,21 +1,16 @@
 import { Suspense, lazy, useEffect } from 'react';
+import { resolveSafeNextPath } from '@clavis/shared';
 import { I18nProvider, useI18n } from './lib/i18n';
 import { RealtimeProvider } from './lib/realtime';
-import {
-  RouterProvider,
-  resolveLegacyRouteRedirect,
-  resolveSafeNextPath,
-  useRouter,
-} from './lib/router';
+import { RouterProvider, resolveLegacyRouteRedirect, useRouter } from './lib/router';
 import { SessionProvider, useSession } from './lib/session';
 import { VaultProvider } from './lib/vault';
 import { ToastProvider } from './lib/toast';
 import { ThemeProvider } from './lib/theme';
 import { Shell } from './components/shell';
 import { ToastViewport } from './components/toast-viewport';
-import { LogoMark, ThemeControl, Wordmark } from './components/clavis-widgets';
-import { LanguageControl } from './components/language-control';
-import { Button, Skeleton } from './components/ui';
+import { LogoMark, Wordmark } from './components/clavis-widgets';
+import { Button, Skeleton, StandaloneLayout } from './components/ui';
 import { RefreshIcon } from './components/icons';
 
 const SetupPage = lazy(() => import('./pages/setup').then((m) => ({ default: m.SetupPage })));
@@ -193,11 +188,7 @@ function Splash() {
 function ErrorScreen({ message, onRetry }: { message: string; onRetry: () => void }) {
   const { t } = useI18n();
   return (
-    <div className="grain relative flex min-h-screen items-center justify-center px-4">
-      <div className="absolute right-4 top-4 flex items-center gap-2">
-        <LanguageControl />
-        <ThemeControl />
-      </div>
+    <StandaloneLayout>
       <div className="animate-rise w-full max-w-md rounded-2xl border border-white/10 bg-ink-900/80 p-7 text-center shadow-2xl backdrop-blur">
         <div className="flex justify-center">
           <Wordmark compact />
@@ -211,6 +202,6 @@ function ErrorScreen({ message, onRetry }: { message: string; onRetry: () => voi
           {t('app.tryAgain')}
         </Button>
       </div>
-    </div>
+    </StandaloneLayout>
   );
 }

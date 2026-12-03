@@ -10,6 +10,7 @@ import {
 import {
   DEFAULT_LOCALE,
   detectLocale,
+  getBrowserLocales,
   isSupportedLocale,
   type Locale,
   type TranslationParams,
@@ -17,28 +18,6 @@ import {
 import { translateWeb, type WebTranslationKey } from '../i18n/index';
 
 export const LOCALE_STORAGE_KEY = 'clavis-locale';
-
-let activeWebLocale: Locale = DEFAULT_LOCALE;
-
-export function getActiveWebLocale(): Locale {
-  return activeWebLocale;
-}
-
-export function setActiveWebLocale(locale: Locale): void {
-  activeWebLocale = locale;
-}
-
-export function getBrowserLocales(): string[] {
-  if (typeof navigator === 'undefined') return [];
-  const candidates: string[] = [];
-  if (Array.isArray(navigator.languages)) {
-    candidates.push(...navigator.languages);
-  }
-  if (navigator.language) {
-    candidates.push(navigator.language);
-  }
-  return candidates;
-}
 
 export function readStoredLocale(): Locale | null {
   try {
@@ -56,7 +35,6 @@ export function resolveInitialWebLocale(): Locale {
 }
 
 export function applyLocaleToDom(locale: Locale): void {
-  activeWebLocale = locale;
   if (typeof document !== 'undefined') {
     document.documentElement.lang = locale;
   }
@@ -83,11 +61,9 @@ export function I18nProvider({
   initialLocale?: Locale;
   children: ReactNode;
 }) {
-  const [locale, setLocaleState] = useState<Locale>(() => {
-    const resolved = initialLocale ?? resolveInitialWebLocale();
-    activeWebLocale = resolved;
-    return resolved;
-  });
+  const [locale, setLocaleState] = useState<Locale>(
+    () => initialLocale ?? resolveInitialWebLocale(),
+  );
 
   useEffect(() => {
     applyLocaleToDom(locale);
@@ -95,7 +71,6 @@ export function I18nProvider({
 
   const setLocale = useCallback((next: Locale) => {
     if (!isSupportedLocale(next)) return;
-    activeWebLocale = next;
     setLocaleState(next);
     try {
       window.localStorage.setItem(LOCALE_STORAGE_KEY, next);

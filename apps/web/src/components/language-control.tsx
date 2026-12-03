@@ -7,7 +7,7 @@ import {
 } from '@clavis/shared';
 import { useI18n } from '../lib/i18n';
 import { CheckIcon, ChevronDownIcon, GlobeIcon } from './icons';
-import { cn } from './ui';
+import { cn } from './ui/button';
 
 /**
  * Unobtrusive language switcher matching ThemeControl.

@@ -1,5 +1,5 @@
 import {
-  createTranslator,
+  translateCatalog,
   type Locale,
   type TranslationParams,
 } from '@clavis/shared';
@@ -64,5 +64,5 @@ export function translateWeb(
   key: WebTranslationKey,
   params?: TranslationParams,
 ): string {
-  return createTranslator(WEB_CATALOGS, locale)(key, params);
+  return translateCatalog(WEB_CATALOGS, locale, key, params);
 }

@@ -8,6 +8,7 @@ import {
 import { api } from '../lib/api';
 import { formatBytes, formatDateTime, truncate } from '../lib/format';
 import { useI18n } from '../lib/i18n';
+import { useCopyFeedback } from '../lib/use-copy-feedback';
 import {
   ArchiveIcon,
   ArrowUpRightIcon,
@@ -47,8 +48,6 @@ interface MailDetailPaneProps {
   images: boolean;
   loadingImages: boolean;
   onLoadImages: () => void;
-  copiedOtpId: string | null;
-  onQuickCopyOtp: (code: string, marker: string) => void;
   archiving: boolean;
   onToggleArchive: (archived: boolean) => void;
   onRequestDelete: () => void;
@@ -66,13 +65,12 @@ export function MailDetailPane({
   images,
   loadingImages,
   onLoadImages,
-  copiedOtpId,
-  onQuickCopyOtp,
   archiving,
   onToggleArchive,
   onRequestDelete,
 }: MailDetailPaneProps) {
   const { locale, t } = useI18n();
+  const { isCopied, copy } = useCopyFeedback(1500);
   const [previewAttachment, setPreviewAttachment] = useState<MailAttachmentDTO | null>(null);
   const isArchived = Boolean(detail?.archivedAt ?? selected?.archivedAt);
 
@@ -85,14 +83,10 @@ export function MailDetailPane({
     >
       {mobileView === 'detail' ? (
         <div className="flex items-center border-b border-white/[0.06] px-4 py-2.5 lg:hidden">
-          <button
-            type="button"
-            onClick={onBackToList}
-            className={buttonClass('ghost', 'sm', '-ml-1.5')}
-          >
+          <Button type="button" variant="ghost" size="sm" className="-ml-1.5" onClick={onBackToList}>
             <ChevronLeftIcon className="h-4 w-4" />
             {t('mail.backToInbox')}
-          </button>
+          </Button>
         </div>
       ) : null}
       {!selected ? (
@@ -195,7 +189,13 @@ export function MailDetailPane({
             {detail.otp ? (
               <button
                 type="button"
-                onClick={() => onQuickCopyOtp(detail.otp!.code, `detail-${detail.id}`)}
+                onClick={() =>
+                  void copy(detail.otp!.code, {
+                    key: `detail-${detail.id}`,
+                    sensitive: true,
+                    toastMessage: t('mail.toastOtpCopied'),
+                  })
+                }
                 className="interactive-lift w-full rounded-xl border border-brass-300/25 bg-brass-300/[0.06] p-4 text-left hover:border-brass-300/45"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -211,7 +211,7 @@ export function MailDetailPane({
                     </div>
                   </div>
                   <span className={buttonClass('secondary', 'sm')}>
-                    {copiedOtpId === `detail-${detail.id}` ? (
+                    {isCopied(`detail-${detail.id}`) ? (
                       <>
                         <CheckIcon className="animate-check-draw h-3.5 w-3.5 text-mint-400" />
                         {t('common.copied')}
@@ -357,7 +357,7 @@ export function MailDetailPane({
                       type="button"
                       onClick={onLoadImages}
                       disabled={loadingImages}
-                      className="inline-flex items-center gap-1 text-[11px] text-[#55534e] underline decoration-black/20 underline-offset-2 transition hover:text-black disabled:opacity-50"
+                      className="inline-flex items-center gap-1 text-[11px] text-[#55534e] underline decoration-black/20 underline-offset-2 transition-colors hover:text-black disabled:opacity-50"
                     >
                       <EyeIcon className="h-3.5 w-3.5" />
                       {loadingImages ? t('mail.loadingImages') : t('mail.loadRemoteImages')}

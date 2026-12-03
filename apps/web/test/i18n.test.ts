@@ -11,11 +11,13 @@ import {
 } from '@clavis/shared';
 import { WEB_CATALOGS, translateWeb, type WebTranslationKey } from '../src/i18n';
 import { WEB_COMMON_EN } from '../src/i18n/locales/en/common';
+import { WEB_GATEWAY_EN } from '../src/i18n/locales/en/gateway';
+import { WEB_VAULT_EN } from '../src/i18n/locales/en/vault';
+import { WEB_WORKSPACE_EN } from '../src/i18n/locales/en/workspace';
 import {
   I18nProvider,
   LOCALE_STORAGE_KEY,
   applyLocaleToDom,
-  getActiveWebLocale,
   resolveInitialWebLocale,
   useI18n,
 } from '../src/lib/i18n';
@@ -114,7 +116,7 @@ describe('web i18n catalog parity', () => {
     }
   });
 
-  it('keeps common.ts free of dead/orphan keys', () => {
+  it('keeps all 4 web locale namespaces (common, workspace, vault, gateway) free of dead/orphan keys', () => {
     const srcRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
     const sourceFiles: string[] = [];
     const walk = (dir: string) => {
@@ -130,9 +132,16 @@ describe('web i18n catalog parity', () => {
     };
     walk(srcRoot);
     const corpus = sourceFiles.map((f) => readFileSync(f, 'utf8')).join('\n');
-    const commonKeys = Object.keys(WEB_COMMON_EN);
-    const orphanKeys = commonKeys.filter((key) => !corpus.includes(key));
-    expect(orphanKeys).toEqual([]);
+    const namespaces = {
+      common: WEB_COMMON_EN,
+      workspace: WEB_WORKSPACE_EN,
+      vault: WEB_VAULT_EN,
+      gateway: WEB_GATEWAY_EN,
+    } as const;
+    for (const [ns, catalog] of Object.entries(namespaces)) {
+      const orphanKeys = Object.keys(catalog).filter((key) => !corpus.includes(key));
+      expect(orphanKeys, `orphan keys in ${ns}.ts`).toEqual([]);
+    }
   });
 });
 
@@ -157,11 +166,10 @@ describe('web locale resolution, persistence, and provider rendering', () => {
     expect(resolveInitialWebLocale()).toBe('ja');
   });
 
-  it('applies active locale to documentElement.lang and module state', () => {
+  it('applies active locale to documentElement.lang', () => {
     const { docEl } = stubBrowserEnv({ stored: null, languages: ['en-US'] });
     applyLocaleToDom('zh-CN');
     expect(docEl.lang).toBe('zh-CN');
-    expect(getActiveWebLocale()).toBe('zh-CN');
   });
 
   it('renders I18nProvider + LanguageControl in every supported locale', () => {

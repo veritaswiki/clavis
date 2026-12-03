@@ -30,88 +30,24 @@ import { Badge, Button, Callout, Card, Input, Skeleton } from './ui';
 type TranslateFn = (key: WebTranslationKey) => string;
 
 export interface CustomDomainCopy {
-  title: string;
-  description: string;
   badgeActive: string;
   badgePending: string;
   badgeWorkersDev: string;
   badgeUnconfigured: string;
-  currentOriginLabel: string;
-  boundOriginLabel: string;
-  openBoundOrigin: string;
-  sourceEnv: string;
-  sourceSettings: string;
   inputPlaceholder: string;
-  inputAriaLabel: string;
-  verifyButton: string;
-  saveButton: string;
-  clearButton: string;
-  deploySnippetTitle: string;
-  deploySnippetHint: string;
-  copyDeployLabel: string;
-  copyDeployToast: string;
-  verifiedTitle: string;
-  verifiedBody: string;
-  dnsOnlyTitle: string;
-  dnsMissingTitle: string;
-  passkeyNote: string;
-  envStillSetNote: string;
-  mailReadyLink: string;
-  mailPendingLink: string;
-  mailUnsetLink: string;
-  clearModalTitle: string;
-  clearModalDescription: string;
-  clearModalConfirm: string;
-  toastSaved: string;
-  toastCleared: string;
-  toastVerifiedOk: string;
-  toastVerifiedPending: string;
-  notConfigured: string;
 }
 
 export function getCustomDomainCopy(t: TranslateFn): CustomDomainCopy {
   return {
-    title: t('customDomain.title'),
-    description: t('customDomain.description'),
     badgeActive: t('customDomain.badgeActive'),
     badgePending: t('customDomain.badgePending'),
     badgeWorkersDev: t('customDomain.badgeWorkersDev'),
     badgeUnconfigured: t('customDomain.badgeUnconfigured'),
-    currentOriginLabel: t('customDomain.currentOriginLabel'),
-    boundOriginLabel: t('customDomain.boundOriginLabel'),
-    openBoundOrigin: t('customDomain.openBoundOrigin'),
-    sourceEnv: t('customDomain.sourceEnv'),
-    sourceSettings: t('customDomain.sourceSettings'),
     inputPlaceholder: t('customDomain.inputPlaceholder'),
-    inputAriaLabel: t('customDomain.inputAriaLabel'),
-    verifyButton: t('customDomain.verifyButton'),
-    saveButton: t('customDomain.saveButton'),
-    clearButton: t('customDomain.clearButton'),
-    deploySnippetTitle: t('customDomain.deploySnippetTitle'),
-    deploySnippetHint: t('customDomain.deploySnippetHint'),
-    copyDeployLabel: t('customDomain.copyDeployLabel'),
-    copyDeployToast: t('customDomain.copyDeployToast'),
-    verifiedTitle: t('customDomain.verifiedTitle'),
-    verifiedBody: t('customDomain.verifiedBody'),
-    dnsOnlyTitle: t('customDomain.dnsOnlyTitle'),
-    dnsMissingTitle: t('customDomain.dnsMissingTitle'),
-    passkeyNote: t('customDomain.passkeyNote'),
-    envStillSetNote: t('customDomain.envStillSetNote'),
-    mailReadyLink: t('customDomain.mailReadyLink'),
-    mailPendingLink: t('customDomain.mailPendingLink'),
-    mailUnsetLink: t('customDomain.mailUnsetLink'),
-    clearModalTitle: t('customDomain.clearModalTitle'),
-    clearModalDescription: t('customDomain.clearModalDescription'),
-    clearModalConfirm: t('customDomain.clearModalConfirm'),
-    toastSaved: t('customDomain.toastSaved'),
-    toastCleared: t('customDomain.toastCleared'),
-    toastVerifiedOk: t('customDomain.toastVerifiedOk'),
-    toastVerifiedPending: t('customDomain.toastVerifiedPending'),
-    notConfigured: t('settings.notConfigured'),
   };
 }
 
-/** Default English copy derived from the canonical web i18n catalog. */
+/** Default English view-state labels derived from the canonical web i18n catalog. */
 export const CUSTOM_DOMAIN_COPY: CustomDomainCopy = getCustomDomainCopy((key) =>
   translateWeb('en', key),
 );
@@ -183,7 +119,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
   const { t } = useI18n();
   const { refresh } = useSession();
   const toast = useToast();
-  const copy = useMemo(() => getCustomDomainCopy(t), [t]);
+  const viewCopy = useMemo(() => getCustomDomainCopy(t), [t]);
   const [settings, setSettings] = useState<CustomDomainSettingsDTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState('');
@@ -210,8 +146,8 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
   }, [load]);
 
   const view = useMemo(
-    () => deriveCustomDomainViewState(settings, draft, copy),
-    [settings, draft, copy],
+    () => deriveCustomDomainViewState(settings, draft, viewCopy),
+    [settings, draft, viewCopy],
   );
 
   const handleSave = async (event: FormEvent) => {
@@ -226,7 +162,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
       setVerification(null);
       await refresh();
       onAuditChange();
-      toast.push(copy.toastSaved, 'success');
+      toast.push(t('customDomain.toastSaved'), 'success');
     } catch (error) {
       toast.push(errorMessage(error), 'error');
     } finally {
@@ -246,7 +182,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
       setVerification(result.verification);
       const live = Boolean(result.verification.resolves && result.verification.clavisDetected);
       toast.push(
-        live ? copy.toastVerifiedOk : copy.toastVerifiedPending,
+        live ? t('customDomain.toastVerifiedOk') : t('customDomain.toastVerifiedPending'),
         live ? 'success' : 'error',
       );
     } catch (error) {
@@ -266,7 +202,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
       setClearModalOpen(false);
       await refresh();
       onAuditChange();
-      toast.push(copy.toastCleared, 'success');
+      toast.push(t('customDomain.toastCleared'), 'success');
     } catch (error) {
       toast.push(errorMessage(error), 'error');
     } finally {
@@ -282,7 +218,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <LinkIcon className="h-4 w-4 text-brass-300" />
-            <h2 className="font-display text-xl text-mist-50">{copy.title}</h2>
+            <h2 className="font-display text-xl text-mist-50">{t('customDomain.title')}</h2>
           </div>
           {loading ? (
             <Skeleton className="h-6 w-28 rounded-full" />
@@ -301,7 +237,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
         </div>
 
         <p className="mt-1 text-xs leading-relaxed text-mist-500">
-          {copy.description}
+          {t('customDomain.description')}
         </p>
 
         {loading ? (
@@ -314,7 +250,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
             <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
               <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-2.5">
                 <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-mist-500">
-                  {copy.currentOriginLabel}
+                  {t('customDomain.currentOriginLabel')}
                 </div>
                 <div className="mt-1 truncate font-mono text-xs text-mist-200" title={settings?.currentOrigin}>
                   {settings?.currentOrigin ?? window.location.origin}
@@ -323,11 +259,13 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
               <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-mist-500">
-                    {copy.boundOriginLabel}
+                    {t('customDomain.boundOriginLabel')}
                   </span>
                   {settings?.source ? (
                     <span className="text-[10px] text-mist-500">
-                      {settings.source === 'env' ? copy.sourceEnv : copy.sourceSettings}
+                      {settings.source === 'env'
+                        ? t('customDomain.sourceEnv')
+                        : t('customDomain.sourceSettings')}
                     </span>
                   ) : null}
                 </div>
@@ -340,7 +278,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
                     }
                     title={settings?.customOrigin ?? undefined}
                   >
-                    {settings?.customOrigin ?? copy.notConfigured}
+                    {settings?.customOrigin ?? t('settings.notConfigured')}
                   </span>
                   {settings?.customOrigin && (settings.activeOnCurrentHost || verificationLive) ? (
                     <a
@@ -349,7 +287,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
                       rel="noreferrer"
                       className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-brass-300 hover:text-brass-200"
                     >
-                      {copy.openBoundOrigin}
+                      {t('customDomain.openBoundOrigin')}
                       <ArrowUpRightIcon className="h-3 w-3" />
                     </a>
                   ) : null}
@@ -361,8 +299,8 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
               <Input
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
-                placeholder={copy.inputPlaceholder}
-                aria-label={copy.inputAriaLabel}
+                placeholder={t('customDomain.inputPlaceholder')}
+                aria-label={t('customDomain.inputAriaLabel')}
                 className="min-w-0 flex-1 font-mono"
               />
               <div className="flex shrink-0 items-center gap-2">
@@ -373,10 +311,10 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
                   loading={verifying}
                   disabled={!view.canVerify || saving}
                 >
-                  {copy.verifyButton}
+                  {t('customDomain.verifyButton')}
                 </Button>
                 <Button type="submit" loading={saving} disabled={!view.canSave || verifying}>
-                  {copy.saveButton}
+                  {t('customDomain.saveButton')}
                 </Button>
                 {settings?.customDomain ? (
                   <Button
@@ -386,7 +324,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
                     disabled={saving || verifying}
                     className="text-mist-400 hover:bg-coral-500/10 hover:text-coral-300"
                   >
-                    {copy.clearButton}
+                    {t('customDomain.clearButton')}
                   </Button>
                 ) : null}
               </div>
@@ -404,15 +342,15 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
                   tone={verificationLive ? 'success' : 'warning'}
                   title={
                     verificationLive
-                      ? copy.verifiedTitle
+                      ? t('customDomain.verifiedTitle')
                       : verification.resolves
-                        ? copy.dnsOnlyTitle
-                        : copy.dnsMissingTitle
+                        ? t('customDomain.dnsOnlyTitle')
+                        : t('customDomain.dnsMissingTitle')
                   }
                 >
                   {verificationLive
-                    ? copy.verifiedBody
-                    : verification.error ?? copy.dnsMissingTitle}
+                    ? t('customDomain.verifiedBody')
+                    : verification.error ?? t('customDomain.dnsMissingTitle')}
                   {verification.records.length > 0 ? (
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {verification.records.map((record) => (
@@ -445,7 +383,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-medium text-mist-200">
                   <SparkIcon className="h-3.5 w-3.5 text-brass-300" />
-                  {copy.deploySnippetTitle}
+                  {t('customDomain.deploySnippetTitle')}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <a
@@ -459,8 +397,8 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
                   </a>
                   <CopyButton
                     value={view.deployCommand}
-                    label={copy.copyDeployLabel}
-                    toastLabel={copy.copyDeployToast}
+                    label={t('customDomain.copyDeployLabel')}
+                    toastLabel={t('customDomain.copyDeployToast')}
                   />
                 </div>
               </div>
@@ -468,7 +406,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
                 <code>{view.deployCommand}</code>
               </pre>
               <p className="mt-2 text-[11px] leading-relaxed text-mist-500">
-                {copy.deploySnippetHint}
+                {t('customDomain.deploySnippetHint')}
               </p>
             </div>
 
@@ -476,7 +414,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
               <div className="mt-3 flex items-start gap-2 text-[11px] leading-relaxed text-amber-300/90">
                 <ClockIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span>
-                  {copy.envStillSetNote} ({settings.envDomain})
+                  {t('customDomain.envStillSetNote')} ({settings.envDomain})
                 </span>
               </div>
             ) : null}
@@ -484,7 +422,7 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
             {settings?.customDomain ? (
               <div className="mt-3 flex items-start gap-2 text-[11px] leading-relaxed text-mist-500">
                 <ShieldIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brass-300" />
-                <span>{copy.passkeyNote}</span>
+                <span>{t('customDomain.passkeyNote')}</span>
               </div>
             ) : null}
 
@@ -494,14 +432,14 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
                 {settings?.mailDomain ? (
                   settings.mailDomainMxOk ? (
                     <>
-                      {copy.mailReadyLink}{' '}
+                      {t('customDomain.mailReadyLink')}{' '}
                       <code className="font-mono text-mist-300">{settings.mailDomain}</code>
                     </>
                   ) : (
-                    copy.mailPendingLink
+                    t('customDomain.mailPendingLink')
                   )
                 ) : (
-                  copy.mailUnsetLink
+                  t('customDomain.mailUnsetLink')
                 )}
               </span>
             </div>
@@ -513,9 +451,9 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
         open={clearModalOpen}
         onClose={() => setClearModalOpen(false)}
         onConfirm={handleClear}
-        title={copy.clearModalTitle}
-        description={copy.clearModalDescription}
-        confirmLabel={copy.clearModalConfirm}
+        title={t('customDomain.clearModalTitle')}
+        description={t('customDomain.clearModalDescription')}
+        confirmLabel={t('customDomain.clearModalConfirm')}
         loading={clearing}
       />
     </>

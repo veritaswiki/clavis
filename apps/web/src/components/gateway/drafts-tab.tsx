@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   errorMessage,
+  isOutboundMailCredential,
   type AgentConnectionDTO,
   type IdentityDTO,
   type MailDraftDTO,
@@ -34,19 +35,6 @@ import {
   buttonClass,
   cn,
 } from '../ui';
-
-const OUTBOUND_PROVIDER_HOSTS = new Set([
-  'api.resend.com',
-  'api.postmarkapp.com',
-  'api.sendgrid.com',
-]);
-
-function isOutboundMailCredential(cred: ServiceCredentialDTO): boolean {
-  if (cred.status !== 'active') return false;
-  const svc = cred.service.toLowerCase();
-  if (svc.includes('resend') || svc.includes('postmark') || svc.includes('sendgrid')) return true;
-  return cred.allowedDomains.some((d) => OUTBOUND_PROVIDER_HOSTS.has(d.toLowerCase()));
-}
 
 interface GatewayDraftsTabProps {
   identities: IdentityDTO[];
@@ -376,8 +364,19 @@ export function GatewayDraftsTab({
         open={editorOpen}
         onClose={() => setEditorOpen(false)}
         title={editing ? t('gwDraft.editModalTitle') : t('gwDraft.createModalTitle')}
+        form={{ id: 'draft-editor-form', onSubmit: saveDraft }}
+        footer={
+          <>
+            <Button type="button" variant="ghost" onClick={() => setEditorOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" form="draft-editor-form" loading={saving}>
+              {t('common.save')}
+            </Button>
+          </>
+        }
       >
-        <form className="space-y-4" onSubmit={saveDraft}>
+        <div className="space-y-4">
           <Field label={t('gwDraft.fromField')} htmlFor="draft-identity">
             <Select
               id="draft-identity"
@@ -420,15 +419,7 @@ export function GatewayDraftsTab({
               placeholder={t('gwDraft.bodyPlaceholder')}
             />
           </Field>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="secondary" onClick={() => setEditorOpen(false)}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" loading={saving}>
-              {t('common.save')}
-            </Button>
-          </div>
-        </form>
+        </div>
       </Modal>
 
       <ConfirmModal

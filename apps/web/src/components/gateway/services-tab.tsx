@@ -1,14 +1,15 @@
-import { useCallback, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import { errorMessage, type IdentityDTO, type ServiceCredentialDTO } from '@clavis/shared';
-import { isEdgeSigningMode } from '../../lib/credential-policy';
+import { formatPathPolicySummary, isEdgeSigningMode } from '../../lib/credential-policy';
 import { formatRelative as relativeTime } from '../../lib/format';
 import { gatewayApi } from '../../lib/gateway-api';
 import { useI18n } from '../../lib/i18n';
 import { useToast } from '../../lib/toast';
+import { useOptimisticToggle } from '../../lib/use-optimistic-toggle';
 import { StatusPill } from '../clavis-widgets';
 import { BoltIcon, DownloadIcon, KeyIcon, PlusIcon, ShieldIcon, TrashIcon } from '../icons';
 import { ConfirmModal } from '../modal';
-import { Badge, Button, Card, EmptyState } from '../ui';
+import { Badge, Button, Card, EmptyState, KeyValueRow } from '../ui';
 import { VarlockSchemaModal } from './varlock-schema-modal';
 
 const SIGN_BADGE_KEYS = {
@@ -39,27 +40,36 @@ export function GatewayServicesTab({
   const { locale, t } = useI18n();
   const toast = useToast();
   const [probingId, setProbingId] = useState<string | null>(null);
-  const [busyCredIds, setBusyCredIds] = useState<Set<string>>(() => new Set());
   const [deleteTarget, setDeleteTarget] = useState<ServiceCredentialDTO | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [varlockOpen, setVarlockOpen] = useState(false);
-
-  const credentialsRef = useRef<ServiceCredentialDTO[]>(credentials);
-  credentialsRef.current = credentials;
 
   const identityById = useMemo(
     () => new Map(identities.map((i) => [i.id, i])),
     [identities],
   );
 
-  const setCredBusy = useCallback((id: string, busy: boolean) => {
-    setBusyCredIds((curr) => {
-      const next = new Set(curr);
-      if (busy) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  }, []);
+  const { busyIds: busyCredIds, applyToggle: applyCredStatus } = useOptimisticToggle<
+    ServiceCredentialDTO,
+    'active' | 'paused'
+  >({
+    items: credentials,
+    setItems: onCredentialsChange,
+    getValue: (c) => (c.status === 'paused' ? 'paused' : 'active'),
+    canUndo: (prev) => prev === 'active' || prev === 'paused',
+    patchOptimistic: (c, next) => ({ ...c, status: next }),
+    persist: (id, next) => gatewayApi.updateCredential(id, { status: next }),
+    getSuccessToast: (updated, next) => ({
+      message:
+        next === 'paused'
+          ? t('gwSvc.toastPaused', { label: updated.label })
+          : t('gwSvc.toastResumed', { label: updated.label }),
+      tone: 'success',
+    }),
+    getErrorMessage: (err) => errorMessage(err, t('gwSvc.errUpdateStatus')),
+    undoLabel: t('common.undo'),
+    onErrorRefresh: onRefreshServices,
+  });
 
   const handleProbeCredential = async (cred: ServiceCredentialDTO) => {
     setProbingId(cred.id);
@@ -84,48 +94,6 @@ export function GatewayServicesTab({
       setProbingId(null);
     }
   };
-
-  const applyCredStatus = useCallback(
-    async (
-      credId: string,
-      next: 'active' | 'paused',
-      offerUndo: boolean,
-      expectedStatus?: string,
-    ) => {
-      const live = credentialsRef.current.find((c) => c.id === credId);
-      if (!live) return;
-      if (expectedStatus && live.status !== expectedStatus) return;
-      const prev = live.status;
-      setCredBusy(credId, true);
-      onCredentialsChange((list) =>
-        list.map((c) => (c.id === credId ? { ...c, status: next } : c)),
-      );
-      try {
-        const updated = await gatewayApi.updateCredential(credId, { status: next });
-        onCredentialsChange((list) => list.map((c) => (c.id === updated.id ? updated : c)));
-        toast.push(
-          next === 'paused'
-            ? t('gwSvc.toastPaused', { label: updated.label })
-            : t('gwSvc.toastResumed', { label: updated.label }),
-          'success',
-          offerUndo && (prev === 'active' || prev === 'paused')
-            ? {
-                action: {
-                  label: t('common.undo'),
-                  onClick: () => void applyCredStatus(updated.id, prev, false, next),
-                },
-              }
-            : undefined,
-        );
-      } catch (err) {
-        toast.push(errorMessage(err, t('gwSvc.errUpdateStatus')), 'error');
-        await onRefreshServices();
-      } finally {
-        setCredBusy(credId, false);
-      }
-    },
-    [onCredentialsChange, onRefreshServices, setCredBusy, t, toast],
-  );
 
   const confirmDelete = async () => {
     if (!deleteTarget) return;
@@ -171,14 +139,8 @@ export function GatewayServicesTab({
                 const linkedIdentity = cred.identityId ? identityById.get(cred.identityId) : null;
                 const allowCount = cred.allowedPaths?.length ?? 0;
                 const denyCount = cred.deniedPaths?.length ?? 0;
-                const hasPathPolicy = allowCount > 0 || denyCount > 0;
-                const pathPolicyLabel =
-                  allowCount > 0 && denyCount > 0
-                    ? t('gwSvc.pathPolicyBoth', { allow: allowCount, deny: denyCount })
-                    : allowCount > 0
-                      ? t('gwSvc.pathPolicyAllow', { allow: allowCount })
-                      : t('gwSvc.pathPolicyDeny', { deny: denyCount });
-                const pathPolicyTitle = hasPathPolicy
+                const pathPolicyLabel = formatPathPolicySummary(allowCount, denyCount, t);
+                const pathPolicyTitle = pathPolicyLabel
                   ? t('gwSvc.pathPolicyTitle', {
                       allow:
                         allowCount > 0
@@ -221,7 +183,7 @@ export function GatewayServicesTab({
                                   ? t('gwSvc.ownerHuman')
                                   : t('gwSvc.ownerAgent')}
                             </Badge>
-                            {hasPathPolicy ? (
+                            {pathPolicyLabel ? (
                               <span title={pathPolicyTitle}>
                                 <Badge tone="amber">{pathPolicyLabel}</Badge>
                               </span>
@@ -239,30 +201,33 @@ export function GatewayServicesTab({
                       </div>
 
                     <div className="mt-4 space-y-2 rounded-xl border border-white/[0.06] bg-ink-925/60 p-3 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-mist-500">{t('gwSvc.keyFingerprint')}</span>
-                        <code className="font-mono text-mist-200">{cred.secretFingerprint}</code>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-mist-500">{t('gwSvc.allowedUpstream')}</span>
-                        <span className="truncate font-mono text-mist-300">
-                          {cred.allowedDomains.join(', ')}
-                        </span>
-                      </div>
+                      <KeyValueRow
+                        label={t('gwSvc.keyFingerprint')}
+                        value={cred.secretFingerprint}
+                        mono
+                        valueClassName="text-xs text-mist-200"
+                      />
+                      <KeyValueRow
+                        label={t('gwSvc.allowedUpstream')}
+                        value={cred.allowedDomains.join(', ')}
+                        mono
+                        valueClassName="text-xs text-mist-300"
+                      />
                       {linkedIdentity ? (
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-mist-500">{t('gwSvc.humanLoginAlias')}</span>
-                          <span className="truncate font-mono text-mint-300">
-                            {linkedIdentity.alias}
-                          </span>
-                        </div>
+                        <KeyValueRow
+                          label={t('gwSvc.humanLoginAlias')}
+                          value={linkedIdentity.alias}
+                          mono
+                          valueClassName="text-xs text-mint-300"
+                        />
                       ) : null}
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-mist-500">{t('gwSvc.lastUsed')}</span>
-                        <span className="text-mist-400">
-                          {cred.lastUsedAt ? relativeTime(cred.lastUsedAt, locale) : t('gwSvc.never')}
-                        </span>
-                      </div>
+                      <KeyValueRow
+                        label={t('gwSvc.lastUsed')}
+                        value={
+                          cred.lastUsedAt ? relativeTime(cred.lastUsedAt, locale) : t('gwSvc.never')
+                        }
+                        valueClassName="text-mist-400"
+                      />
                     </div>
                   </div>
 

@@ -8,38 +8,29 @@ import {
   type RealtimeEvent,
 } from '@clavis/shared';
 import { api } from '../lib/api';
-import { copyText, formatRelative, scheduleClipboardClear } from '../lib/format';
 import { useI18n } from '../lib/i18n';
 import { useRealtime } from '../lib/realtime';
 import { Link, useRouter } from '../lib/router';
 import { useToast } from '../lib/toast';
-import {
-  CheckIcon,
-  CopyIcon,
-  LinkIcon,
-  MailIcon,
-  PaperclipIcon,
-  RefreshIcon,
-  ShieldIcon,
-} from '../components/icons';
+import { useCopyFeedback } from '../lib/use-copy-feedback';
+import { MailIcon, RefreshIcon, ShieldIcon } from '../components/icons';
 import { MailDetailPane, type MailBody } from '../components/mail-detail-pane';
+import { MailListPane } from '../components/mail-list-pane';
 import { ConfirmModal } from '../components/modal';
-import { CopyButton, StatusPill, TrustBadge } from '../components/clavis-widgets';
+import { CopyButton, StatusPill } from '../components/clavis-widgets';
 import {
   Badge,
   Button,
-  Card,
   EmptyState,
   PageHeader,
   SegmentedControl,
   Select,
-  Skeleton,
   buttonClass,
   cn,
 } from '../components/ui';
 
 export function MailPage() {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const toast = useToast();
   const { searchParams, navigate } = useRouter();
   const queryIdentityId = searchParams.get('identity') ?? '';
@@ -57,7 +48,6 @@ export function MailPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [images, setImages] = useState(false);
   const [loadingImages, setLoadingImages] = useState(false);
-  const [copiedOtpId, setCopiedOtpId] = useState<string | null>(null);
   const [mobileView, setMobileView] = useState<'list' | 'detail'>('list');
   const [view, setView] = useState<MailView>('inbox');
   const [archiving, setArchiving] = useState(false);
@@ -66,7 +56,7 @@ export function MailPage() {
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selected?.id ?? null;
   const openSeqRef = useRef(0);
-  const otpCopyTimerRef = useRef<number | null>(null);
+  const { copiedKey: copiedOtpId, copy: copyOtp } = useCopyFeedback(1500);
 
   const selectIdentity = useCallback(
     (nextId: string) => {
@@ -84,12 +74,6 @@ export function MailPage() {
       setIdentityId(queryIdentityId);
     }
   }, [queryIdentityId]);
-
-  useEffect(() => {
-    return () => {
-      if (otpCopyTimerRef.current !== null) window.clearTimeout(otpCopyTimerRef.current);
-    };
-  }, []);
 
   const identity = useMemo(
     () => identities.find((item) => item.id === identityId) ?? null,
@@ -365,21 +349,16 @@ export function MailPage() {
     }
   };
 
-  const quickCopyOtp = async (code: string, key: string) => {
-    try {
-      await copyText(code);
-      scheduleClipboardClear();
-      setCopiedOtpId(key);
-      toast.push(t('mail.toastOtpCopied'), 'success');
-      if (otpCopyTimerRef.current !== null) window.clearTimeout(otpCopyTimerRef.current);
-      otpCopyTimerRef.current = window.setTimeout(() => {
-        setCopiedOtpId((curr) => (curr === key ? null : curr));
-        otpCopyTimerRef.current = null;
-      }, 1500);
-    } catch {
-      toast.push(t('common.clipboardError'), 'error');
-    }
-  };
+  const quickCopyOtp = useCallback(
+    (code: string, key: string) => {
+      void copyOtp(code, {
+        key,
+        sensitive: true,
+        toastMessage: t('mail.toastOtpCopied'),
+      });
+    },
+    [copyOtp, t],
+  );
 
   if (identities.length === 0 && !loading) {
     return (
@@ -463,129 +442,18 @@ export function MailPage() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[360px_minmax(0,1fr)]">
-        <Card
-          className={cn(
-            'overflow-hidden',
-            mobileView === 'detail' ? 'hidden lg:block' : 'animate-slide-in-left lg:animate-none',
-          )}
-        >
-          <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
-            <span className="text-xs font-medium text-mist-200">{t('mail.inboxHeading')}</span>
-            <span className="text-[10px] uppercase tracking-wide text-mist-500 tabular-nums">
-              {t('mail.loadedCount', { count: messages.length })}
-            </span>
-          </div>
-          <div className="max-h-[640px] overflow-y-auto scrollbar-thin">
-            {loading ? (
-              <div className="space-y-2 p-3">
-                {[0, 1, 2, 3].map((item) => (
-                  <Skeleton key={item} className="h-20 w-full" />
-                ))}
-              </div>
-            ) : messages.length === 0 ? (
-              <div className="p-4">
-                <EmptyState
-                  icon={<MailIcon className="h-5 w-5" />}
-                  title={t('mail.inboxZeroTitle')}
-                  description={t('mail.inboxZeroDesc')}
-                  className="border-0 bg-transparent px-2 py-10"
-                />
-              </div>
-            ) : (
-              <>
-                {messages.map((message) => {
-                  const isSelected = selected?.id === message.id;
-                  const otpCopiedHere = copiedOtpId === `row-${message.id}`;
-                  return (
-                    <div
-                      key={message.id}
-                      className={cn(
-                        'border-b border-white/[0.04] px-4 py-3 text-left transition-[background-color,box-shadow] duration-150 ease-[var(--ease-apple)] last:border-0',
-                        isSelected
-                          ? 'bg-brass-300/[0.08] shadow-[inset_2px_0_0_var(--color-brass-300)]'
-                          : 'hover:bg-white/[0.035]',
-                      )}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => void openMessage(message, identityId, true)}
-                        className="block w-full rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brass-300/60"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span
-                              className={cn(
-                                'h-1.5 w-1.5 shrink-0 rounded-full bg-brass-300 transition-[transform,opacity] duration-200 ease-[var(--ease-apple)]',
-                                message.readAt ? 'scale-0 opacity-0' : 'scale-100 opacity-100',
-                              )}
-                              aria-hidden="true"
-                            />
-                            <span
-                              className={cn(
-                                'truncate text-xs',
-                                message.readAt ? 'font-normal text-mist-300' : 'font-semibold text-mist-50',
-                              )}
-                            >
-                              {message.from.name || message.from.address}
-                            </span>
-                          </div>
-                          <span className="shrink-0 text-[10px] text-mist-500">
-                            {formatRelative(message.receivedAt, locale)}
-                          </span>
-                        </div>
-                        <div className="mt-1 truncate text-xs text-mist-300">{message.subject}</div>
-                        <div className="mt-1 truncate text-[11px] text-mist-500">{message.snippet}</div>
-                      </button>
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        <TrustBadge trust={message.trust} />
-                        {message.otp ? (
-                          <button
-                            type="button"
-                            onClick={() => void quickCopyOtp(message.otp!.code, `row-${message.id}`)}
-                            title={t('mail.clickToCopyOtp')}
-                            className="interactive-lift inline-flex items-center gap-1 rounded-full border border-brass-300/30 bg-brass-300/12 px-2 py-0.5 font-mono text-[11px] font-medium text-brass-200 hover:border-brass-300/55"
-                          >
-                            {otpCopiedHere ? (
-                              <CheckIcon className="animate-check-draw h-3 w-3 text-mint-400" />
-                            ) : (
-                              <CopyIcon className="h-3 w-3 opacity-75" />
-                            )}
-                            {otpCopiedHere ? t('common.copied') : message.otp.code}
-                          </button>
-                        ) : null}
-                        {message.linkCount > 0 ? (
-                          <Badge tone="blue">
-                            <LinkIcon className="h-3 w-3" />
-                            {message.linkCount}
-                          </Badge>
-                        ) : null}
-                        {message.attachmentCount > 0 ? (
-                          <Badge tone="neutral">
-                            <PaperclipIcon className="h-3 w-3" />
-                            {message.attachmentCount}
-                          </Badge>
-                        ) : null}
-                      </div>
-                    </div>
-                  );
-                })}
-                {cursor ? (
-                  <div className="p-3">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      className="w-full"
-                      onClick={() => void loadMore()}
-                      loading={loadingMore}
-                    >
-                      {t('mail.loadOlder')}
-                    </Button>
-                  </div>
-                ) : null}
-              </>
-            )}
-          </div>
-        </Card>
+        <MailListPane
+          mobileView={mobileView}
+          loading={loading}
+          messages={messages}
+          selectedId={selected?.id ?? null}
+          copiedOtpId={copiedOtpId}
+          cursor={cursor}
+          loadingMore={loadingMore}
+          onSelectMessage={(message) => void openMessage(message, identityId, true)}
+          onQuickCopyOtp={quickCopyOtp}
+          onLoadMore={() => void loadMore()}
+        />
 
         <MailDetailPane
           identityId={identityId}
@@ -599,8 +467,6 @@ export function MailPage() {
           images={images}
           loadingImages={loadingImages}
           onLoadImages={() => void loadImages()}
-          copiedOtpId={copiedOtpId}
-          onQuickCopyOtp={(code, marker) => void quickCopyOtp(code, marker)}
           archiving={archiving}
           onToggleArchive={(archived) => void toggleArchive(archived)}
           onRequestDelete={() => setConfirmDeleteOpen(true)}

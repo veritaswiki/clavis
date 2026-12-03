@@ -1,15 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
 import { passwordStrength, type MxCheck, type TrustLevel } from '@clavis/shared';
-import {
-  copyText,
-  monogram,
-  scheduleClipboardClear,
-  statusLabel,
-  trustLabel,
-} from '../lib/format';
+import { monogram, statusLabel, trustLabel } from '../lib/format';
 import { useI18n } from '../lib/i18n';
 import { useTheme } from '../lib/theme';
-import { useToast } from '../lib/toast';
+import { useCopyFeedback } from '../lib/use-copy-feedback';
 import {
   CheckIcon,
   CopyIcon,
@@ -21,7 +14,8 @@ import {
   SparkIcon,
   SunIcon,
 } from './icons';
-import { Badge, Callout, buttonClass, cn, type BadgeTone } from './ui';
+import { buttonClass, cn } from './ui/button';
+import { Badge, Callout, type BadgeTone } from './ui/feedback';
 
 export function StatusPill({ status }: { status: string }) {
   const { locale } = useI18n();
@@ -104,15 +98,7 @@ export function CopyButton({
   const { t } = useI18n();
   const resolvedLabel = label ?? t('common.copy');
   const resolvedCopiedLabel = copiedLabel ?? t('common.copied');
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | null>(null);
-  const toast = useToast();
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    };
-  }, []);
+  const { copied, copy } = useCopyFeedback(1600);
 
   const surfaceClass =
     variant === 'secondary'
@@ -128,30 +114,20 @@ export function CopyButton({
     <button
       type="button"
       className={cn(surfaceClass, copied && 'text-mint-300')}
-      onClick={async (event) => {
+      onClick={(event) => {
         event.stopPropagation();
-        try {
-          await copyText(value);
-          if (sensitive) scheduleClipboardClear();
-          setCopied(true);
-          const cleanSubject = toastLabel
-            ? t('common.subjectCopied', { subject: toastLabel })
-            : label && label !== t('common.copy')
-              ? t('common.subjectCopied', { subject: label.replace(/^Copy\s+/i, '') })
-              : t('common.copiedToClipboard');
-          toast.push(
-            sensitive ? t('common.clearsIn30s', { message: cleanSubject }) : cleanSubject,
-            'success',
-          );
-          onCopied?.();
-          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-          timerRef.current = window.setTimeout(() => {
-            setCopied(false);
-            timerRef.current = null;
-          }, 1600);
-        } catch {
-          toast.push(t('common.clipboardError'), 'error');
-        }
+        const cleanSubject = toastLabel
+          ? t('common.subjectCopied', { subject: toastLabel })
+          : label && label !== t('common.copy')
+            ? t('common.subjectCopied', { subject: label.replace(/^Copy\s+/i, '') })
+            : t('common.copiedToClipboard');
+        void copy(value, {
+          sensitive,
+          toastMessage: sensitive
+            ? t('common.clearsIn30s', { message: cleanSubject })
+            : cleanSubject,
+          onCopied,
+        });
       }}
       aria-label={resolvedLabel}
     >

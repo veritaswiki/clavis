@@ -4,9 +4,8 @@ import { gatewayApi } from '../lib/gateway-api';
 import { ApiError } from '../lib/api';
 import { formatDateTime } from '../lib/format';
 import { useI18n } from '../lib/i18n';
-import { CopyButton, ThemeControl, Wordmark } from '../components/clavis-widgets';
-import { LanguageControl } from '../components/language-control';
-import { Badge, Button, Callout, Card } from '../components/ui';
+import { CopyButton, Wordmark } from '../components/clavis-widgets';
+import { Badge, Button, Callout, Card, StandaloneLayout } from '../components/ui';
 import { LockIcon, ShieldIcon, UnlockIcon } from '../components/icons';
 
 function extractFragmentKey(): string | null {
@@ -65,11 +64,7 @@ export function ShareClaimPage({ shareId }: { shareId: string }) {
   };
 
   return (
-    <div className="grain relative flex min-h-screen flex-col items-center justify-center px-4 py-12">
-      <div className="absolute right-4 top-4 flex items-center gap-2 sm:right-6 sm:top-6">
-        <LanguageControl />
-        <ThemeControl />
-      </div>
+    <StandaloneLayout>
       <div className="w-full max-w-lg animate-rise">
         <div className="mb-6 flex justify-center">
           <Wordmark compact />
@@ -162,6 +157,6 @@ export function ShareClaimPage({ shareId }: { shareId: string }) {
           )}
         </Card>
       </div>
-    </div>
+    </StandaloneLayout>
   );
 }

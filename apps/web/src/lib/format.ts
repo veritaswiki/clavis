@@ -1,11 +1,16 @@
-import { formatBytes, type Locale, type TrustLevel } from '@clavis/shared';
+import {
+  DEFAULT_LOCALE,
+  formatBytes,
+  stripUrlSchemeAndWww,
+  type Locale,
+  type TrustLevel,
+} from '@clavis/shared';
 import { translateWeb } from '../i18n/index';
-import { getActiveWebLocale } from './i18n';
 
 export { formatBytes };
 
 function effectiveLocale(locale?: Locale): Locale {
-  return locale ?? getActiveWebLocale();
+  return locale ?? DEFAULT_LOCALE;
 }
 
 export function formatDate(value: string | null | undefined, locale?: Locale): string {
@@ -76,7 +81,7 @@ export function formatCount(value: number, locale?: Locale): string {
 }
 
 export function monogram(value: string): string {
-  const clean = value.replace(/^https?:\/\//, '').replace(/^www\./, '');
+  const clean = stripUrlSchemeAndWww(value);
   const parts = clean.split(/[.\s-]+/).filter(Boolean);
   const first = parts[0] ?? '';
   return first.slice(0, 2).toUpperCase() || clean.slice(0, 2).toUpperCase() || 'CL';
@@ -107,21 +112,6 @@ export function trustLabel(trust: TrustLevel, locale?: Locale): string {
     case 'untrusted':
       return translateWeb(loc, 'trust.untrusted');
   }
-}
-
-export async function copyText(value: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(value);
-    return;
-  }
-  const textarea = document.createElement('textarea');
-  textarea.value = value;
-  textarea.style.position = 'fixed';
-  textarea.style.opacity = '0';
-  document.body.appendChild(textarea);
-  textarea.select();
-  document.execCommand('copy');
-  textarea.remove();
 }
 
 export function scheduleClipboardClear(delayMs = 30_000): void {

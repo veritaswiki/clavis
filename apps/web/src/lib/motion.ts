@@ -1,12 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-
-export function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
-}
+import { prefersReducedMotion } from '@clavis/shared';
 
 /**
  * Smoothly interpolates numeric KPI values using an Apple ease-out-expo curve.

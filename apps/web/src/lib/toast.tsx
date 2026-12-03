@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { prefersReducedMotion } from './motion';
+import { prefersReducedMotion } from '@clavis/shared';
 
 export type ToastTone = 'success' | 'error' | 'info';
 

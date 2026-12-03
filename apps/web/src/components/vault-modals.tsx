@@ -11,6 +11,7 @@ import {
   Card,
   Field,
   Input,
+  KeyValueRow,
   PageHeader,
   PasswordInput,
   Select,
@@ -81,17 +82,29 @@ export function VaultUnlockView({
               {t('vaultUnlock.cardHeading')}
             </div>
             <div className="mt-3 space-y-2 text-xs text-mist-300">
-              <Row label="KDF" value={activeKdf?.name ?? 'Argon2id'} />
-              <Row
+              <KeyValueRow label="KDF" value={activeKdf?.name ?? 'Argon2id'} mono className="gap-3" />
+              <KeyValueRow
                 label={t('vaultUnlock.rowParams')}
                 value={
                   activeKdf?.name === 'PBKDF2-SHA256'
                     ? `${(activeKdf.iterations ?? 600_000).toLocaleString(locale)} iter`
                     : `${activeKdf?.memory ?? 64} MiB · ${activeKdf?.iterations ?? 3} iter`
                 }
+                mono
+                className="gap-3"
               />
-              <Row label={t('vaultUnlock.rowCipher')} value="AES-256-GCM (clv1)" />
-              <Row label={t('vaultUnlock.rowBinding')} value={t('vaultUnlock.bindingVal')} />
+              <KeyValueRow
+                label={t('vaultUnlock.rowCipher')}
+                value="AES-256-GCM (clv1)"
+                mono
+                className="gap-3"
+              />
+              <KeyValueRow
+                label={t('vaultUnlock.rowBinding')}
+                value={t('vaultUnlock.bindingVal')}
+                mono
+                className="gap-3"
+              />
             </div>
           </Card>
           <Callout tone="warning" title={t('vaultUnlock.noRecoveryTitle')}>
@@ -313,14 +326,5 @@ export function VaultModals({
         </form>
       </Modal>
     </>
-  );
-}
-
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <span className="text-mist-500">{label}</span>
-      <span className="font-mono text-[11px] text-mist-200">{value}</span>
-    </div>
   );
 }

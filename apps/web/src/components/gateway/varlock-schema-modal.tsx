@@ -2,18 +2,16 @@ import { useMemo, useState } from 'react';
 import {
   MAX_JIT_LEASE_TTL_SECONDS,
   MIN_JIT_LEASE_TTL_SECONDS,
+  renderVarlockSchema,
+  selectExportableVarlockCredentials,
   type ServiceCredentialDTO,
 } from '@clavis/shared';
 import { useI18n } from '../../lib/i18n';
 import { useToast } from '../../lib/toast';
-import {
-  renderVarlockSchema,
-  selectExportableVarlockCredentials,
-} from '../../lib/varlock-schema';
 import { CopyButton } from '../clavis-widgets';
 import { DownloadIcon } from '../icons';
 import { Modal } from '../modal';
-import { Badge, Button, Field, Input, Select } from '../ui';
+import { Badge, Button, Checkbox, Field, Input, Select } from '../ui';
 
 type ProxyExportMode = 'strict' | 'standard' | 'off';
 
@@ -117,15 +115,11 @@ export function VarlockSchemaModal({
           </Field>
         </div>
 
-        <label className="flex cursor-pointer items-center gap-2 text-xs text-mist-300">
-          <input
-            type="checkbox"
-            checked={waitForApproval}
-            onChange={(e) => setWaitForApproval(e.target.checked)}
-            className="h-4 w-4 rounded border-white/20 bg-ink-950 accent-brass-300"
-          />
-          <span>{t('gwVarlock.waitApprovalLabel')}</span>
-        </label>
+        <Checkbox
+          checked={waitForApproval}
+          onChange={setWaitForApproval}
+          label={t('gwVarlock.waitApprovalLabel')}
+        />
 
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone="green">

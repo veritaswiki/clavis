@@ -3,7 +3,9 @@ import {
   BW_CIPHER_TYPE_LOGIN,
   BW_KDF_ARGON2ID,
   createBwInitialKeyMaterial,
+  createKeyedAsyncQueue,
   createVaultKdf,
+  decryptVaultItemWithFallback,
   deriveVaultKey,
   encryptBwLoginCipherPayload,
   encryptVaultItem,
@@ -13,7 +15,6 @@ import {
   type VaultItemPlaintext,
 } from '@clavis/shared';
 import {
-  createIdentitySyncQueue,
   saveVaultCredential,
   syncAllVaultIdentities,
   type VaultRevisionStore,
@@ -142,7 +143,7 @@ describe('web vault-sync (F3, F6, N2, dual-write)', () => {
       loadedIdentities: new Set(),
       backfilledIds: new Set(),
       revisions: makeMemoryRevisions(),
-      enqueueIdentity: createIdentitySyncQueue(),
+      enqueueIdentity: createKeyedAsyncQueue(),
       client,
     });
     expect(noBridge.items).toHaveLength(1);
@@ -161,7 +162,7 @@ describe('web vault-sync (F3, F6, N2, dual-write)', () => {
       loadedIdentities: new Set(),
       backfilledIds: new Set(),
       revisions: makeMemoryRevisions(),
-      enqueueIdentity: createIdentitySyncQueue(),
+      enqueueIdentity: createKeyedAsyncQueue(),
       client,
     });
     expect(withBridge.maxRevision).toBe(4);
@@ -223,7 +224,7 @@ describe('web vault-sync (F3, F6, N2, dual-write)', () => {
   });
 
   it('serializes overlapping sync tasks per identity (F6)', async () => {
-    const enqueue = createIdentitySyncQueue();
+    const enqueue = createKeyedAsyncQueue();
     const order: string[] = [];
 
     await Promise.all([
@@ -239,5 +240,79 @@ describe('web vault-sync (F3, F6, N2, dual-write)', () => {
     ]);
 
     expect(order).toEqual(['start-1', 'end-1', 'start-2', 'end-2']);
+  });
+
+  it('falls back to fallbackOrigin for AAD v2 when targetIdentity is missing and editor.url is empty', async () => {
+    const accountId = crypto.randomUUID();
+    const identityId = crypto.randomUUID();
+    const kdf = createVaultKdf(100_000);
+    const key = await deriveVaultKey('web-vault-passphrase', kdf);
+
+    const createVaultItem = vi.fn<VaultSyncApi['createVaultItem']>(async (input) => ({
+      item: {
+        id: input.id!,
+        identityId: input.identityId,
+        kind: input.kind,
+        blob: input.blob,
+        revision: 1,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+      count: 1,
+    }));
+    const client: VaultSyncApi = {
+      vaultDelta: vi.fn(),
+      createVaultItem,
+      updateVaultItem: vi.fn(),
+    };
+
+    const fallbackOrigin = 'https://clavis.example';
+    await saveVaultCredential({
+      editor: {
+        mode: 'create',
+        id: '',
+        identityId,
+        label: 'No URL Entry',
+        username: 'user@example.com',
+        password: 'super-secret-password-20',
+        url: '   ',
+        notes: '',
+      },
+      key,
+      accountId,
+      bridgeSymmetricKey: null,
+      identities: [],
+      fallbackOrigin,
+      client,
+    });
+
+    expect(createVaultItem).toHaveBeenCalledTimes(1);
+    const payload = createVaultItem.mock.calls[0]![0];
+    const savedItem: VaultItemDTO = {
+      id: payload.id!,
+      identityId,
+      kind: 'password',
+      blob: payload.blob,
+      revision: 1,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    };
+
+    const decrypted = await decryptVaultItemWithFallback(key, savedItem, {
+      accountId,
+      identityId,
+      origin: fallbackOrigin,
+    });
+    expect(decrypted.label).toBe('No URL Entry');
+    expect(decrypted.password).toBe('super-secret-password-20');
+
+    // Must NOT have sealed against an empty-string origin
+    await expect(
+      decryptVaultItemWithFallback(key, savedItem, {
+        accountId,
+        identityId,
+        origin: '',
+      }),
+    ).rejects.toThrow();
   });
 });

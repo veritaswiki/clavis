@@ -170,7 +170,8 @@ html[data-theme='light'] :is(
   [class~='border-white/[0.08]'],
   [class~='border-white/[0.09]'],
   [class~='border-white/10'],
-  [class~='border-white/12']
+  [class~='border-white/12'],
+  [class~='border-white/20']
 ),
 html[data-theme='light'] [class*='divide-white/'] > :not(:first-child) {
   border-color: rgba(17, 20, 26, 0.11);
@@ -203,8 +204,10 @@ html[data-theme='light'] :is(
   [class~='bg-ink-900'],
   [class~='bg-ink-900/60'],
   [class~='bg-ink-900/70'],
+  [class~='bg-ink-900/75'],
   [class~='bg-ink-900/80'],
-  [class~='bg-ink-900/85']
+  [class~='bg-ink-900/85'],
+  [class~='bg-ink-900/95']
 ) {
   background-color: #ffffff;
   box-shadow: 0 1px 2px rgba(17, 21, 30, 0.04), 0 10px 30px -18px rgba(17, 21, 30, 0.14);

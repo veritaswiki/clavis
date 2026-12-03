@@ -17,8 +17,10 @@ import {
   Button,
   Callout,
   Card,
+  Checkbox,
   Field,
   Input,
+  KeyValueRow,
   Select,
   Skeleton,
   Textarea,
@@ -126,13 +128,27 @@ export function OidcClientsCard({ onAuditChange }: { onAuditChange?: () => void 
       <p className="mt-1 text-xs leading-relaxed text-mist-500">{t('oidc.desc')}</p>
 
       <div className="mt-4 space-y-2 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 text-xs">
-        <EndpointRow label={t('oidc.issuerLabel')} value={issuer} copyLabel={t('oidc.copyUrl')} />
-        <EndpointRow
+        <KeyValueRow
+          label={t('oidc.issuerLabel')}
+          value={issuer}
+          mono
+          wrap
+          action={<CopyButton value={issuer} label={t('oidc.copyUrl')} />}
+        />
+        <KeyValueRow
           label={t('oidc.discoveryLabel')}
           value={discoveryUrl}
-          copyLabel={t('oidc.copyUrl')}
+          mono
+          wrap
+          action={<CopyButton value={discoveryUrl} label={t('oidc.copyUrl')} />}
         />
-        <EndpointRow label={t('oidc.jwksLabel')} value={jwksUrl} copyLabel={t('oidc.copyUrl')} />
+        <KeyValueRow
+          label={t('oidc.jwksLabel')}
+          value={jwksUrl}
+          mono
+          wrap
+          action={<CopyButton value={jwksUrl} label={t('oidc.copyUrl')} />}
+        />
       </div>
 
       {createdSecret?.clientSecret ? (
@@ -195,16 +211,12 @@ export function OidcClientsCard({ onAuditChange }: { onAuditChange?: () => void 
         </Field>
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="flex cursor-pointer items-center gap-2 text-xs text-mist-300">
-            <input
-              type="checkbox"
-              checked={confidential}
-              onChange={(e) => setConfidential(e.target.checked)}
-              className="h-4 w-4 rounded border-white/20 bg-ink-950 accent-brass-300"
-            />
-            <span>{t('oidc.confidentialLabel')}</span>
-            <span className="text-[11px] text-mist-500">({t('oidc.confidentialHint')})</span>
-          </label>
+          <Checkbox
+            checked={confidential}
+            onChange={setConfidential}
+            label={t('oidc.confidentialLabel')}
+            hint={`(${t('oidc.confidentialHint')})`}
+          />
           <Button type="submit" size="sm" loading={creating}>
             <PlusIcon className="h-3.5 w-3.5" />
             {t('oidc.createBtn')}
@@ -244,10 +256,11 @@ export function OidcClientsCard({ onAuditChange }: { onAuditChange?: () => void 
                 type="button"
                 variant="ghost"
                 size="sm"
+                className="text-mist-500 hover:bg-coral-500/10 hover:text-coral-300"
                 aria-label={t('oidc.deleteAria', { name: client.name })}
                 onClick={() => setDeletingTarget(client)}
               >
-                <TrashIcon className="h-3.5 w-3.5 text-rose-400" />
+                <TrashIcon className="h-3.5 w-3.5 text-coral-300" />
               </Button>
             </div>
           ))
@@ -264,25 +277,5 @@ export function OidcClientsCard({ onAuditChange }: { onAuditChange?: () => void 
         loading={deleting}
       />
     </Card>
-  );
-}
-
-function EndpointRow({
-  label,
-  value,
-  copyLabel,
-}: {
-  label: string;
-  value: string;
-  copyLabel: string;
-}) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="text-mist-500">{label}</span>
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="truncate font-mono text-[11px] text-mist-300">{value}</span>
-        <CopyButton value={value} label={copyLabel} />
-      </div>
-    </div>
   );
 }

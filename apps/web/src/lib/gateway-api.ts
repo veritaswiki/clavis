@@ -33,8 +33,6 @@ import {
 } from '@clavis/shared';
 import { query, requestJson } from './api';
 
-export type { GatewaySummaryDTO };
-
 export const gatewayApi = {
   summary: () => requestJson<GatewaySummaryDTO>('/gateway/summary'),
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  copyToClipboard,
   errorMessage,
   normalizeUserOrigin,
   type IdentityDTO,
@@ -7,24 +8,14 @@ import {
   type TraceSenderDTO,
 } from '@clavis/shared';
 import { api } from '../lib/api';
-import { copyText, formatCount, formatRelative } from '../lib/format';
 import { useI18n } from '../lib/i18n';
 import { useRealtime } from '../lib/realtime';
 import { useRouter } from '../lib/router';
 import { useSession } from '../lib/session';
 import { useToast } from '../lib/toast';
-import {
-  BanIcon,
-  MailIcon,
-  PauseIcon,
-  PlayIcon,
-  PlusIcon,
-  SearchIcon,
-  ShieldIcon,
-  SparkIcon,
-  VaultIcon,
-} from '../components/icons';
-import { Avatar, CopyButton, StatusPill } from '../components/clavis-widgets';
+import { useOptimisticToggle } from '../lib/use-optimistic-toggle';
+import { MailIcon, PlusIcon, ShieldIcon, SparkIcon, VaultIcon } from '../components/icons';
+import { IdentityCard } from '../components/identity-card';
 import { MxPendingBanner } from '../components/mx-pending-banner';
 import {
   CreateAliasModal,
@@ -33,7 +24,6 @@ import {
 } from '../components/dashboard-modals';
 import { ConfirmModal } from '../components/modal';
 import {
-  Badge,
   Button,
   Card,
   EmptyState,
@@ -42,13 +32,12 @@ import {
   SegmentedControl,
   Skeleton,
   Stat,
-  buttonClass,
 } from '../components/ui';
 
 type StatusFilter = 'all' | 'active' | 'paused' | 'revoked';
 
 export function DashboardPage() {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const { session } = useSession();
   const { navigate } = useRouter();
   const toast = useToast();
@@ -67,9 +56,6 @@ export function DashboardPage() {
   const [trace, setTrace] = useState<TraceSenderDTO[] | null>(null);
   const [traceLoading, setTraceLoading] = useState(false);
   const [revokeFor, setRevokeFor] = useState<IdentityDTO | null>(null);
-  const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
-  const identitiesRef = useRef<IdentityDTO[]>([]);
-  identitiesRef.current = identities;
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
@@ -200,7 +186,7 @@ export function DashboardPage() {
       setLabel('');
       let copiedNow = false;
       try {
-        await copyText(identity.alias);
+        await copyToClipboard(identity.alias);
         copiedNow = true;
       } catch {
         // Clipboard permission optional
@@ -215,52 +201,27 @@ export function DashboardPage() {
     }
   };
 
-  const setBusy = useCallback((id: string, busy: boolean) => {
-    setBusyIds((current) => {
-      const next = new Set(current);
-      if (busy) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  }, []);
-
-  const applyStatus = useCallback(
-    async (identityId: string, next: 'active' | 'paused', offerUndo: boolean, expectedStatus?: string) => {
-      const live = identitiesRef.current.find((item) => item.id === identityId);
-      if (!live || live.status === 'revoked') return;
-      if (expectedStatus && live.status !== expectedStatus) return;
-      const previous = live.status;
-      setBusy(identityId, true);
-      // Optimistic status update for immediate response
-      setIdentities((current) =>
-        current.map((item) => (item.id === identityId ? { ...item, status: next } : item)),
-      );
-      try {
-        const updated = await api.updateIdentity(identityId, { status: next });
-        setIdentities((current) => current.map((item) => (item.id === updated.id ? updated : item)));
-        toast.push(
-          next === 'active'
-            ? t('dash.toastResumed', { label: updated.label })
-            : t('dash.toastPaused', { label: updated.label }),
-          'success',
-          offerUndo && (previous === 'active' || previous === 'paused')
-            ? {
-                action: {
-                  label: t('common.undo'),
-                  onClick: () => void applyStatus(updated.id, previous, false, next),
-                },
-              }
-            : undefined,
-        );
-      } catch (error) {
-        toast.push(errorMessage(error), 'error');
-        await load();
-      } finally {
-        setBusy(identityId, false);
-      }
-    },
-    [toast, load, setBusy, t],
-  );
+  const { busyIds, setBusy, applyToggle: applyStatus } = useOptimisticToggle<
+    IdentityDTO,
+    'active' | 'paused'
+  >({
+    items: identities,
+    setItems: setIdentities,
+    getValue: (item) => (item.status === 'paused' ? 'paused' : 'active'),
+    canToggle: (item) => item.status !== 'revoked',
+    canUndo: (prev) => prev === 'active' || prev === 'paused',
+    patchOptimistic: (item, next) => ({ ...item, status: next }),
+    persist: (id, next) => api.updateIdentity(id, { status: next }),
+    getSuccessToast: (updated, next) => ({
+      message:
+        next === 'active'
+          ? t('dash.toastResumed', { label: updated.label })
+          : t('dash.toastPaused', { label: updated.label }),
+      tone: 'success',
+    }),
+    undoLabel: t('common.undo'),
+    onErrorRefresh: load,
+  });
 
   const toggleStatus = (identity: IdentityDTO) => {
     const next = identity.status === 'active' ? 'paused' : 'active';
@@ -411,114 +372,15 @@ export function DashboardPage() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
           {filtered.map((identity) => (
-            <Card
+            <IdentityCard
               key={identity.id}
-              className="group relative overflow-hidden p-5 transition-[border-color,box-shadow] duration-150 ease-[var(--ease-apple)] hover:border-white/[0.15]"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-3">
-                  <Avatar name={identity.site} />
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="truncate font-display text-xl text-mist-50">{identity.label}</h3>
-                      <StatusPill status={identity.status} />
-                    </div>
-                    <a
-                      href={identity.origin}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="mt-0.5 block truncate text-xs text-mist-500 transition-colors duration-150 hover:text-mist-300"
-                    >
-                      {identity.origin}
-                    </a>
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-4 flex items-center gap-2 rounded-lg border border-white/[0.07] bg-ink-950/40 px-3 py-2 transition-colors duration-150 hover:border-white/[0.12]">
-                <code className="min-w-0 flex-1 select-all truncate font-mono text-[12px] text-brass-200">
-                  {identity.alias}
-                </code>
-                <CopyButton
-                  value={identity.alias}
-                  label={t('common.copy')}
-                  toastLabel={t('dash.aliasToastLabel')}
-                />
-              </div>
-
-              <div className="mt-4 grid grid-cols-3 gap-2 text-[11px]">
-                <div>
-                  <div className="text-mist-500">{t('dash.received')}</div>
-                  <div className="mt-0.5 font-medium text-mist-200 tabular-nums">
-                    {formatCount(identity.messageCount, locale)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-mist-500">{t('dash.lastMail')}</div>
-                  <div className="mt-0.5 font-medium text-mist-200">
-                    {formatRelative(identity.lastReceivedAt, locale)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-mist-500">{t('dash.vault')}</div>
-                  <div className="mt-0.5 font-medium text-mist-200 tabular-nums">
-                    {identity.vaultItemCount}
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-3">
-                <button
-                  type="button"
-                  onClick={() => openMail(identity)}
-                  className={buttonClass('ghost', 'sm', 'px-2')}
-                >
-                  <MailIcon className="h-3.5 w-3.5" />
-                  {t('dash.actionMail')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void openTrace(identity)}
-                  className={buttonClass('ghost', 'sm', 'px-2')}
-                >
-                  <SearchIcon className="h-3.5 w-3.5" />
-                  {t('dash.actionTrace')}
-                </button>
-                {identity.status !== 'revoked' ? (
-                  <button
-                    type="button"
-                    onClick={() => toggleStatus(identity)}
-                    disabled={busyIds.has(identity.id)}
-                    className={buttonClass('ghost', 'sm', 'px-2')}
-                  >
-                    {identity.status === 'active' ? (
-                      <PauseIcon className="h-3.5 w-3.5" />
-                    ) : (
-                      <PlayIcon className="h-3.5 w-3.5" />
-                    )}
-                    {identity.status === 'active' ? t('dash.actionPause') : t('dash.actionResume')}
-                  </button>
-                ) : null}
-                {identity.status !== 'revoked' ? (
-                  <button
-                    type="button"
-                    onClick={() => setRevokeFor(identity)}
-                    className={buttonClass(
-                      'ghost',
-                      'sm',
-                      'ml-auto px-2 text-mist-500 hover:bg-coral-500/10 hover:text-coral-300',
-                    )}
-                  >
-                    <BanIcon className="h-3.5 w-3.5" />
-                    {t('common.revoke')}
-                  </button>
-                ) : (
-                  <span className="ml-auto text-[10px] uppercase tracking-wide text-coral-400/75">
-                    {t('dash.permDisabled')}
-                  </span>
-                )}
-              </div>
-            </Card>
+              identity={identity}
+              busy={busyIds.has(identity.id)}
+              onOpenMail={openMail}
+              onOpenTrace={(item) => void openTrace(item)}
+              onToggleStatus={toggleStatus}
+              onRequestRevoke={setRevokeFor}
+            />
           ))}
         </div>
       )}

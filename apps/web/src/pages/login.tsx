@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { errorMessage } from '@clavis/shared';
+import { errorMessage, resolveSafeNextPath } from '@clavis/shared';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
-import { Link, resolveSafeNextPath, useRouter } from '../lib/router';
+import { Link, useRouter } from '../lib/router';
 import { useSession } from '../lib/session';
 import { isWebAuthnSupported, signBiometricApproval } from '../lib/webauthn';
 import {
@@ -12,9 +12,16 @@ import {
   LockIcon,
   ShieldIcon,
 } from '../components/icons';
-import { LogoMark, ThemeControl, Wordmark } from '../components/clavis-widgets';
-import { LanguageControl } from '../components/language-control';
-import { Badge, Button, Callout, Field, Input, PasswordInput } from '../components/ui';
+import { Wordmark } from '../components/clavis-widgets';
+import {
+  Badge,
+  Button,
+  Callout,
+  Field,
+  Input,
+  PasswordInput,
+  StandaloneLayout,
+} from '../components/ui';
 
 export function LoginPage() {
   const { t } = useI18n();
@@ -88,11 +95,7 @@ export function LoginPage() {
   };
 
   return (
-    <div className="grain relative flex min-h-screen items-center justify-center px-4 py-12 sm:px-6">
-      <div className="absolute right-4 top-4 flex items-center gap-2 sm:right-6 sm:top-6">
-        <LanguageControl />
-        <ThemeControl />
-      </div>
+    <StandaloneLayout showFooterBrand>
       <div className="animate-rise w-full max-w-5xl overflow-hidden rounded-3xl border border-white/[0.08] bg-ink-900/60 shadow-[0_50px_160px_-50px_rgba(0,0,0,0.95)] backdrop-blur-sm lg:grid lg:grid-cols-[1.05fr_0.95fr]">
         <div className="relative hidden flex-col justify-between overflow-hidden border-r border-white/[0.06] p-9 lg:flex">
           <div className="absolute -left-24 -top-24 h-72 w-72 rounded-full bg-brass-300/[0.07] blur-3xl" />
@@ -216,7 +219,7 @@ export function LoginPage() {
               </form>
 
               <div className="mt-6 flex items-center justify-between gap-3 text-xs text-mist-500">
-                <Link to="/setup" className="transition hover:text-mist-200">
+                <Link to="/setup" className="transition-colors hover:text-mist-200">
                   {t('login.setupStatus')}
                 </Link>
                 <span className="inline-flex items-center gap-1.5">
@@ -233,10 +236,6 @@ export function LoginPage() {
           )}
         </div>
       </div>
-      <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 text-[10px] uppercase tracking-[0.22em] text-mist-600">
-        <LogoMark className="h-5 w-5 rounded-md" />
-        Clavis
-      </div>
-    </div>
+    </StandaloneLayout>
   );
 }

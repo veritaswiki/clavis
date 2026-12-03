@@ -3,10 +3,19 @@ import { errorMessage, type OidcAuthorizeContextDTO } from '@clavis/shared';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { Link, useRouter } from '../lib/router';
-import { LogoMark, ThemeControl, Wordmark } from '../components/clavis-widgets';
-import { LanguageControl } from '../components/language-control';
+import { Wordmark } from '../components/clavis-widgets';
 import { CheckIcon, ShieldIcon } from '../components/icons';
-import { Badge, Button, Callout, Field, Select, Skeleton, buttonClass } from '../components/ui';
+import {
+  Badge,
+  Button,
+  Callout,
+  Field,
+  KeyValueRow,
+  Select,
+  Skeleton,
+  StandaloneLayout,
+  buttonClass,
+} from '../components/ui';
 
 export function OidcConsentPage() {
   const { t } = useI18n();
@@ -67,12 +76,7 @@ export function OidcConsentPage() {
   };
 
   return (
-    <div className="grain relative flex min-h-screen items-center justify-center px-4 py-12 sm:px-6">
-      <div className="absolute right-4 top-4 flex items-center gap-2 sm:right-6 sm:top-6">
-        <LanguageControl />
-        <ThemeControl />
-      </div>
-
+    <StandaloneLayout showFooterBrand>
       <div className="animate-rise w-full max-w-lg rounded-3xl border border-white/[0.08] bg-ink-900/75 p-7 shadow-2xl backdrop-blur">
         <div className="flex items-center justify-between gap-3">
           <Wordmark compact />
@@ -111,20 +115,26 @@ export function OidcConsentPage() {
             {error ? <Callout tone="danger">{error}</Callout> : null}
 
             <div className="space-y-3 rounded-2xl border border-white/[0.07] bg-ink-950/60 p-4 text-xs">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-mist-500">{t('oidc.consentRedirectLabel')}</span>
-                <span className="truncate font-mono text-mist-200">{context.redirectHost}</span>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-mist-500">{t('oidc.consentScopesLabel')}</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {context.scopes.map((scope) => (
-                    <Badge key={scope} tone="neutral">
-                      {scope}
-                    </Badge>
-                  ))}
-                </div>
-              </div>
+              <KeyValueRow
+                label={t('oidc.consentRedirectLabel')}
+                value={context.redirectHost}
+                mono
+                className="gap-3"
+              />
+              <KeyValueRow
+                label={t('oidc.consentScopesLabel')}
+                wrap
+                valueClassName="overflow-visible"
+                value={
+                  <div className="flex flex-wrap gap-1.5">
+                    {context.scopes.map((scope) => (
+                      <Badge key={scope} tone="neutral">
+                        {scope}
+                      </Badge>
+                    ))}
+                  </div>
+                }
+              />
             </div>
 
             <Field
@@ -172,11 +182,6 @@ export function OidcConsentPage() {
           </div>
         ) : null}
       </div>
-
-      <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 text-[10px] uppercase tracking-[0.22em] text-mist-600">
-        <LogoMark className="h-5 w-5 rounded-md" />
-        Clavis
-      </div>
-    </div>
+    </StandaloneLayout>
   );
 }

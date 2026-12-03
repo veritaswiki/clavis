@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-  type ReactNode,
-} from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { CLAVIS_VERSION, type RealtimeEvent } from '@clavis/shared';
 import { useI18n } from '../lib/i18n';
 import { Link, useRouter } from '../lib/router';
@@ -13,9 +6,10 @@ import { isSetupComplete, useSession } from '../lib/session';
 import { useVault } from '../lib/vault';
 import { api } from '../lib/api';
 import { gatewayApi } from '../lib/gateway-api';
-import { lockBodyScroll, prefersReducedMotion, useSlidingIndicator } from '../lib/motion';
+import { useSlidingIndicator } from '../lib/motion';
 import { useRealtime } from '../lib/realtime';
 import { useToast } from '../lib/toast';
+import { useDismissibleLayer } from '../lib/use-dismissible-layer';
 import {
   BanIcon,
   ChromeIcon,
@@ -32,7 +26,7 @@ import {
 } from '../components/icons';
 import { LogoMark, ThemeControl, Wordmark } from './clavis-widgets';
 import { LanguageControl } from './language-control';
-import { AnimatedNumber, Callout, buttonClass, cn } from './ui';
+import { AnimatedNumber, Button, Callout, buttonClass, cn } from './ui';
 
 const NAV = [
   { to: '/', labelKey: 'nav.overview', icon: GlobeIcon },
@@ -50,13 +44,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const { unlocked, lock } = useVault();
   const toast = useToast();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [mobileRendered, setMobileRendered] = useState(false);
-  const [mobileClosing, setMobileClosing] = useState(false);
-  const [drawerDragX, setDrawerDragX] = useState(0);
-  const [drawerDragging, setDrawerDragging] = useState(false);
-  const [drawerDismissedByDrag, setDrawerDismissedByDrag] = useState(false);
-  const dragStartXRef = useRef<number | null>(null);
-  const dragStartTimeRef = useRef<number>(0);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const drawerCloseRef = useRef<HTMLButtonElement | null>(null);
 
@@ -85,55 +73,29 @@ export function Shell({ children }: { children: ReactNode }) {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  // Enter / exit lifecycle for mobile navigation drawer
-  useEffect(() => {
-    if (mobileOpen) {
-      setMobileRendered(true);
-      setMobileClosing(false);
-      setDrawerDragX(0);
-      setDrawerDismissedByDrag(false);
-      return;
-    }
-    if (!mobileRendered) return;
-    if (prefersReducedMotion()) {
-      setMobileRendered(false);
-      setMobileClosing(false);
-      setDrawerDragX(0);
-      setDrawerDismissedByDrag(false);
-      menuButtonRef.current?.focus({ preventScroll: true });
-      return;
-    }
-    setMobileClosing(true);
-    const timer = window.setTimeout(() => {
-      setMobileRendered(false);
-      setMobileClosing(false);
-      setDrawerDragX(0);
-      setDrawerDismissedByDrag(false);
-      menuButtonRef.current?.focus({ preventScroll: true });
-    }, 155);
-    return () => window.clearTimeout(timer);
-  }, [mobileOpen, mobileRendered]);
-
-  useEffect(() => {
-    if (!mobileOpen) return;
-    const unlockScroll = lockBodyScroll();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMobileOpen(false);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      unlockScroll();
-    };
-  }, [mobileOpen]);
-
-  useEffect(() => {
-    if (!mobileOpen || !mobileRendered) return;
-    const frame = window.requestAnimationFrame(() => {
-      drawerCloseRef.current?.focus({ preventScroll: true });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [mobileOpen, mobileRendered]);
+  const {
+    rendered: mobileRendered,
+    closing: mobileClosing,
+    dragOffset: drawerDragX,
+    dragging: drawerDragging,
+    dismissedByDrag: drawerDismissedByDrag,
+    backdropOpacity: drawerBackdropOpacity,
+    pointerHandlers: drawerPointerHandlers,
+  } = useDismissibleLayer({
+    open: mobileOpen,
+    onClose: () => setMobileOpen(false),
+    containerRef: drawerRef,
+    initialFocusRef: drawerCloseRef,
+    returnFocusRef: menuButtonRef,
+    axis: 'x',
+    ignoreTargetSelector: 'button, a',
+    rubberBandFactor: 0.18,
+    distanceThreshold: 84,
+    velocityDistanceThreshold: 32,
+    velocityThreshold: 0.45,
+    dismissOffset: () => 360,
+    backdropFadeDivisor: 280,
+  });
 
   const refreshApprovalCount = useCallback(async () => {
     if (!session?.authenticated) return;
@@ -179,50 +141,6 @@ export function Shell({ children }: { children: ReactNode }) {
     lock();
     await refresh();
     navigate('/login', { replace: true });
-  };
-
-  // Direct 1:1 swipe-right to dismiss mobile drawer
-  const onDrawerPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    if ((event.target as HTMLElement).closest('button, a')) return;
-    dragStartXRef.current = event.clientX;
-    dragStartTimeRef.current = performance.now();
-    setDrawerDragging(true);
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-
-  const onDrawerPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!drawerDragging || dragStartXRef.current === null) return;
-    const dx = event.clientX - dragStartXRef.current;
-    setDrawerDragX(dx < 0 ? Math.round(dx * 0.18) : dx);
-  };
-
-  const onDrawerPointerCancel = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!drawerDragging) return;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    setDrawerDragging(false);
-    dragStartXRef.current = null;
-    setDrawerDragX(0);
-  };
-
-  const onDrawerPointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!drawerDragging) return;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    const elapsed = Math.max(1, performance.now() - dragStartTimeRef.current);
-    const velocity = drawerDragX / elapsed;
-    setDrawerDragging(false);
-    dragStartXRef.current = null;
-    if (drawerDragX > 84 || (drawerDragX > 32 && velocity > 0.45)) {
-      setDrawerDismissedByDrag(true);
-      setDrawerDragX(360);
-      setMobileOpen(false);
-    } else {
-      setDrawerDragX(0);
-    }
   };
 
   return (
@@ -421,21 +339,20 @@ export function Shell({ children }: { children: ReactNode }) {
                 mobileClosing ? 'animate-fade-out' : 'animate-fade',
               )}
               style={
-                !mobileClosing && drawerDragX > 0
-                  ? { opacity: Math.max(0.2, 1 - drawerDragX / 280) }
+                drawerBackdropOpacity !== undefined
+                  ? { opacity: drawerBackdropOpacity }
                   : undefined
               }
               onClick={() => setMobileOpen(false)}
               aria-hidden="true"
             />
             <div
+              ref={drawerRef}
+              tabIndex={-1}
               role="dialog"
               aria-modal="true"
               aria-label={t('nav.mainAria')}
-              onPointerDown={onDrawerPointerDown}
-              onPointerMove={onDrawerPointerMove}
-              onPointerUp={onDrawerPointerEnd}
-              onPointerCancel={onDrawerPointerCancel}
+              {...drawerPointerHandlers}
               style={
                 drawerDragX !== 0 || drawerDragging || drawerDismissedByDrag
                   ? {
@@ -510,14 +427,10 @@ export function Shell({ children }: { children: ReactNode }) {
                   <span className="text-xs text-mist-400">{t('shell.language')}</span>
                   <LanguageControl placement="up" />
                 </div>
-                <button
-                  type="button"
-                  onClick={logout}
-                  className={buttonClass('secondary', 'sm', 'w-full')}
-                >
+                <Button type="button" variant="secondary" size="sm" className="w-full" onClick={logout}>
                   <LogOutIcon className="h-4 w-4" />
                   {t('shell.signOut')}
-                </button>
+                </Button>
               </div>
             </div>
           </div>

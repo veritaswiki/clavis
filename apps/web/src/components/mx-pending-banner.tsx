@@ -58,7 +58,7 @@ export function MxPendingBanner() {
           type="button"
           onClick={() => setDismissed(true)}
           aria-label={t('common.close')}
-          className="rounded-lg p-1 text-amber-200/70 transition hover:bg-white/[0.06] hover:text-amber-100"
+          className="rounded-lg p-1 text-amber-200/70 transition-colors hover:bg-white/[0.06] hover:text-amber-100"
         >
           <CloseIcon className="h-3.5 w-3.5" />
         </button>

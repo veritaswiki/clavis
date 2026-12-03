@@ -40,6 +40,7 @@ import {
   Callout,
   Card,
   Input,
+  KeyValueRow,
   PageHeader,
   Skeleton,
   buttonClass,
@@ -357,10 +358,32 @@ export function SettingsPage() {
               {t('settings.instanceHeading')}
             </div>
             <div className="mt-3 space-y-2.5 text-xs">
-              <SettingRow label={t('settings.rowOwner')} value={session?.owner?.email ?? '—'} />
-              <SettingRow label={t('settings.rowDomain')} value={session?.setup.domain ?? '—'} mono />
-              <SettingRow label={t('settings.rowVersion')} value={CLAVIS_VERSION} mono />
-              <SettingRow label={t('settings.rowWorker')} value={window.location.host} mono />
+              <KeyValueRow
+                label={t('settings.rowOwner')}
+                value={session?.owner?.email ?? '—'}
+                className="gap-3"
+              />
+              <KeyValueRow
+                label={t('settings.rowDomain')}
+                value={session?.setup.domain ?? '—'}
+                mono
+                valueClassName="text-mist-300"
+                className="gap-3"
+              />
+              <KeyValueRow
+                label={t('settings.rowVersion')}
+                value={CLAVIS_VERSION}
+                mono
+                valueClassName="text-mist-300"
+                className="gap-3"
+              />
+              <KeyValueRow
+                label={t('settings.rowWorker')}
+                value={window.location.host}
+                mono
+                valueClassName="text-mist-300"
+                className="gap-3"
+              />
             </div>
           </Card>
 
@@ -430,17 +453,6 @@ function ChecklistRow({
         <div className="mt-0.5 truncate font-mono text-[10px] text-mist-600">{detail}</div>
       </div>
       <Badge tone={done ? 'green' : 'neutral'}>{done ? doneLabel : pendingLabel}</Badge>
-    </div>
-  );
-}
-
-function SettingRow({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <span className="text-mist-500">{label}</span>
-      <span className={mono ? 'truncate font-mono text-[11px] text-mist-300' : 'truncate text-mist-200'}>
-        {value}
-      </span>
     </div>
   );
 }

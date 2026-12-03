@@ -140,7 +140,7 @@ export function applyDetectedProviderToPolicyState(
 
 export function shouldAutoExpandPolicySection(cred: ServiceCredentialDTO): boolean {
   const hasPaths = (cred.allowedPaths?.length ?? 0) > 0 || (cred.deniedPaths?.length ?? 0) > 0;
-  return hasPaths || (cred.authInjection.mode !== 'bearer' && cred.authInjection.mode !== 'header');
+  return hasPaths || cred.authInjection.mode !== 'bearer';
 }
 
 export function parsePathPatterns(raw: string): { valid: string[]; invalid: string[] } {
@@ -289,4 +289,20 @@ export function formatAuthModeSummary(state: CredentialPolicyFormState): string 
     case 'aws-sigv4':
       return state.awsService.trim() ? `SigV4 (${state.awsService.trim()})` : 'AWS SigV4';
   }
+}
+
+export function formatPathPolicySummary(
+  allowCount: number,
+  denyCount: number,
+  t: (
+    key: 'gwSvc.pathPolicyBoth' | 'gwSvc.pathPolicyAllow' | 'gwSvc.pathPolicyDeny',
+    params: Record<string, number>,
+  ) => string,
+): string | null {
+  if (allowCount > 0 && denyCount > 0) {
+    return t('gwSvc.pathPolicyBoth', { allow: allowCount, deny: denyCount });
+  }
+  if (allowCount > 0) return t('gwSvc.pathPolicyAllow', { allow: allowCount });
+  if (denyCount > 0) return t('gwSvc.pathPolicyDeny', { deny: denyCount });
+  return null;
 }

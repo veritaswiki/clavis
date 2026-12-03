@@ -168,7 +168,9 @@ describe('CustomDomainCard i18n across all 5 locales', () => {
       const view = deriveCustomDomainViewState(pending, 'clavis.example.com', copy);
       expect(view.statusBadge.label).toBe(copy.badgePending);
       if (locale !== 'en') {
-        expect(copy.title).not.toBe(CUSTOM_DOMAIN_COPY.title);
+        expect(translateWeb(locale, 'customDomain.title')).not.toBe(
+          translateWeb('en', 'customDomain.title'),
+        );
         expect(copy.badgePending).not.toBe(CUSTOM_DOMAIN_COPY.badgePending);
       }
 
@@ -203,7 +205,7 @@ describe('CustomDomainCard i18n across all 5 locales', () => {
         ),
       );
       expect(html).toContain(expectedTitles[locale]);
-      expect(html).toContain(copy.description);
+      expect(html).toContain(translateWeb(locale, 'customDomain.description'));
     }
   });
 });

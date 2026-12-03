@@ -4,7 +4,7 @@ import { Link } from '../lib/router';
 import type { DecryptedVaultItem } from '../lib/vault-sync';
 import { Avatar, CopyButton } from './clavis-widgets';
 import { EyeIcon, EyeOffIcon, TrashIcon } from './icons';
-import { Badge, Card, buttonClass, cn } from './ui';
+import { Badge, Button, Card, buttonClass, cn } from './ui';
 
 export function VaultItemRow({
   entry,
@@ -112,33 +112,27 @@ export function VaultItemRow({
                 variant="secondary"
                 sensitive
               />
-              <button
-                type="button"
-                onClick={() => onEdit(entry)}
-                className={buttonClass('ghost', 'sm')}
-              >
+              <Button type="button" variant="ghost" size="sm" onClick={() => onEdit(entry)}>
                 {t('vaultRow.edit')}
-              </button>
+              </Button>
             </>
           ) : entry.item.nativeStale ? (
             <Link to="/settings" className={buttonClass('secondary', 'sm')}>
               {t('nav.settings')}
             </Link>
           ) : null}
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             onClick={() => onDelete(entry)}
-            className={buttonClass(
-              'ghost',
-              'sm',
-              'text-mist-500 hover:bg-coral-500/10 hover:text-coral-300',
-            )}
+            className="text-mist-500 hover:bg-coral-500/10 hover:text-coral-300"
             aria-label={t('vaultRow.deleteAria', {
               label: entry.plaintext?.label ?? t('vaultRow.credentialFallback'),
             })}
           >
             <TrashIcon className="h-3.5 w-3.5" />
-          </button>
+          </Button>
         </div>
       </div>
     </Card>

@@ -1,7 +1,12 @@
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ServiceCredentialDTO } from '@clavis/shared';
+import {
+  buildVarlockAgentSnippet,
+  renderVarlockSchema,
+  selectExportableVarlockCredentials,
+  type ServiceCredentialDTO,
+} from '@clavis/shared';
 import { GatewayCredentialModal } from '../src/components/gateway/credential-modal';
 import { GatewayServicesTab } from '../src/components/gateway/services-tab';
 import { VarlockSchemaModal } from '../src/components/gateway/varlock-schema-modal';
@@ -12,11 +17,6 @@ import {
 } from '../src/lib/credential-policy';
 import { I18nProvider, applyLocaleToDom } from '../src/lib/i18n';
 import { ToastProvider } from '../src/lib/toast';
-import {
-  buildVarlockAgentSnippet,
-  renderVarlockSchema,
-  selectExportableVarlockCredentials,
-} from '../src/lib/varlock-schema';
 
 beforeEach(() => {
   vi.stubGlobal('navigator', { languages: ['en-US'], language: 'en-US' });

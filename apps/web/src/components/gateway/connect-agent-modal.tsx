@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  buildVarlockAgentSnippet,
   errorMessage,
   type AgentClientType,
   type AgentConnectionCreatedDTO,
@@ -8,7 +9,6 @@ import {
 import { gatewayApi } from '../../lib/gateway-api';
 import { useI18n } from '../../lib/i18n';
 import { useToast } from '../../lib/toast';
-import { buildVarlockAgentSnippet } from '../../lib/varlock-schema';
 import { CopyButton } from '../clavis-widgets';
 import { Modal } from '../modal';
 import { Button, Callout, Field, Input, Select } from '../ui';
@@ -92,6 +92,23 @@ export function ConnectAgentModal({
       title={t('gwConn.title')}
       description={t('gwConn.desc')}
       width="max-w-lg"
+      form={createdAgent ? undefined : { id: 'connect-agent-form', onSubmit: handleSubmit }}
+      footer={
+        createdAgent ? (
+          <Button type="button" onClick={onClose}>
+            {t('gwConn.done')}
+          </Button>
+        ) : (
+          <>
+            <Button type="button" variant="ghost" onClick={onClose}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" form="connect-agent-form" loading={creating}>
+              {t('gwConn.generateBtn')}
+            </Button>
+          </>
+        )
+      }
     >
       {createdAgent ? (
         <div className="animate-panel-swap space-y-4">
@@ -142,13 +159,9 @@ export function ConnectAgentModal({
               {varlockSnippet}
             </pre>
           </div>
-
-          <div className="flex justify-end">
-            <Button onClick={onClose}>{t('gwConn.done')}</Button>
-          </div>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="space-y-4">
           <Field label={t('gwConn.nameLabel')}>
             <Input
               value={agentName}
@@ -190,15 +203,7 @@ export function ConnectAgentModal({
               </Select>
             </Field>
           </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="secondary" onClick={onClose}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" loading={creating}>
-              {t('gwConn.generateBtn')}
-            </Button>
-          </div>
-        </form>
+        </div>
       )}
     </Modal>
   );

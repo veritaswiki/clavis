@@ -9,6 +9,7 @@ import {
   sealVaultItem,
   vaultItemAadV2,
   type IdentityDTO,
+  type KeyedAsyncQueue,
   type VaultItemDTO,
   type VaultItemPlaintext,
 } from '@clavis/shared';
@@ -81,26 +82,6 @@ export function createBrowserRevisionStore(
         // Ignore storage restrictions.
       }
     },
-  };
-}
-
-/**
- * Serializes overlapping delta syncs per identity (F6) so out-of-order responses
- * can never regress an identity's applied revision or overwrite newer items.
- */
-export function createIdentitySyncQueue(): <T>(identityId: string, task: () => Promise<T>) => Promise<T> {
-  const queues = new Map<string, Promise<unknown>>();
-  return async <T>(identityId: string, task: () => Promise<T>): Promise<T> => {
-    const previous = queues.get(identityId) ?? Promise.resolve();
-    const next = previous.catch(() => undefined).then(task);
-    queues.set(identityId, next);
-    try {
-      return await next;
-    } finally {
-      if (queues.get(identityId) === next) {
-        queues.delete(identityId);
-      }
-    }
   };
 }
 
@@ -260,7 +241,7 @@ export async function syncAllVaultIdentities(params: {
   loadedIdentities: Set<string>;
   backfilledIds: Set<string>;
   revisions: VaultRevisionStore;
-  enqueueIdentity: ReturnType<typeof createIdentitySyncQueue>;
+  enqueueIdentity: KeyedAsyncQueue<string>;
   client?: VaultSyncApi;
 }): Promise<{ items: DecryptedVaultItem[]; maxRevision: number }> {
   const client = params.client ?? api;
@@ -387,7 +368,7 @@ export async function saveVaultCredential(params: {
     ...(editor.notes.trim() ? { notes: editor.notes.trim() } : {}),
   };
   const targetIdentity = identities.find((i) => i.id === editor.identityId);
-  const itemOrigin = targetIdentity?.origin ?? editor.url.trim() ?? fallbackOrigin;
+  const itemOrigin = targetIdentity?.origin || editor.url.trim() || fallbackOrigin;
   const itemId = editor.mode === 'create' ? crypto.randomUUID() : editor.id;
 
   const { blob, syncCipher } = await sealVaultItem({

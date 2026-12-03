@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -10,8 +9,6 @@ import {
 import {
   errorMessage,
   type AgentConnectionDTO,
-  type ApiPermissionTier,
-  type MailPermissionTier,
   type PermissionRuleDTO,
   type ServiceCredentialDTO,
 } from '@clavis/shared';
@@ -19,18 +16,13 @@ import { formatDate, formatRelative as relativeTime } from '../../lib/format';
 import { gatewayApi } from '../../lib/gateway-api';
 import { useI18n } from '../../lib/i18n';
 import { useToast } from '../../lib/toast';
+import { useOptimisticToggle } from '../../lib/use-optimistic-toggle';
 import { BoltIcon, CpuIcon, PlusIcon, TrashIcon } from '../icons';
 import { ConfirmModal } from '../modal';
-import { Badge, Button, Card, EmptyState, cn } from '../ui';
+import { Badge, Button, EmptyState, cn } from '../ui';
+import { AgentPermissionsCard, type SetAgentRuleInput } from './agent-permissions-card';
 import { ConnectAgentModal } from './connect-agent-modal';
-import {
-  PermissionRow,
-  formatStatusLabel,
-  getApiTierLabel,
-  getApiTiers,
-  getMailTiers,
-  ruleCompositeKey,
-} from './shared';
+import { formatStatusLabel, ruleCompositeKey } from './shared';
 
 export function GatewayAgentsTab({
   agents,
@@ -55,16 +47,11 @@ export function GatewayAgentsTab({
 }) {
   const { locale, t } = useI18n();
   const toast = useToast();
-  const apiTiers = useMemo(() => getApiTiers(t), [t]);
-  const mailTiers = useMemo(() => getMailTiers(t), [t]);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(() => agents[0]?.id ?? null);
-  const [busyAgentIds, setBusyAgentIds] = useState<Set<string>>(() => new Set());
   const [deleteTarget, setDeleteTarget] = useState<AgentConnectionDTO | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [agentModalOpen, setAgentModalOpen] = useState(false);
 
-  const agentsRef = useRef<AgentConnectionDTO[]>(agents);
-  agentsRef.current = agents;
   const rulesRef = useRef<PermissionRuleDTO[]>(rules);
   rulesRef.current = rules;
   const ruleSeqRef = useRef(new Map<string, number>());
@@ -87,78 +74,35 @@ export function GatewayAgentsTab({
     return [...set].sort();
   }, [credentials]);
 
-  const setAgentBusy = useCallback((id: string, busy: boolean) => {
-    setBusyAgentIds((curr) => {
-      const next = new Set(curr);
-      if (busy) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  }, []);
-
-  const applyAgentKill = useCallback(
-    async (
-      agentId: string,
-      nextKilled: boolean,
-      offerUndo: boolean,
-      expectedKilled?: boolean,
-    ) => {
-      const live = agentsRef.current.find((a) => a.id === agentId);
-      if (!live) return;
-      if (expectedKilled !== undefined && (live.status === 'killed') !== expectedKilled) return;
-      const wasKilled = live.status === 'killed';
-      setAgentBusy(agentId, true);
-      onAgentsChange((list) =>
-        list.map((a) =>
-          a.id === agentId
-            ? { ...a, status: nextKilled ? 'killed' : a.lastActiveAt ? 'connected' : 'not_connected' }
-            : a,
-        ),
-      );
-      try {
-        const updated = await gatewayApi.killAgent(agentId, nextKilled);
-        onAgentsChange((list) => {
-          const nextAgents = list.map((a) => (a.id === updated.id ? updated : a));
-          const liveActiveCount = nextAgents.filter(
-            (a) => a.status === 'connected' || a.status === 'not_connected',
-          ).length;
-          onActiveAgentCountChange(liveActiveCount);
-          return nextAgents;
-        });
-        if (nextKilled) {
-          void onRefreshApprovals();
-        }
-        toast.push(
-          nextKilled
-            ? t('gwAg.toastKilled', { name: updated.name })
-            : t('gwAg.toastReenabled', { name: updated.name }),
-          nextKilled ? 'info' : 'success',
-          offerUndo
-            ? {
-                action: {
-                  label: t('common.undo'),
-                  onClick: () => void applyAgentKill(updated.id, wasKilled, false, nextKilled),
-                },
-              }
-            : undefined,
-        );
-      } catch (err) {
-        toast.push(errorMessage(err, t('gwAg.errToggle')), 'error');
-        await onRefreshAgents();
-      } finally {
-        setAgentBusy(agentId, false);
-      }
+  const { busyIds: busyAgentIds, applyToggle: applyAgentKill } = useOptimisticToggle<
+    AgentConnectionDTO,
+    boolean
+  >({
+    items: agents,
+    setItems: onAgentsChange,
+    getValue: (a) => a.status === 'killed',
+    patchOptimistic: (a, nextKilled) => ({
+      ...a,
+      status: nextKilled ? 'killed' : a.lastActiveAt ? 'connected' : 'not_connected',
+    }),
+    persist: (id, nextKilled) => gatewayApi.killAgent(id, nextKilled),
+    onCommitted: (_updated, nextKilled, nextAgents) => {
+      const liveActiveCount = nextAgents.filter(
+        (a) => a.status === 'connected' || a.status === 'not_connected',
+      ).length;
+      onActiveAgentCountChange(liveActiveCount);
+      if (nextKilled) void onRefreshApprovals();
     },
-    [
-      onActiveAgentCountChange,
-      onAgentsChange,
-      onRefreshAgents,
-      onRefreshApprovals,
-      setAgentBusy,
-      t,
-      toast,
-    ],
-  );
+    getSuccessToast: (updated, nextKilled) => ({
+      message: nextKilled
+        ? t('gwAg.toastKilled', { name: updated.name })
+        : t('gwAg.toastReenabled', { name: updated.name }),
+      tone: nextKilled ? 'info' : 'success',
+    }),
+    getErrorMessage: (err) => errorMessage(err, t('gwAg.errToggle')),
+    undoLabel: t('common.undo'),
+    onErrorRefresh: onRefreshAgents,
+  });
 
   const confirmDeleteAgent = async () => {
     if (!deleteTarget) return;
@@ -175,29 +119,8 @@ export function GatewayAgentsTab({
     }
   };
 
-  const findRule = (
-    agentId: string,
-    targetKind: 'credential' | 'group' | 'wildcard',
-    targetPattern: string,
-    connectorFamily: 'api' | 'mail',
-  ): PermissionRuleDTO | undefined =>
-    rules.find(
-      (r) =>
-        r.agentId === agentId &&
-        r.targetKind === targetKind &&
-        r.targetPattern === targetPattern &&
-        r.connectorFamily === connectorFamily,
-    );
-
   // Optimistic rule update matched by composite key + per-key sequence counter to prevent out-of-order races
-  const handleSetRule = async (input: {
-    agentId: string;
-    targetKind: 'credential' | 'group' | 'wildcard';
-    targetPattern: string;
-    connectorFamily: 'api' | 'mail';
-    tier: ApiPermissionTier | MailPermissionTier;
-    allowJitLease?: boolean;
-  }) => {
+  const handleSetRule = async (input: SetAgentRuleInput) => {
     const safeAllowJit =
       input.tier === 'off' || input.tier === 'read' ? false : Boolean(input.allowJitLease);
     const key = ruleCompositeKey(input);
@@ -270,10 +193,6 @@ export function GatewayAgentsTab({
     }
   };
 
-  const openAgentModal = () => {
-    setAgentModalOpen(true);
-  };
-
   return (
     <>
       <div className="animate-panel-swap space-y-5">
@@ -282,7 +201,7 @@ export function GatewayAgentsTab({
             <h2 className="font-display text-xl text-mist-50">{t('gwAg.title')}</h2>
             <p className="text-xs text-mist-400">{t('gwAg.desc')}</p>
           </div>
-          <Button size="sm" onClick={openAgentModal}>
+          <Button size="sm" onClick={() => setAgentModalOpen(true)}>
             <PlusIcon className="h-4 w-4" />
             {t('gwAg.connectBtn')}
           </Button>
@@ -294,7 +213,7 @@ export function GatewayAgentsTab({
             title={t('gwAg.emptyTitle')}
             description={t('gwAg.emptyDesc')}
             action={
-              <Button onClick={openAgentModal}>
+              <Button onClick={() => setAgentModalOpen(true)}>
                 <PlusIcon className="h-4 w-4" />
                 {t('gwAg.connectFirst')}
               </Button>
@@ -352,28 +271,31 @@ export function GatewayAgentsTab({
                     </button>
 
                     <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
-                      <button
+                      <Button
                         type="button"
+                        variant={ag.status === 'killed' ? 'secondary' : 'danger'}
+                        size="sm"
                         disabled={busyAgentIds.has(ag.id)}
                         onClick={() => void applyAgentKill(ag.id, ag.status !== 'killed', true)}
                         className={cn(
-                          'inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 active:scale-95 disabled:pointer-events-none disabled:opacity-50',
-                          ag.status === 'killed'
-                            ? 'border border-mint-400/30 bg-mint-400/10 text-mint-300 hover:bg-mint-400/20'
-                            : 'border border-coral-400/30 bg-coral-500/10 text-coral-300 hover:bg-coral-500/20',
+                          'h-7 gap-1.5 px-2.5',
+                          ag.status === 'killed' &&
+                            'border-mint-400/30 bg-mint-400/10 text-mint-300 hover:border-mint-400/40 hover:bg-mint-400/20',
                         )}
                       >
                         <BoltIcon className="h-3.5 w-3.5" />
                         {ag.status === 'killed' ? t('gwAg.reenable') : t('gwAg.killSwitch')}
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
+                        variant="ghost"
+                        size="sm"
                         onClick={() => setDeleteTarget(ag)}
-                        className="rounded-md p-1.5 text-mist-500 transition-[color,background-color] duration-150 hover:bg-coral-500/10 hover:text-coral-300"
+                        className="h-7 px-1.5 text-mist-500 hover:bg-coral-500/10 hover:text-coral-300"
                         aria-label={t('gwAg.removeAria', { name: ag.name })}
                       >
                         <TrashIcon className="h-3.5 w-3.5" />
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 );
@@ -381,212 +303,14 @@ export function GatewayAgentsTab({
             </div>
 
             {selectedAgent ? (
-              <Card key={selectedAgent.id} className="animate-panel-swap min-w-0 p-5 sm:p-6">
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.06] pb-4">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="font-display text-xl text-mist-50">{selectedAgent.name}</h3>
-                      <Badge tone="neutral">
-                        {t('gwAg.defaultBadge', {
-                          tier: getApiTierLabel(selectedAgent.defaultTier, t),
-                        })}
-                      </Badge>
-                    </div>
-                    <p className="mt-1 text-xs text-mist-400">
-                      <strong className="text-mist-200">{t('gw.tier.off')}</strong> {t('gwAg.legendOff')} ·{' '}
-                      <strong className="text-mist-200">{t('gw.tier.read')}</strong> {t('gwAg.legendRead')} ·{' '}
-                      <strong className="text-mist-200">{t('gw.tier.confirm')}</strong> {t('gwAg.legendConfirm')} ·{' '}
-                      <strong className="text-mist-200">{t('gw.tier.full')}</strong> {t('gwAg.legendFull')}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-5 space-y-3">
-                  <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-mist-500">
-                    {t('gwAg.globalHeading')}
-                  </div>
-                  <PermissionRow
-                    title={t('gwAg.allApisTitle')}
-                    subtitle={t('gwAg.allApisSub')}
-                    tiers={apiTiers}
-                    currentTier={
-                      findRule(selectedAgent.id, 'wildcard', '*', 'api')?.tier ??
-                      selectedAgent.defaultTier
-                    }
-                    allowJitLease={
-                      findRule(selectedAgent.id, 'wildcard', '*', 'api')?.allowJitLease ?? false
-                    }
-                    onSelectTier={(tier) =>
-                      handleSetRule({
-                        agentId: selectedAgent.id,
-                        targetKind: 'wildcard',
-                        targetPattern: '*',
-                        connectorFamily: 'api',
-                        tier,
-                        allowJitLease:
-                          findRule(selectedAgent.id, 'wildcard', '*', 'api')?.allowJitLease ?? false,
-                      })
-                    }
-                    onToggleJit={(allowJitLease) =>
-                      handleSetRule({
-                        agentId: selectedAgent.id,
-                        targetKind: 'wildcard',
-                        targetPattern: '*',
-                        connectorFamily: 'api',
-                        tier:
-                          findRule(selectedAgent.id, 'wildcard', '*', 'api')?.tier ??
-                          selectedAgent.defaultTier,
-                        allowJitLease,
-                      })
-                    }
-                  />
-                  <PermissionRow
-                    title={t('gwAg.mailTitle')}
-                    subtitle={t('gwAg.mailSub')}
-                    tiers={mailTiers}
-                    currentTier={findRule(selectedAgent.id, 'wildcard', '*', 'mail')?.tier ?? 'off'}
-                    onSelectTier={(tier) =>
-                      handleSetRule({
-                        agentId: selectedAgent.id,
-                        targetKind: 'wildcard',
-                        targetPattern: '*',
-                        connectorFamily: 'mail',
-                        tier,
-                      })
-                    }
-                  />
-                </div>
-
-                {serviceGroups.length > 0 ? (
-                  <div className="mt-6 space-y-3">
-                    <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-mist-500">
-                      {t('gwAg.groupsHeading')}
-                    </div>
-                    <div className="space-y-2">
-                      {serviceGroups.map((grp) => {
-                        const existing = findRule(selectedAgent.id, 'group', `group:${grp}`, 'api');
-                        const effectiveTier =
-                          existing?.tier ??
-                          findRule(selectedAgent.id, 'wildcard', '*', 'api')?.tier ??
-                          selectedAgent.defaultTier;
-                        return (
-                          <PermissionRow
-                            key={grp}
-                            title={`group:${grp}`}
-                            subtitle={
-                              existing
-                                ? t('gwAg.groupCustomSub', { tier: getApiTierLabel(existing.tier, t) })
-                                : t('gwAg.groupInheritSub', { tier: getApiTierLabel(effectiveTier, t) })
-                            }
-                            tiers={apiTiers}
-                            currentTier={existing?.tier ?? null}
-                            effectiveTier={effectiveTier}
-                            allowJitLease={existing?.allowJitLease ?? false}
-                            onReset={
-                              existing && !existing.id.startsWith('temp-')
-                                ? () => void handleDeleteRule(existing)
-                                : undefined
-                            }
-                            onSelectTier={(tier) =>
-                              handleSetRule({
-                                agentId: selectedAgent.id,
-                                targetKind: 'group',
-                                targetPattern: `group:${grp}`,
-                                connectorFamily: 'api',
-                                tier,
-                                allowJitLease: existing?.allowJitLease ?? false,
-                              })
-                            }
-                            onToggleJit={(allowJitLease) =>
-                              handleSetRule({
-                                agentId: selectedAgent.id,
-                                targetKind: 'group',
-                                targetPattern: `group:${grp}`,
-                                connectorFamily: 'api',
-                                tier:
-                                  existing?.tier ??
-                                  (effectiveTier === 'full' ? 'full' : 'confirm'),
-                                allowJitLease,
-                              })
-                            }
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-                ) : null}
-
-                {credentials.length > 0 ? (
-                  <div className="mt-6 space-y-3">
-                    <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-mist-500">
-                      {t('gwAg.overridesHeading')}
-                    </div>
-                    <div className="space-y-2">
-                      {credentials.map((cred) => {
-                        const existing = findRule(selectedAgent.id, 'credential', cred.id, 'api');
-                        const effectiveTier =
-                          existing?.tier ??
-                          findRule(selectedAgent.id, 'group', `group:${cred.groupName}`, 'api')
-                            ?.tier ??
-                          findRule(selectedAgent.id, 'wildcard', '*', 'api')?.tier ??
-                          selectedAgent.defaultTier;
-                        return (
-                          <PermissionRow
-                            key={cred.id}
-                            title={`${cred.service} · ${cred.label}`}
-                            subtitle={
-                              cred.ownerMode === 'human'
-                                ? t('gwAg.humanLockedSub')
-                                : existing
-                                  ? existing.allowJitLease
-                                    ? t('gwAg.overrideJitSub', { tier: getApiTierLabel(existing.tier, t) })
-                                    : t('gwAg.overrideSub', { tier: getApiTierLabel(existing.tier, t) })
-                                  : t('gwAg.inheritGroupSub', {
-                                      tier: getApiTierLabel(effectiveTier, t),
-                                      group: cred.groupName,
-                                    })
-                            }
-                            disabled={cred.ownerMode === 'human'}
-                            tiers={apiTiers}
-                            currentTier={existing?.tier ?? null}
-                            effectiveTier={effectiveTier}
-                            allowJitLease={existing?.allowJitLease ?? false}
-                            onReset={
-                              existing &&
-                              !existing.id.startsWith('temp-') &&
-                              cred.ownerMode !== 'human'
-                                ? () => void handleDeleteRule(existing)
-                                : undefined
-                            }
-                            onSelectTier={(tier) =>
-                              handleSetRule({
-                                agentId: selectedAgent.id,
-                                targetKind: 'credential',
-                                targetPattern: cred.id,
-                                connectorFamily: 'api',
-                                tier,
-                                allowJitLease: existing?.allowJitLease ?? false,
-                              })
-                            }
-                            onToggleJit={(allowJitLease) =>
-                              handleSetRule({
-                                agentId: selectedAgent.id,
-                                targetKind: 'credential',
-                                targetPattern: cred.id,
-                                connectorFamily: 'api',
-                                tier:
-                                  existing?.tier ??
-                                  (effectiveTier === 'full' ? 'full' : 'confirm'),
-                                allowJitLease,
-                              })
-                            }
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-                ) : null}
-              </Card>
+              <AgentPermissionsCard
+                agent={selectedAgent}
+                credentials={credentials}
+                rules={rules}
+                serviceGroups={serviceGroups}
+                onSetRule={handleSetRule}
+                onDeleteRule={handleDeleteRule}
+              />
             ) : null}
           </div>
         )}

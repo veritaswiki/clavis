@@ -42,22 +42,6 @@ export function resolveLegacyRouteRedirect(path: string): string | null {
   return `/mail?identity=${encodeURIComponent(decoded)}`;
 }
 
-const ASCII_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
-
-/** Validates a same-origin relative redirect target (rejecting protocol-relative URLs and ASCII control chars). */
-export function resolveSafeNextPath(raw: string | null): string {
-  if (
-    !raw ||
-    !raw.startsWith('/') ||
-    raw.startsWith('//') ||
-    raw.startsWith('/\\') ||
-    ASCII_CONTROL_CHAR_RE.test(raw)
-  ) {
-    return '/';
-  }
-  return raw;
-}
-
 interface RouterValue {
   path: string;
   search: string;

@@ -3,7 +3,7 @@
 (() => {
   let saved = null;
   try {
-    saved = window.localStorage.getItem('clavis_theme');
+    saved = window.localStorage.getItem('clavis:theme');
   } catch {
     // Ignore storage SecurityError in restricted browsing contexts.
   }

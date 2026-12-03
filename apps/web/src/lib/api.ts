@@ -39,8 +39,6 @@ import {
   type VaultSyncDeltaDTO,
 } from '@clavis/shared';
 
-export type { MxCheck };
-
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;

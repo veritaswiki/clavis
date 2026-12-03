@@ -13,12 +13,21 @@ import {
   AlertIcon,
   ArrowUpRightIcon,
   CheckIcon,
-  ChevronDownIcon,
   GlobeIcon,
   ShieldIcon,
   SparkIcon,
 } from './icons';
-import { Badge, Button, Callout, Disclosure, Field, Input, PasswordInput, Select, cn } from './ui';
+import {
+  Badge,
+  Button,
+  Callout,
+  Checkbox,
+  DisclosureSection,
+  Field,
+  Input,
+  PasswordInput,
+  Select,
+} from './ui';
 
 export interface CloudflareConnectCardProps {
   mode: 'setup' | 'settings';
@@ -128,13 +137,13 @@ export function CloudflareConnectCard({
     : null;
 
   return (
-    <div className="rounded-xl border border-brass-300/20 bg-brass-300/[0.04]">
-      <button
-        type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left"
-        aria-expanded={open}
-      >
+    <DisclosureSection
+      open={open}
+      onToggle={() => setOpen((prev) => !prev)}
+      className="rounded-xl border border-brass-300/20 bg-brass-300/[0.04]"
+      buttonClassName="gap-3 px-4 py-3.5"
+      bodyClassName="space-y-4 border-t border-white/[0.06] px-4 py-4"
+      header={
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-brass-300/25 bg-brass-300/10 text-brass-300">
             <SparkIcon className="h-3.5 w-3.5" />
@@ -149,18 +158,9 @@ export function CloudflareConnectCard({
             </p>
           </div>
         </div>
-        <ChevronDownIcon
-          className={cn(
-            'h-4 w-4 shrink-0 text-mist-400 transition-transform duration-150',
-            open && 'rotate-180',
-          )}
-        />
-      </button>
-
-      <Disclosure open={open}>
-        {open ? (
-        <div className="space-y-4 border-t border-white/[0.06] px-4 py-4">
-          {error ? <Callout tone="danger">{error}</Callout> : null}
+      }
+    >
+      {error ? <Callout tone="danger">{error}</Callout> : null}
 
           {result && result.ok ? (
             <div className="space-y-3">
@@ -172,7 +172,7 @@ export function CloudflareConnectCard({
                   {result.steps.map((step) => (
                     <li key={step.step} className="flex items-start gap-2">
                       {step.status === 'ok' ? (
-                        <CheckIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                        <CheckIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-mint-400" />
                       ) : step.status === 'warning' ? (
                         <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
                       ) : (
@@ -187,7 +187,7 @@ export function CloudflareConnectCard({
               {targetJumpUrl ? (
                 <a
                   href={targetJumpUrl}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brass-300 px-4 py-2.5 text-sm font-semibold text-ink-950 transition hover:bg-brass-200"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brass-300 px-4 py-2.5 text-sm font-semibold text-ink-950 transition-colors hover:bg-brass-200"
                 >
                   <span>
                     {t(mode === 'setup' ? 'cfConnect.jumpSetupBtn' : 'cfConnect.jumpConsoleBtn', {
@@ -206,7 +206,7 @@ export function CloudflareConnectCard({
                     href={TOKEN_TEMPLATE_URL}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-brass-300/30 bg-brass-300/10 px-3 py-1.5 text-xs font-medium text-brass-200 transition hover:border-brass-300/50 hover:bg-brass-300/15"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-brass-300/30 bg-brass-300/10 px-3 py-1.5 text-xs font-medium text-brass-200 transition-colors hover:border-brass-300/50 hover:bg-brass-300/15"
                   >
                     <span>{t('cfConnect.step1Link')}</span>
                     <ArrowUpRightIcon className="h-3.5 w-3.5" />
@@ -339,25 +339,21 @@ export function CloudflareConnectCard({
                     </div>
                   ) : null}
 
-                  <div className="space-y-2 text-xs text-mist-300">
-                    <label className="flex cursor-pointer items-start gap-2">
-                      <input
-                        type="checkbox"
-                        checked={configureEmailRouting}
-                        onChange={(e) => setConfigureEmailRouting(e.target.checked)}
-                        className="mt-0.5 h-3.5 w-3.5 rounded border-white/20 bg-ink-950 accent-brass-300"
-                      />
-                      <span>{t('cfConnect.optEmailRouting')}</span>
-                    </label>
-                    <label className="flex cursor-pointer items-start gap-2">
-                      <input
-                        type="checkbox"
-                        checked={configureEmailSending}
-                        onChange={(e) => setConfigureEmailSending(e.target.checked)}
-                        className="mt-0.5 h-3.5 w-3.5 rounded border-white/20 bg-ink-950 accent-brass-300"
-                      />
-                      <span>{t('cfConnect.optEmailSending')}</span>
-                    </label>
+                  <div className="space-y-2">
+                    <Checkbox
+                      checked={configureEmailRouting}
+                      onChange={setConfigureEmailRouting}
+                      label={t('cfConnect.optEmailRouting')}
+                      align="start"
+                      size="sm"
+                    />
+                    <Checkbox
+                      checked={configureEmailSending}
+                      onChange={setConfigureEmailSending}
+                      label={t('cfConnect.optEmailSending')}
+                      align="start"
+                      size="sm"
+                    />
                   </div>
 
                   <Button
@@ -373,9 +369,6 @@ export function CloudflareConnectCard({
               ) : null}
             </>
           )}
-        </div>
-        ) : null}
-      </Disclosure>
-    </div>
+    </DisclosureSection>
   );
 }
