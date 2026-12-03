@@ -1,0 +1,54 @@
+{
+  "name": "clavis",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Self-hosted, zero-knowledge email identity, password vault, and AI key-custody gateway on Cloudflare.",
+  "homepage": "https://clavis.wiki",
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@12.0.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "cloudflare": {
+    "bindings": {
+      "MAIL_BUCKET": {
+        "description": "R2 bucket storing raw inbound `.eml` messages and sanitized HTML mail bodies."
+      },
+      "GATEWAY_KEK": {
+        "description": "Optional hardening key (>=32 random chars) to separate AI Gateway & OIDC key wrapping from Durable Object storage. Leave unset for zero-config DO-managed keys, or set anytime as a Worker Secret (`openssl rand -base64 32`) or Cloudflare Secrets Store binding (`secrets_store_secrets`)."
+      }
+    }
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:web": "pnpm --filter @clavis/web build",
+    "build:extension": "pnpm --filter @clavis/extension build",
+    "build:extension:firefox": "pnpm --filter @clavis/extension build:firefox",
+    "package:extension": "node scripts/package-extensions.mjs",
+    "build:cli": "pnpm --filter clavis-cli build",
+    "build:varlock-plugin": "pnpm --filter clavis-varlock-plugin build",
+    "build:worker": "wrangler deploy --dry-run --outdir .wrangler/build",
+    "check:arch": "node scripts/check-arch.mjs",
+    "smoke:cli": "node apps/cli/dist/bin.js --version",
+    "dev": "pnpm build:web && wrangler dev",
+    "deploy": "node scripts/deploy.mjs",
+    "deploy:raw": "pnpm build && wrangler deploy",
+    "typecheck": "pnpm -r typecheck",
+    "test:deploy": "node --test scripts/deploy.test.mjs",
+    "test:e2e": "playwright test",
+    "test": "pnpm --filter @clavis/shared test && pnpm --filter clavis-varlock-plugin test && pnpm --filter @clavis/web test && pnpm --filter @clavis/extension test && pnpm --filter @clavis/worker test && pnpm --filter clavis-cli test && pnpm test:deploy",
+    "test:watch": "pnpm --filter @clavis/shared test:watch",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^24.10.0",
+    "prettier": "^3.6.0",
+    "typescript": "5.9.3",
+    "wrangler": "4.169.1"
+  }
+}

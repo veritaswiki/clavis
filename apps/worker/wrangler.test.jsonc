@@ -1,0 +1,35 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "clavis-test",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-04",
+  "durable_objects": {
+    "bindings": [
+      { "name": "ACCOUNT", "class_name": "AccountDO" },
+      { "name": "IDENTITY", "class_name": "IdentityDO" },
+      { "name": "REALTIME", "class_name": "RealtimeDO" },
+      { "name": "VAULT", "class_name": "VaultDO" },
+      { "name": "GATEWAY", "class_name": "GatewayDO" }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["AccountDO", "IdentityDO", "RealtimeDO"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["VaultDO"]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": ["GatewayDO"]
+    }
+  ],
+  "r2_buckets": [{ "binding": "MAIL_BUCKET", "bucket_name": "clavis-mail-test" }],
+  "send_email": [{ "name": "SEND_EMAIL" }],
+  "vars": {
+    "ENVIRONMENT": "test",
+    "GATEWAY_KEK": "clavis-test-gateway-kek-32-bytes-minimum"
+  }
+}

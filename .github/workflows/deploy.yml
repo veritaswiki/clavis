@@ -1,0 +1,134 @@
+name: Deploy to Cloudflare
+
+on:
+  workflow_dispatch:
+    inputs:
+      custom_domain:
+        description: 'Optional custom app domain (e.g. clavis.example.com). Leave blank for *.workers.dev.'
+        required: false
+        type: string
+        default: ''
+      mail_domain:
+        description: 'Optional default email alias domain (e.g. example.com). Leave blank to auto-derive the root domain from custom_domain.'
+        required: false
+        type: string
+        default: ''
+      notify_email:
+        description: 'Optional recipient email for one-time initial admin credentials & Clavis guide ($0 Cloudflare Email Routing; enter a verified address, a new address to trigger verification, or "auto").'
+        required: false
+        type: string
+        default: ''
+      admin_email:
+        description: 'Optional admin login email for auto-bootstrap (defaults to admin@<mail_domain>).'
+        required: false
+        type: string
+        default: ''
+      worker_name:
+        description: 'Cloudflare Worker name'
+        required: false
+        type: string
+        default: 'clavis'
+      r2_bucket:
+        description: 'Cloudflare R2 bucket name for stored mail'
+        required: false
+        type: string
+        default: 'clavis-mail'
+      dry_run:
+        description: 'Validate config and bundle without modifying live Cloudflare resources'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy Clavis Worker
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate Cloudflare API token
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLAVIS_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN}" ]; then
+            if [ "${CLAVIS_DRY_RUN}" = "true" ]; then
+              echo "::notice::CLOUDFLARE_API_TOKEN is not set; continuing offline for dry-run validation."
+            else
+              echo "::error::Missing required repository secret CLOUDFLARE_API_TOKEN. Add it in GitHub under Settings → Secrets and variables → Actions → New repository secret."
+              exit 1
+            fi
+          fi
+
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Deploy Clavis to Cloudflare
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLAVIS_CUSTOM_DOMAIN: ${{ inputs.custom_domain }}
+          CLAVIS_MAIL_DOMAIN: ${{ inputs.mail_domain }}
+          CLAVIS_NOTIFY_EMAIL: ${{ inputs.notify_email }}
+          CLAVIS_ADMIN_EMAIL: ${{ inputs.admin_email }}
+          CLAVIS_WORKER_NAME: ${{ inputs.worker_name }}
+          CLAVIS_R2_BUCKET: ${{ inputs.r2_bucket }}
+          CLAVIS_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            unset CLOUDFLARE_API_TOKEN
+          fi
+          if [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            unset CLOUDFLARE_ACCOUNT_ID
+          fi
+          trim() {
+            local v="$1"
+            v="${v#"${v%%[![:space:]]*}"}"
+            v="${v%"${v##*[![:space:]]}"}"
+            printf '%s' "$v"
+          }
+          custom_domain="$(trim "${CLAVIS_CUSTOM_DOMAIN:-}")"
+          mail_domain="$(trim "${CLAVIS_MAIL_DOMAIN:-}")"
+          notify_email="$(trim "${CLAVIS_NOTIFY_EMAIL:-}")"
+          admin_email="$(trim "${CLAVIS_ADMIN_EMAIL:-}")"
+          worker_name="$(trim "${CLAVIS_WORKER_NAME:-}")"
+          r2_bucket="$(trim "${CLAVIS_R2_BUCKET:-}")"
+          args=(scripts/deploy.mjs --yes)
+          if [ "${CLAVIS_DRY_RUN:-}" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          if [ -n "${custom_domain}" ]; then
+            args+=("--domain=${custom_domain}")
+          fi
+          if [ -n "${mail_domain}" ]; then
+            args+=("--mail-domain=${mail_domain}")
+          fi
+          if [ -n "${notify_email}" ]; then
+            args+=("--notify-email=${notify_email}")
+          fi
+          if [ -n "${admin_email}" ]; then
+            args+=("--admin-email=${admin_email}")
+          fi
+          if [ -n "${worker_name}" ]; then
+            args+=("--worker-name=${worker_name}")
+          fi
+          if [ -n "${r2_bucket}" ]; then
+            args+=("--r2-bucket=${r2_bucket}")
+          fi
+          node "${args[@]}"

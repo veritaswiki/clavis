@@ -1,0 +1,271 @@
+import { DurableObject } from 'cloudflare:workers';
+import type { Env } from '../env';
+import { internalError, internalJson } from '../lib/do';
+import { DoSql, SlidingWindowRateLimiter } from '../lib/do-sql';
+import {
+  addAudit,
+  changeOwnerPassword,
+  checkLoginRateLimit,
+  checkPasskeyOptionsRateLimit,
+  completeSetup,
+  consumePairing,
+  consumeRealtimeTicket,
+  createPairing,
+  createRealtimeTicket,
+  ensureOwnerWebAuthnUserId,
+  getAccountStateSnapshot,
+  getVaultKey,
+  listAudit,
+  listExtensionTokens,
+  loginOwner,
+  loginOwnerByPasskey,
+  recordPasskeyLoginFailure,
+  revokeExtensionToken,
+  revokeSession,
+  setDomain,
+  setVaultKey,
+  setupOwner,
+  validateSession,
+  verifyOwnerPassphrase,
+} from './account/auth';
+import {
+  createIdentity,
+  deleteIdentity,
+  getIdentity,
+  listIdentities,
+  lookupIdentity,
+  recordMailStats,
+  recordVaultCount,
+  resolveAlias,
+  syncMailStats,
+  updateIdentity,
+} from './account/identities';
+import {
+  createAliasKey,
+  deletePushSubscription,
+  getCustomDomainState,
+  getMailRetention,
+  getOtpForwarding,
+  listAliasKeys,
+  listPushSubscriptions,
+  listPushSubscriptionsInternal,
+  recordMailRetentionPurge,
+  recordPushDelivery,
+  revokeAliasKey,
+  savePushSubscription,
+  setCustomDomainState,
+  setMailRetention,
+  setOtpForwarding,
+  validateAliasKey,
+} from './account/mobile-settings';
+import {
+  approveOidcAuthorize,
+  createOidcClient,
+  deleteOidcClient,
+  getOidcJwks,
+  listOidcClients,
+  redeemOidcToken,
+  resolveOidcUserInfo,
+  validateOidcAuthorize,
+} from './account/oidc';
+import { migrateAccountSchema } from './account/schema';
+import type { AccountState, AccountStore, SessionValidation } from './account/types';
+import { getVapidInternalResponse, getVapidPublicResponse } from './account/vapid-keys';
+
+export type { AccountState, SessionValidation };
+
+/**
+ * AccountDO is the single-owner control plane: owner credentials, sessions,
+ * extension pairing, alias routing, audit log, setup state, and realtime
+ * tickets. It is addressed by the fixed name "owner" for this self-hosted
+ * single-tenant product.
+ */
+export class AccountDO extends DurableObject<Env> {
+  private readonly store: AccountStore;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    const db = new DoSql(ctx.storage.sql);
+    this.store = {
+      db,
+      storage: ctx.storage,
+      rateLimiter: new SlidingWindowRateLimiter(db, 'rate_limits'),
+      env,
+    };
+    ctx.blockConcurrencyWhile(async () => {
+      migrateAccountSchema(db);
+    });
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    try {
+      return await this.route(request);
+    } catch (error) {
+      console.error('AccountDO error', error instanceof Error ? error.message : error);
+      return internalError(500, 'internal_error', 'Account storage error');
+    }
+  }
+
+  private async route(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const method = request.method;
+    const s = this.store;
+
+    if (method === 'GET' && path === '/state') return internalJson(getAccountStateSnapshot(s));
+    if (method === 'POST' && path === '/setup') return setupOwner(s, await request.json());
+    if (method === 'POST' && path === '/login') return loginOwner(s, await request.json());
+    if (method === 'POST' && path === '/login/passkey/options-rate') {
+      return checkPasskeyOptionsRateLimit(s, await request.json());
+    }
+    if (method === 'POST' && path === '/login/passkey/check-rate') {
+      return checkLoginRateLimit(s, await request.json());
+    }
+    if (method === 'POST' && path === '/login/passkey') {
+      return loginOwnerByPasskey(s, await request.json());
+    }
+    if (method === 'POST' && path === '/login/passkey/fail') {
+      return recordPasskeyLoginFailure(s, await request.json());
+    }
+    if (method === 'GET' && path === '/owner/webauthn-user') {
+      return ensureOwnerWebAuthnUserId(s);
+    }
+    if (method === 'POST' && path === '/owner/verify-passphrase') {
+      return verifyOwnerPassphrase(s, await request.json());
+    }
+    if (method === 'POST' && path === '/owner/change-password') {
+      return changeOwnerPassword(s, await request.json());
+    }
+    if (method === 'POST' && path === '/sessions/validate') {
+      return validateSession(s, await request.json());
+    }
+    if (method === 'POST' && path === '/sessions/revoke') {
+      return revokeSession(s, await request.json());
+    }
+    if (method === 'GET' && path === '/tokens') return internalJson(listExtensionTokens(s));
+    if (method === 'POST' && path === '/tokens/revoke') {
+      return revokeExtensionToken(s, await request.json());
+    }
+    if (method === 'POST' && path === '/pairing/create') return createPairing(s);
+    if (method === 'POST' && path === '/pairing/consume') {
+      return consumePairing(s, await request.json());
+    }
+
+    if (method === 'GET' && path === '/identities') return internalJson(listIdentities(s));
+    if (method === 'POST' && path === '/identities') return createIdentity(s, await request.json());
+    if (method === 'POST' && path === '/identities/resolve') {
+      return resolveAlias(s, await request.json());
+    }
+    if (method === 'GET' && path === '/identities/lookup') return lookupIdentity(s, url);
+    const identityMatch = /^\/identities\/([^/]+)(?:\/(.+))?$/.exec(path);
+    if (identityMatch) {
+      const id = decodeURIComponent(identityMatch[1]);
+      const action = identityMatch[2] ?? null;
+      if (!action && method === 'GET') return getIdentity(s, id);
+      if (!action && method === 'PATCH') return updateIdentity(s, id, await request.json());
+      if (!action && method === 'DELETE') return deleteIdentity(s, id);
+      if (action === 'mail-stats' && method === 'POST') {
+        return recordMailStats(s, id, await request.json());
+      }
+      if (action === 'mail-stats/sync' && method === 'POST') {
+        return syncMailStats(s, id, await request.json());
+      }
+      if (action === 'vault-count' && method === 'POST') {
+        return recordVaultCount(s, id, await request.json());
+      }
+    }
+
+    if (method === 'POST' && path === '/domain') return setDomain(s, await request.json());
+    if (method === 'POST' && path === '/vault-key') return setVaultKey(s, await request.json());
+    if (method === 'GET' && path === '/vault-key') return getVaultKey(s);
+    if (method === 'POST' && path === '/setup/complete') return completeSetup(s);
+    if (method === 'GET' && path === '/audit') return internalJson(listAudit(s, url));
+    if (method === 'POST' && path === '/audit') return addAudit(s, await request.json());
+    if (method === 'POST' && path === '/realtime/ticket') return createRealtimeTicket(s);
+    if (method === 'POST' && path === '/realtime/consume') {
+      return consumeRealtimeTicket(s, await request.json());
+    }
+
+    if (method === 'GET' && path === '/alias-keys') return internalJson(listAliasKeys(s));
+    if (method === 'POST' && path === '/alias-keys') return createAliasKey(s, await request.json());
+    if (method === 'POST' && path === '/alias-keys/validate') {
+      return validateAliasKey(s, await request.json());
+    }
+    if (method === 'POST' && path === '/alias-keys/revoke') {
+      return revokeAliasKey(s, await request.json());
+    }
+
+    if (method === 'GET' && path === '/settings/domain') {
+      return internalJson(getCustomDomainState(s));
+    }
+    if (method === 'PUT' && path === '/settings/domain') {
+      return setCustomDomainState(s, await request.json());
+    }
+
+    if (method === 'GET' && path === '/settings/otp-forwarding') {
+      return internalJson(getOtpForwarding(s));
+    }
+    if (method === 'PUT' && path === '/settings/otp-forwarding') {
+      return setOtpForwarding(s, await request.json());
+    }
+
+    if (method === 'GET' && path === '/settings/mail-retention') {
+      return internalJson(getMailRetention(s));
+    }
+    if (method === 'PUT' && path === '/settings/mail-retention') {
+      return setMailRetention(s, await request.json());
+    }
+    if (method === 'POST' && path === '/settings/mail-retention/record-purge') {
+      return recordMailRetentionPurge(s, await request.json());
+    }
+
+    if (method === 'GET' && path === '/push/vapid') {
+      return getVapidPublicResponse(s, url.searchParams.get('origin'));
+    }
+    if (method === 'GET' && path === '/push/vapid/internal') {
+      return getVapidInternalResponse(s, url.searchParams.get('origin'));
+    }
+    if (method === 'GET' && path === '/push/subscriptions') {
+      return internalJson(listPushSubscriptions(s));
+    }
+    if (method === 'GET' && path === '/push/subscriptions/internal') {
+      return internalJson(listPushSubscriptionsInternal(s));
+    }
+    if (method === 'POST' && path === '/push/subscriptions') {
+      return savePushSubscription(s, await request.json());
+    }
+    const pushDeliveryMatch = /^\/push\/subscriptions\/([^/]+)\/delivery$/.exec(path);
+    if (pushDeliveryMatch && method === 'POST') {
+      return recordPushDelivery(s, decodeURIComponent(pushDeliveryMatch[1]), await request.json());
+    }
+    const pushMatch = /^\/push\/subscriptions\/([^/]+)$/.exec(path);
+    if (pushMatch && method === 'DELETE') {
+      return deletePushSubscription(s, decodeURIComponent(pushMatch[1]));
+    }
+
+    if (method === 'GET' && path === '/oidc/jwks') return getOidcJwks(s);
+    if (method === 'GET' && path === '/oidc/clients') return internalJson(listOidcClients(s));
+    if (method === 'POST' && path === '/oidc/clients') {
+      return createOidcClient(s, await request.json());
+    }
+    const oidcClientMatch = /^\/oidc\/clients\/([^/]+)$/.exec(path);
+    if (oidcClientMatch && method === 'DELETE') {
+      const ip = url.searchParams.get('ip');
+      return deleteOidcClient(s, decodeURIComponent(oidcClientMatch[1]), ip);
+    }
+    if (method === 'POST' && path === '/oidc/authorize/validate') {
+      return validateOidcAuthorize(s, await request.json());
+    }
+    if (method === 'POST' && path === '/oidc/authorize/approve') {
+      return approveOidcAuthorize(s, await request.json());
+    }
+    if (method === 'POST' && path === '/oidc/token') {
+      return redeemOidcToken(s, await request.json());
+    }
+    if (method === 'POST' && path === '/oidc/userinfo') {
+      return resolveOidcUserInfo(s, await request.json());
+    }
+
+    return internalError(404, 'not_found', 'Unknown account operation');
+  }
+}

@@ -1,0 +1,84 @@
+name: Bug report
+description: Report a bug in Clavis (Worker, Web Console, Browser Extension, CLI, or Varlock Plugin)
+title: "[bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug!
+        **Security note:** If you found a security vulnerability, **do not** open a public issue. Please report it privately via [GitHub Private Security Advisories](https://github.com/veritaswiki/clavis/security/advisories/new) or see [SECURITY.md](https://github.com/veritaswiki/clavis/blob/main/SECURITY.md).
+        **Privacy reminder:** Redact all personal emails, private domains, API keys, agent tokens (`clv_ag_*`), and Cloudflare Account IDs before submitting.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: Which part of Clavis is affected?
+      options:
+        - Cloudflare Worker / Durable Objects (`apps/worker`)
+        - Web Console (`apps/web`)
+        - Browser Extension — Chrome / Chromium (`apps/extension`)
+        - Browser Extension — Firefox (`apps/extension`)
+        - Browser Extension — Safari (`apps/extension`)
+        - Clavis CLI (`apps/cli`)
+        - Varlock Plugin (`packages/varlock-plugin`)
+        - Deploy / Scripts (`scripts/`)
+        - Documentation (`docs/`)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Clavis version or commit SHA
+      description: Output of `/healthz`, `clavis --version`, or extension version.
+      placeholder: "v0.2.0"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, browser version (if applicable), Node.js version, and Cloudflare Workers plan (Free / Paid).
+      placeholder: "macOS 15, Chrome 134, Node 22.14, Workers Free"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps to reproduce the issue (use `example.com` placeholders).
+      placeholder: |
+        1. Deploy Clavis with ...
+        2. Open `/gateway` and click ...
+        3. Observe error ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or error output (redacted)
+      description: Paste any sanitized console errors, Worker logs, or CLI output.
+      render: shell
+
+  - type: checkboxes
+    id: privacy_check
+    attributes:
+      label: Privacy & security check
+      options:
+        - label: I confirmed this report contains no real personal emails, private domains, secrets, tokens, or Cloudflare account IDs.
+          required: true
+        - label: I confirmed this is a functional bug, not an undisclosed security vulnerability.
+          required: true

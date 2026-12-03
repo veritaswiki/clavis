@@ -1,0 +1,41 @@
+export {
+  ClavisGatewayClient,
+  ClavisGatewayError,
+  GATEWAY_LEASE_PATH,
+  gatewayApprovalStatusPath,
+  type ClavisApprovalDTO,
+  type ClavisGatewayClientOptions,
+  type ClavisLeaseDTO,
+  type LeaseRequestParams,
+} from './client';
+export {
+  DEFAULT_APPROVAL_TIMEOUT_MS,
+  DEFAULT_LEASE_TTL_SECONDS,
+  DEFAULT_POLL_INTERVAL_MS,
+  MAX_LEASE_TTL_SECONDS,
+  MIN_LEASE_TTL_SECONDS,
+  defaultClavisConfigPath,
+  expandHomePath,
+  isLocalhostHost,
+  normalizeClavisUrl,
+  parseBooleanOption,
+  parseDurationMs,
+  parseLeaseTtlSeconds,
+  readClavisConfigFile,
+  validateClavisToken,
+  type ClavisStoredConfig,
+} from './config';
+export { registerClavisPlugin, type ClavisPluginRuntimeOverrides } from './register';
+export type {
+  VarlockDataTypeDef,
+  VarlockErrorCtor,
+  VarlockErrorOptions,
+  VarlockPluginApi,
+  VarlockPluginCache,
+  VarlockPluginCacheTtl,
+  VarlockPluginLib,
+  VarlockResolvedValue,
+  VarlockResolver,
+  VarlockResolverDef,
+  VarlockRootDecoratorDef,
+} from './varlock-types';

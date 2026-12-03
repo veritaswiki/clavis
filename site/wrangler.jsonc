@@ -1,0 +1,16 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "clavis-site",
+  "compatibility_date": "2026-08-04",
+  "assets": {
+    "directory": "./public",
+    "not_found_handling": "404-page"
+  },
+  "routes": [
+    { "pattern": "clavis.wiki", "custom_domain": true },
+    { "pattern": "www.clavis.wiki", "custom_domain": true }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}

@@ -1,0 +1,734 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { resolveBuildSteps } from './build.mjs';
+import {
+  buildEphemeralWranglerConfig,
+  buildGitHubMaskLines,
+  computeMissingSecrets,
+  deriveMailDomainFromCustomDomain,
+  formatGitHubStepSummary,
+  formatHandoverFailureRecovery,
+  generateInitialAdminPassword,
+  generateVapidKeyPair,
+  isGitHubActions,
+  isWorkersCi,
+  parseAccountsFromWhoami,
+  parseActiveZonesResponse,
+  parseDeployArgs,
+  parseEmailDestinationsResponse,
+  parseJsonc,
+  parseR2BucketNames,
+  parseSecretNames,
+  parseWorkersDevUrl,
+  resolveBootstrapAdminEmail,
+  resolveEffectiveDeployMailDomain,
+  resolveExistingSecretNames,
+  resolveNotifyDestinationPlan,
+  validateDeployDomain,
+} from './deploy-lib.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+test('validateDeployDomain canonicalizes valid domains and rejects invalid hosts', () => {
+  const valid = validateDeployDomain('  Clavis.Example.COM. ', 'app');
+  assert.equal(valid.ok, true);
+  assert.equal(valid.hostname, 'clavis.example.com');
+  assert.equal(valid.registrableDomain, 'example.com');
+  assert.deepEqual(valid.zoneCandidates, ['clavis.example.com', 'example.com']);
+
+  const coUk = validateDeployDomain('vault.corp.co.uk', 'app');
+  assert.equal(coUk.ok, true);
+  assert.equal(coUk.registrableDomain, 'corp.co.uk');
+  assert.deepEqual(coUk.zoneCandidates, ['vault.corp.co.uk', 'corp.co.uk']);
+
+  for (const bad of [
+    '',
+    'https://clavis.example.com',
+    'clavis.example.com:443',
+    'clavis.example.com/path',
+    '*.example.com',
+    '127.0.0.1',
+    'localhost',
+    'clavis.local',
+    'co.uk',
+    'clavis.demo.workers.dev',
+  ]) {
+    const res = validateDeployDomain(bad, 'app');
+    assert.equal(res.ok, false, `expected "${bad}" to be rejected`);
+  }
+});
+
+test('parseDeployArgs parses flags cleanly and rejects invalid combinations', () => {
+  const parsed = parseDeployArgs([
+    '--',
+    '--domain',
+    'Clavis.Example.com',
+    '--mail-domain=Example.com',
+    '--worker-name',
+    'clavis-prod',
+    '--r2-bucket',
+    'clavis-mail-prod',
+    '--account-id',
+    '0123456789abcdef0123456789abcdef',
+    '--dry-run',
+    '--yes',
+    '--skip-build',
+  ]);
+  assert.equal(parsed.domain, 'clavis.example.com');
+  assert.equal(parsed.mailDomain, 'example.com');
+  assert.equal(parsed.workerName, 'clavis-prod');
+  assert.equal(parsed.r2Bucket, 'clavis-mail-prod');
+  assert.equal(parsed.accountId, '0123456789abcdef0123456789abcdef');
+  assert.equal(parsed.dryRun, true);
+  assert.equal(parsed.yes, true);
+  assert.equal(parsed.skipBuild, true);
+
+  assert.throws(() => parseDeployArgs(['--domain', 'clavis.example.com', '--no-domain']));
+  assert.throws(() => parseDeployArgs(['--domain', 'https://clavis.example.com']));
+  assert.throws(() => parseDeployArgs(['--account-id', 'not-hex']));
+  assert.throws(() => parseDeployArgs(['--unknown-flag']));
+});
+
+test('buildEphemeralWranglerConfig injects custom_domain route and vars without mutating base or leaking secrets', () => {
+  const base = parseJsonc(readFileSync(join(ROOT, 'wrangler.jsonc'), 'utf8'));
+  const snapshot = JSON.stringify(base);
+
+  const generated = buildEphemeralWranglerConfig(
+    {
+      ...base,
+      vars: { ...base.vars, GATEWAY_KEK: 'should-be-stripped', CLOUDFLARE_API_TOKEN: 'should-be-stripped' },
+    },
+    {
+      workerName: 'clavis-custom',
+      r2Bucket: 'custom-mail-bucket',
+      accountId: '0123456789abcdef0123456789abcdef',
+      customDomain: 'clavis.example.com',
+      mailDomain: 'example.com',
+    },
+  );
+
+  assert.equal(JSON.stringify(base), snapshot, 'base config must not be mutated');
+  assert.equal(generated.name, 'clavis-custom');
+  assert.equal(generated.account_id, '0123456789abcdef0123456789abcdef');
+  assert.equal(generated.workers_dev, true);
+  assert.deepEqual(generated.routes, [{ pattern: 'clavis.example.com', custom_domain: true }]);
+  assert.equal(generated.r2_buckets[0].bucket_name, 'custom-mail-bucket');
+  assert.equal(generated.vars.APP_DOMAIN, 'clavis.example.com');
+  assert.equal(generated.vars.MAIL_DOMAIN, 'example.com');
+  assert.equal(generated.vars.CLOUDFLARE_API_TOKEN, undefined);
+  assert.equal(generated.vars.GATEWAY_KEK, undefined);
+});
+
+test('computeMissingSecrets NEVER overwrites existing secrets and generates valid P-256 VAPID keys', () => {
+  // Fresh deploy: all 4 secrets generated (GATEWAY_KEK + 3 VAPID keys)
+  const fresh = computeMissingSecrets([], {
+    customDomain: 'clavis.example.com',
+    mailDomain: 'example.com',
+  });
+  assert.deepEqual(fresh.skipped, []);
+  assert.equal(fresh.warnings.length, 0);
+  assert.ok(fresh.toUpload.GATEWAY_KEK.length >= 32);
+  assert.equal(fresh.toUpload.SETUP_TOKEN, undefined);
+  assert.equal(fresh.toUpload.VAPID_SUBJECT, 'mailto:noreply@example.com');
+
+  const pubBytes = Buffer.from(fresh.toUpload.VAPID_PUBLIC_KEY, 'base64url');
+  const privBytes = Buffer.from(fresh.toUpload.VAPID_PRIVATE_KEY, 'base64url');
+  assert.equal(pubBytes.length, 65);
+  assert.equal(pubBytes[0], 0x04);
+  assert.equal(privBytes.length, 32);
+
+  // Existing deployment: preserve GATEWAY_KEK
+  const partial = computeMissingSecrets(['GATEWAY_KEK'], {
+    customDomain: 'clavis.example.com',
+  });
+  assert.deepEqual(partial.skipped, ['GATEWAY_KEK']);
+  assert.equal(partial.toUpload.GATEWAY_KEK, undefined);
+  assert.ok(partial.toUpload.VAPID_PUBLIC_KEY);
+  assert.ok(partial.toUpload.VAPID_PRIVATE_KEY);
+  assert.equal(partial.toUpload.VAPID_SUBJECT, 'mailto:noreply@clavis.example.com');
+
+  // Partial VAPID state: never overwrite the existing half
+  const halfVapid = computeMissingSecrets(['GATEWAY_KEK', 'VAPID_PUBLIC_KEY', 'VAPID_SUBJECT']);
+  assert.equal(Object.keys(halfVapid.toUpload).length, 0);
+  assert.equal(halfVapid.warnings.length, 1);
+
+  // Direct VAPID keypair sanity
+  const pair = generateVapidKeyPair();
+  assert.equal(Buffer.from(pair.publicKey, 'base64url').length, 65);
+  assert.equal(Buffer.from(pair.privateKey, 'base64url').length, 32);
+});
+
+test('wrangler output parsers handle whoami, r2 list, secret list, and deploy URLs', () => {
+  const whoamiOut = `
+┌────────────────────┬──────────────────────────────────┐
+│ Account Name       │ Account ID                       │
+├────────────────────┼──────────────────────────────────┤
+│ Personal Cloud     │ 0123456789abcdef0123456789abcdef │
+│ Staging Team       │ fedcba9876543210fedcba9876543210 │
+└────────────────────┴──────────────────────────────────┘`;
+  assert.deepEqual(parseAccountsFromWhoami(whoamiOut), [
+    { name: 'Personal Cloud', id: '0123456789abcdef0123456789abcdef' },
+    { name: 'Staging Team', id: 'fedcba9876543210fedcba9876543210' },
+  ]);
+
+  assert.deepEqual(
+    parseR2BucketNames('name: clavis-mail\ncreation_date: 2026-01-01\nname: backups\n'),
+    ['clavis-mail', 'backups'],
+  );
+
+  assert.deepEqual(
+    parseSecretNames('[{"name":"GATEWAY_KEK","type":"secret_text"},{"name":"VAPID_PUBLIC_KEY"}]'),
+    ['GATEWAY_KEK', 'VAPID_PUBLIC_KEY'],
+  );
+
+  assert.equal(
+    parseWorkersDevUrl('Published clavis (1.2s)\n  https://clavis.demo.workers.dev\n'),
+    'https://clavis.demo.workers.dev',
+  );
+});
+
+test('scripts/deploy.mjs --help and --dry-run work cleanly and clean up ephemeral config', () => {
+  const help = spawnSync(process.execPath, [join(ROOT, 'scripts/deploy.mjs'), '--help'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /--domain/);
+  assert.match(help.stdout, /--dry-run/);
+
+  const dryRunArgs = [
+    join(ROOT, 'scripts/deploy.mjs'),
+    '--domain',
+    'clavis.example.com',
+    '--mail-domain',
+    'example.com',
+    '--dry-run',
+    '--yes',
+  ];
+  if (existsSync(join(ROOT, 'apps/web/dist'))) {
+    dryRunArgs.push('--skip-build');
+  }
+  const dryRun = spawnSync(process.execPath, dryRunArgs, {
+    cwd: ROOT,
+    encoding: 'utf8',
+    env: { ...process.env, CLOUDFLARE_API_TOKEN: '', CLOUDFLARE_ACCOUNT_ID: '' },
+  });
+  assert.equal(dryRun.status, 0, `dry-run failed:\n${dryRun.stdout}\n${dryRun.stderr}`);
+  assert.match(dryRun.stdout, /custom_domain: true/);
+  assert.match(dryRun.stdout, /Dry-Run Summary/);
+  assert.equal(
+    existsSync(join(ROOT, '.wrangler.deploy.jsonc')),
+    false,
+    'ephemeral deploy config must be cleaned up automatically',
+  );
+
+  // Non-interactive live invocation without --yes or --dry-run must refuse safely
+  const guarded = spawnSync(process.execPath, [join(ROOT, 'scripts/deploy.mjs')], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    env: { ...process.env, CLOUDFLARE_API_TOKEN: '', WORKERS_CI: '' },
+  });
+  assert.notEqual(guarded.status, 0);
+  assert.match(guarded.stderr, /Non-interactive terminal detected/);
+});
+
+test('CI environment detection, secret masking, and Job Summary formatting', () => {
+  assert.equal(isWorkersCi({ WORKERS_CI: '1' }), true);
+  assert.equal(isWorkersCi({ WORKERS_CI: 'true' }), true);
+  assert.equal(isWorkersCi({ WORKERS_CI: '0' }), false);
+  assert.equal(isWorkersCi({}), false);
+
+  assert.equal(isGitHubActions({ GITHUB_ACTIONS: 'true' }), true);
+  assert.equal(isGitHubActions({ GITHUB_ACTIONS: 'TRUE' }), true);
+  assert.equal(isGitHubActions({ GITHUB_ACTIONS: 'false' }), false);
+  assert.equal(isGitHubActions({}), false);
+
+  const maskLines = buildGitHubMaskLines({
+    GATEWAY_KEK: 'super-secret-kek-value-abcdef123456',
+    VAPID_PRIVATE_KEY: 'super-secret-vapid-value-1234567890',
+    DUP: 'super-secret-kek-value-abcdef123456',
+    EMPTY: '   ',
+  });
+  assert.deepEqual(maskLines, [
+    '::add-mask::super-secret-kek-value-abcdef123456',
+    '::add-mask::super-secret-vapid-value-1234567890',
+  ]);
+
+  const liveSummary = formatGitHubStepSummary({
+    dryRun: false,
+    workerName: 'clavis-prod',
+    r2Bucket: 'clavis-mail-prod',
+    customDomain: 'clavis.example.com',
+    workersDevUrl: 'https://clavis-prod.example.workers.dev',
+    mailDomain: 'example.com',
+    provisionedSecrets: ['GATEWAY_KEK', 'VAPID_PRIVATE_KEY'],
+    preservedSecrets: ['VAPID_PUBLIC_KEY'],
+    healthOk: true,
+    healthVersion: '0.1.2',
+    setupPending: true,
+  });
+  assert.match(liveSummary, /https:\/\/clavis\.example\.com/);
+  assert.match(liveSummary, /https:\/\/clavis-prod\.example\.workers\.dev/);
+  assert.match(liveSummary, /`clavis-prod`/);
+  assert.match(liveSummary, /`GATEWAY_KEK`, `VAPID_PRIVATE_KEY`/);
+  assert.match(liveSummary, /https:\/\/clavis\.example\.com\/setup/);
+  assert.match(liveSummary, /Email preview/);
+});
+
+test('scripts/deploy.mjs supports WORKERS_CI=1 and writes GITHUB_STEP_SUMMARY on dry-run', () => {
+  const workersCiRun = spawnSync(
+    process.execPath,
+    [join(ROOT, 'scripts/deploy.mjs'), '--dry-run'],
+    {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: { ...process.env, WORKERS_CI: '1', CLOUDFLARE_API_TOKEN: '', CLOUDFLARE_ACCOUNT_ID: '' },
+    },
+  );
+  assert.equal(
+    workersCiRun.status,
+    0,
+    `WORKERS_CI dry-run failed:\n${workersCiRun.stdout}\n${workersCiRun.stderr}`,
+  );
+  assert.match(workersCiRun.stdout, /WORKERS_CI/);
+  assert.match(workersCiRun.stdout, /Workers Builds dry-run succeeded/);
+  assert.equal(existsSync(join(ROOT, '.wrangler.deploy.jsonc')), false);
+
+  const tmpDir = mkdtempSync(join(tmpdir(), 'clavis-gh-summary-'));
+  const summaryPath = join(tmpDir, 'summary.md');
+  try {
+    const args = [
+      join(ROOT, 'scripts/deploy.mjs'),
+      '--domain',
+      'clavis.example.com',
+      '--mail-domain',
+      'example.com',
+      '--dry-run',
+      '--yes',
+    ];
+    if (existsSync(join(ROOT, 'apps/web/dist'))) {
+      args.push('--skip-build');
+    }
+    const ghRun = spawnSync(process.execPath, args, {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        WORKERS_CI: '',
+        GITHUB_ACTIONS: 'true',
+        GITHUB_STEP_SUMMARY: summaryPath,
+        CLOUDFLARE_API_TOKEN: '',
+        CLOUDFLARE_ACCOUNT_ID: '',
+      },
+    });
+    assert.equal(ghRun.status, 0, `GitHub dry-run failed:\n${ghRun.stdout}\n${ghRun.stderr}`);
+    const summaryContent = readFileSync(summaryPath, 'utf8');
+    assert.match(summaryContent, /Clavis Deploy — Dry Run/);
+    assert.match(summaryContent, /clavis\.example\.com/);
+    assert.match(summaryContent, /example\.com/);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('GitHub Actions deploy workflow enforces workflow_dispatch, minimal permissions, and zero raw input shell interpolation', () => {
+  const workflowPath = join(ROOT, '.github/workflows/deploy.yml');
+  assert.equal(existsSync(workflowPath), true, '.github/workflows/deploy.yml must exist');
+  const yaml = readFileSync(workflowPath, 'utf8');
+
+  // Trigger must be workflow_dispatch only
+  const onSection = yaml.match(/^on:\n([\s\S]*?)^\S/m)?.[1] ?? '';
+  assert.match(onSection, /^\s+workflow_dispatch:/m);
+  assert.doesNotMatch(onSection, /^\s+(push|pull_request|schedule):/m);
+
+  // Required inputs
+  for (const inputName of [
+    'custom_domain',
+    'mail_domain',
+    'notify_email',
+    'admin_email',
+    'worker_name',
+    'r2_bucket',
+    'dry_run',
+  ]) {
+    assert.match(yaml, new RegExp(`^\\s+${inputName}:`, 'm'), `missing workflow input ${inputName}`);
+  }
+
+  // Minimal permissions & concurrency
+  assert.match(yaml, /^permissions:\n\s+contents:\s*read/m);
+  assert.match(yaml, /^concurrency:\n\s+group:\s*cloudflare-deploy\n\s+cancel-in-progress:\s*false/m);
+
+  // pnpm/action-setup@v4 must inherit packageManager without specifying with.version
+  assert.match(yaml, /uses:\s*pnpm\/action-setup@v4/);
+  assert.doesNotMatch(yaml, /uses:\s*pnpm\/action-setup@v4\n\s+with:\n[\s\S]*?\bversion:/);
+
+  // Scan every run: block (single-line or folded/literal multiline) for unsafe ${{ inputs.* }} / ${{ secrets.* }} interpolation
+  const lines = yaml.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = lines[i].match(/^(\s*)run:\s*(.*)$/);
+    if (!match) continue;
+    const baseIndent = match[1].length;
+    const inlineBody = match[2].trim();
+    const runLines = [];
+    if (inlineBody === '|' || inlineBody === '>' || inlineBody === '|-' || inlineBody === '>-') {
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const line = lines[j];
+        if (line.trim() === '') {
+          runLines.push(line);
+          continue;
+        }
+        const indent = line.match(/^(\s*)/)[1].length;
+        if (indent <= baseIndent) break;
+        runLines.push(line);
+      }
+    } else {
+      runLines.push(inlineBody);
+    }
+    const runBlock = runLines.join('\n');
+    assert.doesNotMatch(
+      runBlock,
+      /\$\{\{\s*(inputs|github\.event\.inputs|secrets)\./,
+      `Unsafe raw expression interpolation inside run: block:\n${runBlock}`,
+    );
+  }
+});
+
+test('Cloudflare Deploy Button metadata (.dev.vars.example, package.json, README.md, build.mjs) is zero-friction and consistent', () => {
+  const devVars = readFileSync(join(ROOT, '.dev.vars.example'), 'utf8');
+  const activeKeys = new Map();
+  for (const rawLine of devVars.split('\n')) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    assert.notEqual(eq, -1, `Invalid line in .dev.vars.example: ${line}`);
+    activeKeys.set(line.slice(0, eq).trim(), line.slice(eq + 1).trim());
+  }
+  assert.equal(
+    activeKeys.size,
+    0,
+    '.dev.vars.example must not declare mandatory active secret prompts so Deploy to Cloudflare works with zero manual secret inputs',
+  );
+  assert.match(devVars, /#\s*GATEWAY_KEK=/, '.dev.vars.example should keep GATEWAY_KEK documented as optional hardening');
+
+  const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+  assert.ok(pkg.cloudflare?.bindings?.MAIL_BUCKET?.description);
+  assert.ok(pkg.cloudflare?.bindings?.GATEWAY_KEK?.description);
+  assert.equal(pkg.scripts?.build, 'node scripts/build.mjs');
+  assert.deepEqual(resolveBuildSteps({ WORKERS_CI: '1' }), ['build:web']);
+  assert.deepEqual(resolveBuildSteps({}), [
+    'build:web',
+    'build:extension',
+    'build:cli',
+    'build:varlock-plugin',
+    'build:worker',
+  ]);
+
+  const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
+  assert.match(
+    readme,
+    /\[!\[Deploy to Cloudflare\]\(https:\/\/deploy\.workers\.cloudflare\.com\/button\)\]\(https:\/\/deploy\.workers\.cloudflare\.com\/\?url=https:\/\/github\.com\/veritaswiki\/clavis\)/,
+  );
+  assert.doesNotMatch(readme, /your-org\/clavis/);
+});
+
+test('deploy domain auto-derivation and active Cloudflare zone parsing', () => {
+  assert.equal(deriveMailDomainFromCustomDomain('clavis.example.com'), 'example.com');
+  assert.equal(deriveMailDomainFromCustomDomain('id.example.co.uk'), 'example.co.uk');
+  assert.equal(deriveMailDomainFromCustomDomain('example.com'), 'example.com');
+  assert.equal(deriveMailDomainFromCustomDomain('clavis.demo.workers.dev'), null);
+
+  assert.equal(resolveEffectiveDeployMailDomain('clavis.example.com', undefined), 'example.com');
+  assert.equal(
+    resolveEffectiveDeployMailDomain('clavis.example.com', 'mail.example.com'),
+    'mail.example.com',
+  );
+  assert.equal(resolveEffectiveDeployMailDomain(undefined, undefined), undefined);
+
+  const zones = parseActiveZonesResponse({
+    success: true,
+    result: [
+      { id: 'z2', name: 'Example.Com' },
+      { id: 'z1', name: 'alpha.dev' },
+      { id: 'z2-dup', name: 'example.com' },
+    ],
+  });
+  assert.deepEqual(zones, [
+    { id: 'z1', name: 'alpha.dev' },
+    { id: 'z2', name: 'example.com' },
+  ]);
+
+  // Dry-run with --domain only must auto-derive root mail domain
+  const args = [
+    join(ROOT, 'scripts/deploy.mjs'),
+    '--domain',
+    'clavis.example.com',
+    '--dry-run',
+    '--yes',
+  ];
+  if (existsSync(join(ROOT, 'apps/web/dist'))) {
+    args.push('--skip-build');
+  }
+  const res = spawnSync(process.execPath, args, {
+    cwd: ROOT,
+    encoding: 'utf8',
+    env: { ...process.env, CLOUDFLARE_API_TOKEN: '', CLOUDFLARE_ACCOUNT_ID: '' },
+  });
+  assert.equal(res.status, 0, `dry-run failed:\n${res.stdout}\n${res.stderr}`);
+  assert.match(res.stdout, /Auto-derived mail routing domain from custom domain: example\.com/);
+  assert.match(res.stdout, /Mail domain:\s+example\.com/);
+});
+
+test('zero-cost welcome handover email destination planning, args, and summary formatting', () => {
+  const parsed = parseDeployArgs([
+    '--domain',
+    'clavis.example.com',
+    '--notify-email',
+    'AUTO',
+    '--admin-email',
+    'Owner@Example.Com',
+    '--yes',
+  ]);
+  assert.equal(parsed.notifyEmail, 'auto');
+  assert.equal(parsed.adminEmail, 'owner@example.com');
+
+  assert.throws(() => parseDeployArgs(['--notify-email', 'not-an-email']), /Invalid --notify-email/);
+  assert.throws(
+    () => parseDeployArgs(['--notify-email', 'a@b.com', '--no-notify']),
+    /Cannot combine --notify-email with --no-notify/,
+  );
+
+  const destinations = parseEmailDestinationsResponse({
+    success: true,
+    result: [
+      { id: 'u1', email: 'pending@example.com', verified: null },
+      { id: 'v2', email: 'second@example.org', verified: '2025-01-01T00:00:00Z' },
+      { id: 'v1', email: 'first@example.org', verified: '2024-01-01T00:00:00Z' },
+    ],
+  });
+  assert.deepEqual(
+    destinations.map((d) => [d.email, d.verified]),
+    [
+      ['first@example.org', true],
+      ['second@example.org', true],
+      ['pending@example.com', false],
+    ],
+  );
+
+  assert.deepEqual(resolveNotifyDestinationPlan(destinations, 'auto'), {
+    action: 'ready',
+    email: 'first@example.org',
+    needsRegistration: false,
+  });
+  assert.deepEqual(resolveNotifyDestinationPlan([], 'auto'), {
+    action: 'none_verified',
+    email: null,
+    needsRegistration: false,
+  });
+  assert.deepEqual(resolveNotifyDestinationPlan(destinations, 'SECOND@example.org'), {
+    action: 'ready',
+    email: 'second@example.org',
+    needsRegistration: false,
+  });
+  assert.deepEqual(resolveNotifyDestinationPlan(destinations, 'pending@example.com'), {
+    action: 'await_verification',
+    email: 'pending@example.com',
+    needsRegistration: false,
+  });
+  assert.deepEqual(resolveNotifyDestinationPlan(destinations, 'brandnew@example.com'), {
+    action: 'register_and_verify',
+    email: 'brandnew@example.com',
+    needsRegistration: true,
+  });
+
+  const pw1 = generateInitialAdminPassword();
+  const pw2 = generateInitialAdminPassword();
+  assert.ok(pw1.length >= 16);
+  assert.notEqual(pw1, pw2);
+  assert.equal(
+    resolveBootstrapAdminEmail({ adminEmail: undefined, mailDomain: 'example.com', notifyEmail: 'x@y.com' }),
+    'admin@example.com',
+  );
+  assert.equal(
+    resolveBootstrapAdminEmail({ adminEmail: 'me@example.com', mailDomain: 'example.com', notifyEmail: 'x@y.com' }),
+    'me@example.com',
+  );
+
+  const sentSummary = formatGitHubStepSummary({
+    dryRun: false,
+    customDomain: 'clavis.example.com',
+    mailDomain: 'example.com',
+    welcomeEmail: { status: 'sent', to: 'owner@example.org', adminEmail: 'admin@example.com' },
+  });
+  assert.match(sentSummary, /Sent to `owner@example\.org`/);
+  assert.match(sentSummary, /admin@example\.com/);
+
+  const pendingSummary = formatGitHubStepSummary({
+    dryRun: false,
+    customDomain: 'clavis.example.com',
+    mailDomain: 'example.com',
+    welcomeEmail: { status: 'pending_verification', to: 'new@example.com' },
+  });
+  assert.match(pendingSummary, /Verification link sent to `new@example\.com`/);
+
+  // Handover failure after owner creation must surface credentials locally and withhold them in CI
+  const localRecovery = formatHandoverFailureRecovery({
+    adminEmail: 'admin@example.com',
+    initialPassword: 'TempRecovery!Password2026',
+    loginUrl: 'https://clavis.example.com/login',
+    error: 'SEND_EMAIL destination unverified',
+    inCi: false,
+  }).join('\n');
+  assert.match(localRecovery, /admin@example\.com/);
+  assert.match(localRecovery, /TempRecovery!Password2026/);
+  assert.match(localRecovery, /https:\/\/clavis\.example\.com\/login/);
+  assert.match(localRecovery, /SEND_EMAIL destination unverified/);
+
+  const ciRecovery = formatHandoverFailureRecovery({
+    adminEmail: 'admin@example.com',
+    initialPassword: 'TempRecovery!Password2026',
+    loginUrl: 'https://clavis.example.com/login',
+    error: 'SEND_EMAIL destination unverified',
+    inCi: true,
+  }).join('\n');
+  assert.match(ciRecovery, /admin@example\.com/);
+  assert.doesNotMatch(ciRecovery, /TempRecovery!Password2026/);
+  assert.match(ciRecovery, /withheld from CI logs/);
+
+  const failedAfterCreateSummary = formatGitHubStepSummary({
+    dryRun: false,
+    customDomain: 'clavis.example.com',
+    mailDomain: 'example.com',
+    welcomeEmail: {
+      status: 'failed',
+      to: 'owner@example.org',
+      adminEmail: 'admin@example.com',
+      ownerCreated: true,
+      error: 'SEND_EMAIL failed',
+    },
+  });
+  assert.match(failedAfterCreateSummary, /Admin account `admin@example\.com` created/);
+  assert.match(failedAfterCreateSummary, /SEND_EMAIL failed/);
+
+  // computeMissingSecrets without domains uses RFC-compliant non-.local VAPID subject
+  const bareSecrets = computeMissingSecrets([], {});
+  assert.equal(bareSecrets.toUpload.VAPID_SUBJECT, 'https://clavis.example');
+  assert.doesNotMatch(bareSecrets.toUpload.VAPID_SUBJECT, /\.local/);
+});
+
+test('resolveExistingSecretNames fails closed on non-zero exit or corrupt output to protect live GATEWAY_KEK', () => {
+  assert.deepEqual(
+    resolveExistingSecretNames({
+      status: 0,
+      stdout: '[{"name":"GATEWAY_KEK","type":"secret_text"},{"name":"VAPID_PUBLIC_KEY"}]',
+      stderr: '',
+    }),
+    ['GATEWAY_KEK', 'VAPID_PUBLIC_KEY'],
+  );
+
+  // Fresh Worker with zero secrets still returns valid JSON array `[]`
+  assert.deepEqual(resolveExistingSecretNames({ status: 0, stdout: '[]\n', stderr: '' }), []);
+
+  // Wrangler preamble before valid JSON array still parses cleanly
+  assert.deepEqual(
+    resolveExistingSecretNames({
+      status: 0,
+      stdout: ' ⛅️ wrangler 4.x\n[{"name":"GATEWAY_KEK"}]',
+      stderr: '',
+    }),
+    ['GATEWAY_KEK'],
+  );
+
+  // Non-zero exit (transient API/auth failure) MUST throw, NEVER fall back to []
+  assert.throws(
+    () =>
+      resolveExistingSecretNames({
+        status: 1,
+        stdout: '',
+        stderr: 'Authentication error: invalid Cloudflare API token',
+      }),
+    /wrangler secret list.*GATEWAY_KEK[\s\S]*Authentication error/i,
+  );
+
+  // Spawn error or signal termination MUST throw fail-closed
+  assert.throws(
+    () =>
+      resolveExistingSecretNames({
+        status: null,
+        signal: 'SIGTERM',
+        stdout: '',
+        stderr: '',
+      }),
+    /signal SIGTERM[\s\S]*GATEWAY_KEK/i,
+  );
+  assert.throws(
+    () =>
+      resolveExistingSecretNames({
+        status: null,
+        error: new Error('spawn ENOENT'),
+        stdout: '',
+        stderr: '',
+      }),
+    /spawn error[\s\S]*spawn ENOENT/i,
+  );
+
+  // Status 0 with empty or non-JSON stdout MUST throw fail-closed
+  assert.throws(
+    () => resolveExistingSecretNames({ status: 0, stdout: '   ', stderr: '' }),
+    /empty output[\s\S]*GATEWAY_KEK/i,
+  );
+  assert.throws(
+    () => resolveExistingSecretNames({ status: 0, stdout: 'unexpected error text', stderr: '' }),
+    /unparseable output[\s\S]*GATEWAY_KEK/i,
+  );
+
+  // Verify scripts/deploy.mjs uses fail-closed resolveExistingSecretNames and never falls back to []
+  const deploySrc = readFileSync(join(ROOT, 'scripts/deploy.mjs'), 'utf8');
+  assert.match(deploySrc, /resolveExistingSecretNames\(secretListRes\)/);
+  assert.doesNotMatch(deploySrc, /secretListRes\.status === 0\s*\?[\s\S]*:\s*\[\]/);
+});
+
+test('CI and release-extension workflows enforce WORKERS_CI build and tag/version parity', () => {
+  const ciYaml = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+  assert.match(ciYaml, /run:\s*WORKERS_CI=1 pnpm build/);
+
+  const releaseYaml = readFileSync(join(ROOT, '.github/workflows/release-extension.yml'), 'utf8');
+  assert.match(releaseYaml, /Verify release tag matches package\.json version/);
+  assert.match(releaseYaml, /if:\s*startsWith\(github\.ref,\s*'refs\/tags\/v'\)/);
+  assert.match(releaseYaml, /TAG_NAME:\s*\$\{\{\s*github\.ref_name\s*\}\}/);
+
+  // Ensure release tag check runs before packaging/releasing
+  const verifyIdx = releaseYaml.indexOf('Verify release tag matches package.json version');
+  const packageIdx = releaseYaml.indexOf('pnpm package:extension');
+  assert.ok(verifyIdx > 0 && packageIdx > verifyIdx, 'tag parity gate must run before packaging');
+
+  // Ensure no raw ${{ github.* }} interpolation inside run: shell blocks in release-extension.yml
+  const lines = releaseYaml.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = lines[i].match(/^(\s*)run:\s*(.*)$/);
+    if (!match) continue;
+    const baseIndent = match[1].length;
+    const inlineBody = match[2].trim();
+    const runLines = [];
+    if (inlineBody === '|' || inlineBody === '>' || inlineBody === '|-' || inlineBody === '>-') {
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const line = lines[j];
+        if (line.trim() === '') {
+          runLines.push(line);
+          continue;
+        }
+        const indent = line.match(/^(\s*)/)[1].length;
+        if (indent <= baseIndent) break;
+        runLines.push(line);
+      }
+    } else {
+      runLines.push(inlineBody);
+    }
+    const runBlock = runLines.join('\n');
+    assert.doesNotMatch(runBlock, /\$\{\{/, `Unsafe raw expression inside run: block:\n${runBlock}`);
+  }
+});

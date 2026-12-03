@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability (Private)
+    url: https://github.com/veritaswiki/clavis/security/advisories/new
+    about: Do not open public issues for security vulnerabilities. Submit a Private Security Advisory or review SECURITY.md.
+  - name: Security Policy & Invariants
+    url: https://github.com/veritaswiki/clavis/blob/main/SECURITY.md
+    about: Read Clavis's security invariants, disclosure process, and operational guidance.
+  - name: Documentation & Guides
+    url: https://clavis.wiki
+    about: Browse setup guides, AI Key-Custody Gateway docs, Varlock integration, and browser extension manuals.

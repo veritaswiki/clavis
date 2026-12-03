@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>404 — Page Not Found · Clavis</title>
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#07080b" />
+    <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
+    <script src="/assets/theme-init.js"></script>
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="container nav-inner">
+        <a class="brand" href="/" aria-label="Clavis Home">
+          <img class="brand-mark" src="/assets/favicon.svg" alt="" width="30" height="30" />
+          <span class="brand-wordmark">Clavis</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary">
+          <a href="/#features">Features</a>
+          <a href="/#ai-custody">AI Custody</a>
+          <a href="/#varlock">Varlock</a>
+          <a href="/docs/">Docs</a>
+          <a href="/privacy/">Privacy</a>
+          <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+
+        <div class="nav-actions">
+          <button
+            type="button"
+            class="icon-btn"
+            data-theme-toggle
+            aria-pressed="false"
+            aria-label="Switch to light theme"
+            title="Switch to light theme"
+          >
+            <svg class="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+            <svg class="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            id="nav-toggle"
+            class="icon-btn nav-menu-btn"
+            aria-expanded="false"
+            aria-controls="mobile-drawer"
+            aria-label="Toggle navigation menu"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div id="mobile-drawer-backdrop" class="mobile-drawer-backdrop" hidden></div>
+    <div id="mobile-drawer" class="mobile-drawer" hidden>
+      <nav aria-label="Mobile navigation">
+        <a href="/">Home</a>
+        <a href="/docs/">Docs</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+
+    <main id="main" class="notfound-wrap">
+      <div class="container">
+        <div class="notfound-card">
+          <span class="notfound-code">HTTP 404</span>
+          <h1>Route not found on clavis.wiki</h1>
+          <p>
+            The page you requested does not exist or has moved. Jump back to the overview,
+            documentation portal, or privacy policy below.
+          </p>
+          <div class="notfound-actions">
+            <a class="btn btn-primary" href="/">Back to Home</a>
+            <a class="btn btn-secondary" href="/docs/">Documentation</a>
+            <a class="btn btn-ghost" href="/privacy/">Privacy Policy</a>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-inner">
+          <div class="footer-left">
+            <a class="brand" href="/">
+              <img class="brand-mark" src="/assets/favicon.svg" alt="" width="24" height="24" />
+              <span class="brand-wordmark">Clavis</span>
+            </a>
+            <span>Apache-2.0 · MateOrg · clavis.wiki</span>
+          </div>
+          <nav class="footer-links" aria-label="Footer">
+            <a href="/docs/">Docs</a>
+            <a href="/privacy/">Privacy</a>
+            <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a
+              href="https://github.com/veritaswiki/clavis/blob/main/SECURITY.md"
+              target="_blank"
+              rel="noopener noreferrer"
+            >Security</a>
+          </nav>
+        </div>
+      </div>
+    </footer>
+
+    <script src="/assets/app.js" defer></script>
+  </body>
+</html>

@@ -1,0 +1,64 @@
+{
+  "name": "clavis-varlock-plugin",
+  "version": "0.2.0",
+  "description": "Varlock plugin to load JIT-leased secrets from a self-hosted Clavis AI Key-Custody Gateway",
+  "license": "Apache-2.0",
+  "author": "Clavis Contributors",
+  "homepage": "https://clavis.wiki",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/veritaswiki/clavis.git",
+    "directory": "packages/varlock-plugin"
+  },
+  "bugs": {
+    "url": "https://github.com/veritaswiki/clavis/issues"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./plugin": "./dist/plugin.cjs"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "keywords": [
+    "varlock",
+    "env",
+    "secrets",
+    "clavis",
+    "cloudflare",
+    "ai-agents",
+    "security"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "peerDependencies": {
+    "varlock": ">=1.22.0"
+  },
+  "peerDependenciesMeta": {
+    "varlock": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "build": "vite build && vite build --config vite.plugin.config.ts && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vite": "7.3.8",
+    "vitest": "5.1.2"
+  }
+}

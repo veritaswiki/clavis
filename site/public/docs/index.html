@@ -1,0 +1,746 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Documentation — Clavis</title>
+    <meta
+      name="description"
+      content="Complete Clavis documentation: Cloudflare one-click deploy, Email Routing privacy, Remote MCP for Claude Code / Codex / Cursor / Antigravity, URL path policies, WebCrypto HMAC & AWS SigV4 signing, Varlock, extensions, Bitwarden sync, and OIDC IdP."
+    />
+    <meta name="theme-color" content="#07080b" />
+    <link rel="canonical" href="https://clavis.wiki/docs/" />
+    <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Clavis" />
+    <meta property="og:url" content="https://clavis.wiki/docs/" />
+    <meta property="og:title" content="Documentation — Clavis" />
+    <meta
+      property="og:description"
+      content="Deploy Clavis on Cloudflare, configure Remote MCP, enforce edge path policies & HMAC/SigV4 signing, connect Varlock, and pair Chrome or Firefox."
+    />
+    <meta property="og:image" content="https://clavis.wiki/assets/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script src="/assets/theme-init.js"></script>
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="container nav-inner">
+        <a class="brand" href="/" aria-label="Clavis Home">
+          <img class="brand-mark" src="/assets/favicon.svg" alt="" width="30" height="30" />
+          <span class="brand-wordmark">Clavis</span>
+          <span class="brand-tag">Docs</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary">
+          <a href="/#features">Features</a>
+          <a href="/#ai-custody">AI Custody</a>
+          <a href="/#varlock">Varlock</a>
+          <a href="/docs/" aria-current="page">Docs</a>
+          <a href="/privacy/">Privacy</a>
+          <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+
+        <div class="nav-actions">
+          <button
+            type="button"
+            class="icon-btn"
+            data-theme-toggle
+            aria-pressed="false"
+            aria-label="Switch to light theme"
+            title="Switch to light theme"
+          >
+            <svg class="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+            <svg class="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            id="nav-toggle"
+            class="icon-btn nav-menu-btn"
+            aria-expanded="false"
+            aria-controls="mobile-drawer"
+            aria-label="Toggle navigation menu"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div id="mobile-drawer-backdrop" class="mobile-drawer-backdrop" hidden></div>
+    <div id="mobile-drawer" class="mobile-drawer" hidden>
+      <nav aria-label="Mobile navigation">
+        <a href="/">Home</a>
+        <a href="/#features">Features</a>
+        <a href="/#ai-custody">AI Custody</a>
+        <a href="/#varlock">Varlock</a>
+        <a href="/docs/" aria-current="page">Docs</a>
+        <a href="/privacy/">Privacy</a>
+        <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+
+    <div class="page-hero">
+      <div class="container">
+        <span class="section-kicker">Clavis v0.2 · Documentation</span>
+        <h1>Self-Hosting &amp; Operator Reference</h1>
+        <p>
+          Everything required to deploy Clavis on your Cloudflare account, configure domain email
+          routing, connect AI agents over Remote MCP, enforce edge signing &amp; path policies, and
+          pair desktop or mobile clients.
+        </p>
+      </div>
+    </div>
+
+    <main id="main" class="container">
+      <div class="docs-layout">
+        <aside class="docs-sidebar" aria-label="Documentation sections">
+          <p class="docs-sidebar-title">On this page</p>
+          <ul class="docs-toc">
+            <li><a href="#quickstart" class="is-active">Quickstart &amp; Deploy</a></li>
+            <li><a href="#email-routing">Email Routing &amp; Privacy</a></li>
+            <li><a href="#remote-mcp">Remote MCP Setup</a></li>
+            <li><a href="#path-policies-signing">Path Policies &amp; Edge Signing</a></li>
+            <li><a href="#varlock">Varlock Integration</a></li>
+            <li><a href="#extensions">Chrome &amp; Firefox Extensions</a></li>
+            <li><a href="#vault-oidc">Bitwarden Sync &amp; OIDC IdP</a></li>
+          </ul>
+        </aside>
+
+        <article class="prose">
+          <details class="docs-mobile-toc">
+            <summary>Jump to section</summary>
+            <ul>
+              <li><a href="#quickstart">Quickstart &amp; Cloudflare Deploy</a></li>
+              <li><a href="#email-routing">Email Routing &amp; Privacy</a></li>
+              <li><a href="#remote-mcp">Remote MCP Setup</a></li>
+              <li><a href="#path-policies-signing">URL Path Policies &amp; Edge Signing</a></li>
+              <li><a href="#varlock">Varlock Integration</a></li>
+              <li><a href="#extensions">Chrome &amp; Firefox Extensions</a></li>
+              <li><a href="#vault-oidc">Bitwarden Mobile Sync &amp; OIDC IdP</a></li>
+            </ul>
+          </details>
+
+          <!-- 1. Quickstart & Cloudflare Deploy -->
+          <section id="quickstart">
+            <h2>1. Quickstart &amp; Cloudflare Deploy</h2>
+            <p>
+              Clavis runs inside your own Cloudflare account using a single Worker, 5 SQLite-backed
+              Durable Objects (<code>AccountDO</code>, <code>IdentityDO</code>,
+              <code>VaultDO</code>, <code>GatewayDO</code>, <code>RealtimeDO</code>), and one R2
+              bucket (<code>clavis-mail</code>). No manual API tokens or secrets are required for a
+              fresh deploy: wrapping keys and Web Push VAPID keys are generated inside isolated
+              Durable Object SQLite on first use.
+            </p>
+
+            <h3>Option A — One-Click Deploy to Cloudflare</h3>
+            <p>
+              Click
+              <a
+                href="https://deploy.workers.cloudflare.com/?url=https://github.com/veritaswiki/clavis"
+                target="_blank"
+                rel="noopener noreferrer"
+              >Deploy to Cloudflare</a>
+              to clone Clavis into your GitHub/GitLab account, auto-provision R2 and all 5 Durable
+              Objects from root <code>wrangler.jsonc</code>, and deploy via Workers Builds on the
+              <strong>$0 Workers Free Tier</strong>.
+            </p>
+
+            <h3>Option B — Local Turnkey CLI</h3>
+            <div class="code-block">
+              <div class="code-head">
+                <span class="code-title">Terminal — Guided deploy with custom domain</span>
+                <button type="button" class="copy-btn" data-copy-target="doc-deploy-cli">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" />
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                  </svg>
+                  <span data-copy-label>Copy</span>
+                </button>
+              </div>
+              <pre><code id="doc-deploy-cli">git clone https://github.com/veritaswiki/clavis.git
+cd clavis
+pnpm install
+
+<span class="tok-c"># Interactive deploy wizard (provisions R2, secrets, custom domain)</span>
+pnpm run deploy -- --domain clavis.example.com
+
+<span class="tok-c"># Preview changes safely without touching live Cloudflare</span>
+pnpm run deploy -- --domain clavis.example.com --dry-run --yes</code></pre>
+            </div>
+
+            <h3>First-Run Setup Checklist</h3>
+            <ol>
+              <li>
+                Open <code>https://&lt;your-worker-url&gt;/setup</code> immediately after deploy.
+                Owner initialization executes inside a single SQLite transaction and permanently
+                locks after creation (<code>409 Conflict</code> on repeat calls).
+              </li>
+              <li>
+                Enter your owner email, mail domain (e.g. <code>example.com</code>), and master
+                vault passphrase. Remember: the vault passphrase never leaves the browser and has
+                no recovery path by design.
+              </li>
+              <li>
+                Optionally enroll a WebAuthn Passkey (Touch ID / Face ID / YubiKey) and bind a
+                custom app domain under <strong>Settings → Custom app domain</strong>.
+              </li>
+            </ol>
+
+            <h3>Optional: Cloudflare Secrets Store <code>GATEWAY_KEK</code> Hardening</h3>
+            <p>
+              To separate key-wrapping material from Durable Object storage, attach either a Worker
+              Secret (<code>wrangler secret put GATEWAY_KEK</code>, ≥ 32 random chars) or a
+              Cloudflare Secrets Store binding in <code>wrangler.jsonc</code>. Clavis transparently
+              re-wraps existing DO-managed keys on first access and fails closed if an active
+              external KEK is later removed.
+            </p>
+            <div class="code-block">
+              <div class="code-head">
+                <span class="code-title">wrangler.jsonc — Optional Secrets Store binding</span>
+                <button type="button" class="copy-btn" data-copy-target="doc-secrets-store">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" />
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                  </svg>
+                  <span data-copy-label>Copy</span>
+                </button>
+              </div>
+              <pre><code id="doc-secrets-store">{
+  <span class="tok-k">"secrets_store_secrets"</span>: [
+    {
+      <span class="tok-k">"binding"</span>: <span class="tok-s">"GATEWAY_KEK"</span>,
+      <span class="tok-k">"store_id"</span>: <span class="tok-s">"&lt;your-secrets-store-id&gt;"</span>,
+      <span class="tok-k">"secret_name"</span>: <span class="tok-s">"clavis-gateway-kek"</span>
+    }
+  ]
+}</code></pre>
+            </div>
+          </section>
+
+          <!-- 2. Email Routing & Privacy -->
+          <section id="email-routing">
+            <h2>2. Email Routing &amp; Privacy</h2>
+            <p>
+              Clavis receives per-site alias mail directly through Cloudflare Email Routing and
+              parses messages inside the Worker with <code>postal-mime</code>.
+            </p>
+            <ol>
+              <li>
+                Open <strong>Cloudflare Dashboard → Email → Email Routing</strong> and enable Email
+                Routing on your domain (<code>example.com</code>).
+              </li>
+              <li>
+                Under <strong>Routing rules → Catch-all address</strong>, set the action to
+                <strong>Send to a Worker → <code>clavis</code></strong> and enable the rule.
+              </li>
+              <li>
+                Unknown, paused, and revoked aliases are dropped silently with zero bounce
+                backscatter.
+              </li>
+            </ol>
+
+            <h3>Sender Trust &amp; Sandboxed Rendering</h3>
+            <ul>
+              <li>
+                Clavis evaluates only the <strong>first</strong>
+                <code>Authentication-Results</code> header whose authserv-id is
+                <code>mx.cloudflare.net</code>, preferring SPF <code>smtp.mailfrom</code> over HELO.
+                <strong>Verified</strong> status requires <code>dmarc=pass</code>; DKIM-only is
+                surfaced as a warning and forged upstream headers yield <code>untrusted</code>.
+              </li>
+              <li>
+                Inbound HTML is stripped of scripts, forms, styles, SVG/MathML, and event handlers,
+                rewritten with inert <code>data-clavis-href</code> links, and rendered in a
+                <code>sandbox=""</code> iframe under <code>default-src 'none'</code>. Remote images
+                stay blocked until you click <em>Load remote images</em>.
+              </li>
+              <li>
+                Mail &amp; R2 retention defaults to <code>0</code> (keep forever). Enable automatic
+                daily purge (Worker Cron <code>0 3 * * *</code>) under
+                <strong>Settings → Mail &amp; R2 retention</strong>.
+              </li>
+            </ul>
+
+            <div class="callout callout-warn">
+              <span class="callout-title">Privacy Notice: Disable Cloudflare <code>Email preview</code></span>
+              <p>
+                When onboarding a domain for outbound Cloudflare Email Sending
+                (<code>SEND_EMAIL</code>), Cloudflare enables <strong><code>Email preview</code></strong>
+                by default, retaining sent email bodies in Cloudflare logs for
+                <strong>7 days</strong>. For zero-retention outbound mail privacy, open
+                <strong>Cloudflare Dashboard → Email → Email Sending → Domain settings</strong> and
+                disable <strong><code>Email preview</code></strong> immediately after enabling your
+                sending domain.
+              </p>
+            </div>
+
+            <p>
+              Agent-created mail drafts send natively through Cloudflare’s <code>SEND_EMAIL</code>
+              binding (Workers Free allows verified destination addresses; Workers Paid includes
+              3,000 arbitrary-recipient emails/month), with optional Resend, Postmark, or SendGrid
+              fallback configured inside AI Gateway Services — or export as <code>.eml</code>.
+            </p>
+          </section>
+
+          <!-- 3. Remote MCP Setup -->
+          <section id="remote-mcp">
+            <h2>3. Remote MCP Setup</h2>
+            <p>
+              Clavis exposes a single Streamable HTTP JSON-RPC 2.0 MCP endpoint at
+              <code>https://clavis.example.com/mcp</code>. Create a scoped agent connection in
+              <strong>AI Custody Gateway → Connect Agent</strong> to obtain a revocable Bearer
+              token with explicit expiration and default permission tier.
+            </p>
+
+            <div class="tabs" data-tabs>
+              <div class="tab-list" role="tablist" aria-label="MCP Client Configurations">
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-claude"
+                  class="tab-btn"
+                  aria-selected="true"
+                  aria-controls="panel-claude"
+                  tabindex="0"
+                >
+                  Claude Code
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-codex"
+                  class="tab-btn"
+                  aria-selected="false"
+                  aria-controls="panel-codex"
+                  tabindex="-1"
+                >
+                  Codex
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-cursor"
+                  class="tab-btn"
+                  aria-selected="false"
+                  aria-controls="panel-cursor"
+                  tabindex="-1"
+                >
+                  Cursor
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-antigravity"
+                  class="tab-btn"
+                  aria-selected="false"
+                  aria-controls="panel-antigravity"
+                  tabindex="-1"
+                >
+                  Antigravity
+                </button>
+              </div>
+
+              <div id="panel-claude" class="tab-panel" role="tabpanel" aria-labelledby="tab-claude">
+                <div class="code-block">
+                  <div class="code-head">
+                    <span class="code-title">Claude Code — CLI registration or .mcp.json</span>
+                    <button type="button" class="copy-btn" data-copy-target="mcp-claude-code">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="9" y="9" width="13" height="13" rx="2" />
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                      </svg>
+                      <span data-copy-label>Copy</span>
+                    </button>
+                  </div>
+                  <pre><code id="mcp-claude-code">claude mcp add --transport http clavis https://clavis.example.com/mcp \
+  --header "Authorization: Bearer clv_agent_YOUR_TOKEN"</code></pre>
+                </div>
+              </div>
+
+              <div id="panel-codex" class="tab-panel" role="tabpanel" aria-labelledby="tab-codex" hidden>
+                <div class="code-block">
+                  <div class="code-head">
+                    <span class="code-title">Codex — ~/.codex/config.toml</span>
+                    <button type="button" class="copy-btn" data-copy-target="mcp-codex-code">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="9" y="9" width="13" height="13" rx="2" />
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                      </svg>
+                      <span data-copy-label>Copy</span>
+                    </button>
+                  </div>
+                  <pre><code id="mcp-codex-code">[mcp_servers.clavis]
+url = <span class="tok-s">"https://clavis.example.com/mcp"</span>
+bearer_token_env_var = <span class="tok-s">"CLAVIS_TOKEN"</span></code></pre>
+                </div>
+              </div>
+
+              <div id="panel-cursor" class="tab-panel" role="tabpanel" aria-labelledby="tab-cursor" hidden>
+                <div class="code-block">
+                  <div class="code-head">
+                    <span class="code-title">Cursor — ~/.cursor/mcp.json</span>
+                    <button type="button" class="copy-btn" data-copy-target="mcp-cursor-code">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="9" y="9" width="13" height="13" rx="2" />
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                      </svg>
+                      <span data-copy-label>Copy</span>
+                    </button>
+                  </div>
+                  <pre><code id="mcp-cursor-code">{
+  <span class="tok-k">"mcpServers"</span>: {
+    <span class="tok-k">"clavis"</span>: {
+      <span class="tok-k">"type"</span>: <span class="tok-s">"http"</span>,
+      <span class="tok-k">"url"</span>: <span class="tok-s">"https://clavis.example.com/mcp"</span>,
+      <span class="tok-k">"headers"</span>: {
+        <span class="tok-k">"Authorization"</span>: <span class="tok-s">"Bearer clv_agent_YOUR_TOKEN"</span>
+      }
+    }
+  }
+}</code></pre>
+                </div>
+              </div>
+
+              <div id="panel-antigravity" class="tab-panel" role="tabpanel" aria-labelledby="tab-antigravity" hidden>
+                <div class="code-block">
+                  <div class="code-head">
+                    <span class="code-title">Antigravity — mcp_config.json</span>
+                    <button type="button" class="copy-btn" data-copy-target="mcp-agy-code">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="9" y="9" width="13" height="13" rx="2" />
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                      </svg>
+                      <span data-copy-label>Copy</span>
+                    </button>
+                  </div>
+                  <pre><code id="mcp-agy-code">{
+  <span class="tok-k">"mcpServers"</span>: {
+    <span class="tok-k">"clavis"</span>: {
+      <span class="tok-k">"serverUrl"</span>: <span class="tok-s">"https://clavis.example.com/mcp"</span>,
+      <span class="tok-k">"headers"</span>: {
+        <span class="tok-k">"Authorization"</span>: <span class="tok-s">"Bearer clv_agent_YOUR_TOKEN"</span>
+      }
+    }
+  }
+}</code></pre>
+                </div>
+              </div>
+            </div>
+
+            <h3>Exposed MCP Tools</h3>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Tool</th>
+                    <th scope="col">Behavior</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>clavis_list_services</code></td>
+                    <td>Lists services visible to the agent with masked fingerprints and allowed domains only — never plaintext keys.</td>
+                  </tr>
+                  <tr>
+                    <td><code>clavis_probe_service</code></td>
+                    <td>Executes a plaintext-free connectivity and auth health check (<code>proxy_only</code>).</td>
+                  </tr>
+                  <tr>
+                    <td><code>clavis_http_request</code></td>
+                    <td>Runs the full 4-step edge custody pipeline: SSRF/domain/path checks, quota &amp; Touch ID approval, edge injection or WebCrypto signing, secret scrubbing, and immutable audit log.</td>
+                  </tr>
+                  <tr>
+                    <td><code>clavis_mail_read</code></td>
+                    <td>Lists alias identities or reads sanitized inbound messages when Mail Read tier is granted.</td>
+                  </tr>
+                  <tr>
+                    <td><code>clavis_mail_draft</code></td>
+                    <td>Creates outbound mail drafts for human review and sending via native <code>SEND_EMAIL</code> or configured SMTP API fallback.</td>
+                  </tr>
+                  <tr>
+                    <td><code>clavis_mail_manage</code></td>
+                    <td>Archives, marks read, or manages mail items under explicit Mail Manage policy.</td>
+                  </tr>
+                  <tr>
+                    <td><code>clavis_check_approval</code></td>
+                    <td>Polls status of a pending Touch ID / Face ID WebAuthn approval UUID.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- 4. URL Path Policies & Edge Signing -->
+          <section id="path-policies-signing">
+            <h2>4. URL Path Policies &amp; HMAC / SigV4 Edge Signing</h2>
+            <p>
+              Every credential stored in <code>GatewayDO</code> supports fine-grained URL path
+              rules alongside <code>allowedDomains</code>. <code>CustodyAuthorizer</code> evaluates
+              path policies <strong>before</strong> creating approvals, deducting daily quotas, or
+              unwrapping secret material.
+            </p>
+            <ul>
+              <li>
+                <strong>Fail-closed canonicalization:</strong> Resolves <code>.</code> and
+                <code>..</code>, collapses repeated slashes, decodes unreserved percent-escapes,
+                and rejects encoded separators (<code>%2F</code>, <code>%5C</code>), raw
+                backslashes, control characters or whitespace, semicolon matrix parameters
+                (<code>;</code>), and traversal escaping root.
+              </li>
+              <li>
+                <strong>Deny-overrides-allow:</strong> Supports single-segment (<code>*</code>)
+                and multi-segment (<code>**</code>) globs. Any match in <code>deniedPaths</code>
+                blocks the call even if <code>allowedPaths</code> matches.
+              </li>
+            </ul>
+
+            <div class="code-block">
+              <div class="code-head">
+                <span class="code-title">Edge Signing — HMAC-SHA256 &amp; AWS SigV4</span>
+                <button type="button" class="copy-btn" data-copy-target="doc-edge-signing">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" />
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                  </svg>
+                  <span data-copy-label>Copy</span>
+                </button>
+              </div>
+              <pre><code id="doc-edge-signing"><span class="tok-c">// Example 1: Custom HMAC-SHA256 / HMAC-SHA512 signed webhook or exchange API</span>
+{
+  <span class="tok-k">"authInjection"</span>: {
+    <span class="tok-k">"mode"</span>: <span class="tok-s">"hmac-sha256"</span>,
+    <span class="tok-k">"signatureHeader"</span>: <span class="tok-s">"X-Signature"</span>,
+    <span class="tok-k">"timestampHeader"</span>: <span class="tok-s">"X-Timestamp"</span>,
+    <span class="tok-k">"timestampFormat"</span>: <span class="tok-s">"unix-seconds"</span>,
+    <span class="tok-k">"encoding"</span>: <span class="tok-s">"hex"</span>,
+    <span class="tok-k">"stringToSign"</span>: <span class="tok-s">"{timestamp}.{method}.{pathWithQuery}.{body}"</span>
+  }
+}
+
+<span class="tok-c">// Example 2: Native AWS SigV4 (AWS APIs, Cloudflare R2 S3, MinIO, Backblaze B2)</span>
+{
+  <span class="tok-k">"authInjection"</span>: {
+    <span class="tok-k">"mode"</span>: <span class="tok-s">"aws-sigv4"</span>,
+    <span class="tok-k">"accessKeyId"</span>: <span class="tok-s">"AKIA..."</span>,
+    <span class="tok-k">"awsRegion"</span>: <span class="tok-s">"auto"</span>,
+    <span class="tok-k">"awsService"</span>: <span class="tok-s">"s3"</span>
+  }
+}</code></pre>
+            </div>
+            <p>
+              Edge signing computes signatures purely with WebCrypto over the final canonical
+              outbound HTTPS request (cleartext <code>http://</code> is refused outside localhost
+              dev/test), strips caller-supplied <code>Authorization</code>, signature, and
+              timestamp headers before signing, and scrubs secrets and derived auth values
+              (including <code>Basic</code> credentials) from responses.
+            </p>
+          </section>
+
+          <!-- 5. Varlock Integration -->
+          <section id="varlock">
+            <h2>5. Varlock Integration</h2>
+            <p>
+              Use Clavis as the personal, human-approved backend for repository
+              <code>.env.schema</code> files via <code>clavis-varlock-plugin</code> and
+              <code>clavis-cli</code> (<code>npx clavis-cli varlock-schema</code>). Generating a
+              schema queries only <code>clavis_list_services</code> metadata (never plaintext
+              values).
+            </p>
+            <div class="code-block">
+              <div class="code-head">
+                <span class="code-title">Terminal — Authenticate CLI &amp; export .env.schema</span>
+                <button type="button" class="copy-btn" data-copy-target="doc-varlock-cmd">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" />
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                  </svg>
+                  <span data-copy-label>Copy</span>
+                </button>
+              </div>
+              <pre><code id="doc-varlock-cmd">npx clavis-cli login --url https://clavis.example.com --token-stdin
+npx clavis-cli varlock-schema --proxy --ttl 300 --wait --out .env.schema
+varlock proxy run -- &lt;your-command&gt;</code></pre>
+            </div>
+            <div class="code-block">
+              <div class="code-head">
+                <span class="code-title">.env.schema — Plugin header</span>
+                <button type="button" class="copy-btn" data-copy-target="doc-varlock-schema">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" />
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                  </svg>
+                  <span data-copy-label>Copy</span>
+                </button>
+              </div>
+              <pre><code id="doc-varlock-schema"><span class="tok-c"># @plugin(clavis-varlock-plugin)</span>
+<span class="tok-c"># @initClavis(url=$CLAVIS_URL, token=$CLAVIS_TOKEN, ttl=300, waitForApproval=true)</span>
+<span class="tok-c"># @proxyConfig={egress="strict"}</span>
+<span class="tok-c"># ---</span>
+<span class="tok-k">OPENAI_API_KEY</span>=<span class="tok-f">clavis</span>(<span class="tok-s">"openai"</span>)</code></pre>
+            </div>
+            <p>
+              Override JIT lease TTLs per secret with <code>clavis("openai", ttl=120)</code>, or
+              target multiple instances using <code>@initClavis(id=prod, ...)</code> paired with
+              <code>clavis(prod, "openai")</code>. Prefer Remote MCP or
+              <code>npx clavis-cli tool http</code> whenever possible so secrets never leave the
+              Cloudflare edge.
+            </p>
+          </section>
+
+          <!-- 6. Chrome & Firefox Extensions -->
+          <section id="extensions">
+            <h2>6. Chrome &amp; Firefox Extensions</h2>
+            <p>
+              Download prebuilt signed/checksummed release archives from
+              <a
+                href="https://github.com/veritaswiki/clavis/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >GitHub Releases</a>, or build locally from source:
+            </p>
+            <div class="code-block">
+              <div class="code-head">
+                <span class="code-title">Terminal — Build Chromium &amp; Firefox MV3 packages</span>
+                <button type="button" class="copy-btn" data-copy-target="doc-ext-build">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" />
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                  </svg>
+                  <span data-copy-label>Copy</span>
+                </button>
+              </div>
+              <pre><code id="doc-ext-build">pnpm build:extension           <span class="tok-c"># Chromium MV3 -&gt; apps/extension/dist</span>
+pnpm build:extension:firefox   <span class="tok-c"># Firefox MV3 (clavis@clavis.wiki, Gecko &gt;= 121)</span>
+pnpm package:extension         <span class="tok-c"># Release zips + SHA256SUMS.txt -&gt; dist-packages/</span></code></pre>
+            </div>
+            <ul>
+              <li>
+                <strong>Chrome / Edge / Brave / Arc:</strong> Open <code>chrome://extensions</code>,
+                enable Developer mode, and load <code>apps/extension/dist</code> (or install from
+                the store).
+              </li>
+              <li>
+                <strong>Firefox (Desktop &amp; Android Nightly, Gecko ≥ 121):</strong> Open
+                <code>about:debugging#/runtime/this-firefox</code> and load
+                <code>apps/extension/dist-firefox/manifest.json</code> (add-on ID
+                <code>clavis@clavis.wiki</code>, declaring
+                <code>data_collection_permissions: { "required": ["none"] }</code>).
+              </li>
+              <li>
+                <strong>Safari (macOS / iOS):</strong> Convert <code>apps/extension/dist</code> via
+                <code>xcrun safari-web-extension-converter</code> on macOS with Xcode.
+              </li>
+              <li>
+                <strong>Pairing &amp; isolation:</strong> Generate a single-use 40-bit pairing code
+                (10-minute expiry) in the Clavis console, paste it alongside your Worker URL in
+                extension options, and grant optional host permission solely to your Worker origin.
+                The content script never sees the extension token or vault key; the session vault
+                key auto-locks after 15 minutes.
+              </li>
+            </ul>
+          </section>
+
+          <!-- 7. Bitwarden Mobile Sync & OIDC IdP -->
+          <section id="vault-oidc">
+            <h2>7. Bitwarden Mobile Sync &amp; OIDC IdP</h2>
+            <h3>Bitwarden-Compatible Mobile Vault Sync</h3>
+            <p>
+              <code>VaultDO</code> implements a clean-room Bitwarden-compatible zero-knowledge sync
+              surface under <code>/identity/*</code>, <code>/api/*</code>, and
+              <code>/notifications/*</code> (with owner admin controls under
+              <code>/api/v1/bitwarden/*</code>). Point a compatible mobile client at your
+              self-hosted Clavis URL to unlock encrypted ciphers on iOS and Android without
+              exposing your master passphrase to the Worker. Mobile alias generation is also
+              supported via scoped SimpleLogin (<code>/api/alias/*</code>,
+              <code>/api/v2/aliases</code>) and Addy.io (<code>/api/v1/aliases</code>) endpoints.
+            </p>
+
+            <h3>Native OIDC Identity Provider</h3>
+            <p>
+              Connect self-hosted apps (Grafana, Gitea, Forgejo, Outline, Tailscale custom OIDC,
+              etc.) directly to your Clavis Worker with mandatory PKCE <code>S256</code> and ES256
+              asymmetric signing keys managed in <code>AccountDO</code>:
+            </p>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Endpoint</th>
+                    <th scope="col">Purpose</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>/.well-known/openid-configuration</code></td>
+                    <td>Standard OIDC Discovery metadata document.</td>
+                  </tr>
+                  <tr>
+                    <td><code>/oauth/jwks</code></td>
+                    <td>Public ES256 JSON Web Key Set for ID token verification.</td>
+                  </tr>
+                  <tr>
+                    <td><code>/oauth/authorize</code></td>
+                    <td>Authorization endpoint with interactive owner consent &amp; mandatory PKCE <code>S256</code>.</td>
+                  </tr>
+                  <tr>
+                    <td><code>/oauth/token</code></td>
+                    <td>Authorization-code token exchange returning signed ES256 ID tokens.</td>
+                  </tr>
+                  <tr>
+                    <td><code>/oauth/userinfo</code></td>
+                    <td>Returns per-client isolated alias email and subject claims.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </article>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-inner">
+          <div class="footer-left">
+            <a class="brand" href="/">
+              <img class="brand-mark" src="/assets/favicon.svg" alt="" width="24" height="24" />
+              <span class="brand-wordmark">Clavis</span>
+            </a>
+            <span>Apache-2.0 · MateOrg · clavis.wiki</span>
+          </div>
+          <nav class="footer-links" aria-label="Footer">
+            <a href="/">Home</a>
+            <a href="/privacy/">Privacy</a>
+            <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a
+              href="https://github.com/veritaswiki/clavis/blob/main/SECURITY.md"
+              target="_blank"
+              rel="noopener noreferrer"
+            >Security</a>
+            <a href="mailto:hello@clavis.wiki">hello@clavis.wiki</a>
+          </nav>
+        </div>
+        <div class="footer-meta">
+          <span>Clean-room implementation. Self-hosted inside your own Cloudflare account.</span>
+          <span>
+            Security disclosures: <a href="mailto:security@clavis.wiki">security@clavis.wiki</a>
+          </span>
+        </div>
+      </div>
+    </footer>
+
+    <script src="/assets/app.js" defer></script>
+  </body>
+</html>

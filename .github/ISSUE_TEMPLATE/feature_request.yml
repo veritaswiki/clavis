@@ -1,0 +1,54 @@
+name: Feature request
+description: Suggest an improvement or new capability for Clavis
+title: "[feat]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping shape Clavis! Please keep Clavis's core invariants in mind:
+        100% self-hosted on Cloudflare, zero developer servers, zero-knowledge client-side vault, and clean-room implementation.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Email Aliases & Inbox
+        - Zero-Knowledge Vault & Bitwarden Sync
+        - AI Key-Custody Gateway & Remote MCP
+        - Varlock Plugin & CLI
+        - Browser Extension (Chrome / Firefox / Safari)
+        - Native OIDC Identity Provider
+        - Deploy & Cloudflare Infrastructure
+        - Documentation & Localization
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow or pain point are you trying to solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior, API, CLI flag, or UI flow you envision.
+    validations:
+      required: true
+
+  - type: textarea
+    id: security
+    attributes:
+      label: Security, privacy & zero-knowledge considerations
+      description: Does this affect origin binding, vault encryption, AI custody boundaries, or Cloudflare permissions?
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds or alternative designs you evaluated.

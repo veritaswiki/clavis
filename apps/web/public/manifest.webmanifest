@@ -1,0 +1,18 @@
+{
+  "name": "Clavis",
+  "short_name": "Clavis",
+  "description": "Self-hosted email identity, one-tap verification, and zero-knowledge password vault on Cloudflare.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#07080b",
+  "theme_color": "#07080b",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

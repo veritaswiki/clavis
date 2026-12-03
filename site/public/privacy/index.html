@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy Policy — Clavis</title>
+    <meta
+      name="description"
+      content="Clavis Privacy Policy for the Clavis Chrome extension, Firefox add-on, self-hosted Worker, and clavis.wiki website. Zero developer server, zero analytics, zero telemetry, zero-knowledge vault encryption."
+    />
+    <meta name="theme-color" content="#07080b" />
+    <link rel="canonical" href="https://clavis.wiki/privacy/" />
+    <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Clavis" />
+    <meta property="og:url" content="https://clavis.wiki/privacy/" />
+    <meta property="og:title" content="Privacy Policy — Clavis" />
+    <meta
+      property="og:description"
+      content="Zero developer servers, zero telemetry, zero-knowledge client-side vault encryption, and strict least-privilege browser extension permissions."
+    />
+    <meta property="og:image" content="https://clavis.wiki/assets/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script src="/assets/theme-init.js"></script>
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="container nav-inner">
+        <a class="brand" href="/" aria-label="Clavis Home">
+          <img class="brand-mark" src="/assets/favicon.svg" alt="" width="30" height="30" />
+          <span class="brand-wordmark">Clavis</span>
+          <span class="brand-tag">Privacy</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary">
+          <a href="/#features">Features</a>
+          <a href="/#ai-custody">AI Custody</a>
+          <a href="/#varlock">Varlock</a>
+          <a href="/docs/">Docs</a>
+          <a href="/privacy/" aria-current="page">Privacy</a>
+          <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+
+        <div class="nav-actions">
+          <button
+            type="button"
+            class="icon-btn"
+            data-theme-toggle
+            aria-pressed="false"
+            aria-label="Switch to light theme"
+            title="Switch to light theme"
+          >
+            <svg class="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+            <svg class="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            id="nav-toggle"
+            class="icon-btn nav-menu-btn"
+            aria-expanded="false"
+            aria-controls="mobile-drawer"
+            aria-label="Toggle navigation menu"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div id="mobile-drawer-backdrop" class="mobile-drawer-backdrop" hidden></div>
+    <div id="mobile-drawer" class="mobile-drawer" hidden>
+      <nav aria-label="Mobile navigation">
+        <a href="/">Home</a>
+        <a href="/#features">Features</a>
+        <a href="/#ai-custody">AI Custody</a>
+        <a href="/#varlock">Varlock</a>
+        <a href="/docs/">Docs</a>
+        <a href="/privacy/" aria-current="page">Privacy</a>
+        <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+
+    <div class="page-hero">
+      <div class="container">
+        <span class="section-kicker">Clavis · Privacy Policy</span>
+        <h1>Privacy Policy</h1>
+        <p>
+          Plain-English privacy disclosures for the Clavis Chrome extension, Firefox add-on
+          (<code>clavis@clavis.wiki</code>), self-hosted Clavis Worker, CLI, Varlock plugin, and
+          <code>clavis.wiki</code>.
+        </p>
+        <div class="meta-row">
+          <span>Maintainer: MateOrg</span>
+          <span>Effective: 2026</span>
+          <span>License: Apache-2.0</span>
+          <span>Data Collected by Developer: None</span>
+        </div>
+      </div>
+    </div>
+
+    <main id="main" class="container">
+      <article class="prose prose-narrow">
+        <div class="callout callout-mint">
+          <span class="callout-title">Summary at a glance</span>
+          <p>
+            <strong>MateOrg operates zero Clavis servers and collects zero user data.</strong>
+            Clavis is 100% self-hosted inside your own Cloudflare account. The browser extensions
+            communicate exclusively with the Worker URL you explicitly configure, encrypt vault
+            items locally before upload, and contain zero analytics, zero telemetry, and zero ads.
+          </p>
+        </div>
+
+        <section id="no-developer-server">
+          <h2>1. No Developer Server &amp; Self-Hosted Trust Boundary</h2>
+          <p>
+            Clavis is open-source software that you deploy into your own Cloudflare account
+            (Cloudflare Workers, SQLite Durable Objects, R2 storage, and Email Routing). Neither
+            Clavis nor MateOrg operates a hosted relay, sync server, license server, or telemetry
+            collector.
+          </p>
+          <p>
+            All network traffic from the Clavis web console, Chrome extension, Firefox add-on, CLI,
+            and Varlock plugin goes directly to the self-hosted Worker endpoint you configure (and
+            to upstream HTTPS APIs you explicitly authorize in your own AI Custody Gateway). MateOrg
+            never receives your Worker URL, domain name, email aliases, messages, passwords, API
+            keys, or browsing history.
+          </p>
+        </section>
+
+        <section id="zero-telemetry">
+          <h2>2. Zero Analytics, Telemetry, or Third-Party Tracking</h2>
+          <ul>
+            <li>
+              <strong>Zero analytics or crash beacons:</strong> Clavis does not embed Google
+              Analytics, Sentry, PostHog, Mixpanel, advertising SDKs, or any remote tracking
+              scripts in the Worker, console, extensions, CLI, or <code>clavis.wiki</code>.
+            </li>
+            <li>
+              <strong>Zero third-party asset calls:</strong> No external CDN fonts, icons, or
+              scripts are fetched at runtime.
+            </li>
+            <li>
+              <strong>Firefox Add-ons declaration:</strong> The Firefox MV3 manifest
+              (<code>clavis@clavis.wiki</code>) explicitly declares
+              <code>data_collection_permissions: { "required": ["none"] }</code>.
+            </li>
+            <li>
+              <strong>Chrome Web Store Limited Use compliance:</strong> Any data accessed by the
+              Clavis extension is processed exclusively on your device and synced solely with your
+              own self-hosted Clavis Worker to provide user-facing password, alias, and OTP
+              autofill functionality. Data is never sold, transferred to third parties, or used for
+              advertising, profiling, or creditworthiness.
+            </li>
+          </ul>
+        </section>
+
+        <section id="zero-knowledge-vault">
+          <h2>3. Zero-Knowledge Vault Encryption</h2>
+          <p>
+            Vault encryption and decryption happen strictly on your device inside the browser or
+            extension using WebCrypto:
+          </p>
+          <ul>
+            <li>
+              Your master vault passphrase never leaves your browser or extension.
+            </li>
+            <li>
+              Keys are derived client-side using <strong>Argon2id</strong> (64 MiB memory, 3
+              iterations, parallelism 4; with backward-compatible PBKDF2-SHA256 600k migration)
+              into a non-extractable <strong>AES-256-GCM</strong> key.
+            </li>
+            <li>
+              Each vault item uses a fresh 96-bit IV and versioned Additional Authenticated Data
+              (<code>aadVersion: 2</code>) binding ciphertext to your account, identity, origin,
+              and item ID.
+            </li>
+            <li>
+              Your self-hosted Worker stores only opaque ciphertext, IVs, and public KDF
+              parameters. Because there is no plaintext key on the server, there is no passphrase
+              recovery mechanism by design.
+            </li>
+          </ul>
+        </section>
+
+        <section id="extension-permissions">
+          <h2>4. Browser Extension Permissions &amp; Local Data Handling</h2>
+          <p>
+            The Clavis Chrome and Firefox Manifest V3 extensions request only the minimum
+            permissions required for one-tap alias autofill, deterministic OTP assistance, and
+            zero-knowledge vault unlock:
+          </p>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Permission</th>
+                  <th scope="col">Exact Purpose &amp; Scope</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>storage</code></td>
+                  <td>
+                    Stores your self-hosted Worker URL, revocable extension Bearer token, and UI
+                    language/theme preferences locally in <code>chrome.storage.local</code>.
+                    Stores the unlocked vault key solely in ephemeral session memory
+                    (<code>chrome.storage.session</code> + service worker memory), never in
+                    persistent disk storage.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>alarms</code></td>
+                  <td>
+                    Schedules the 15-minute idle auto-lock timer that clears the session vault key
+                    from memory automatically.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>activeTab</code></td>
+                  <td>
+                    Reads the active tab’s origin when you open the Clavis popup so you can view,
+                    create, or fill an alias bound strictly to that origin.
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>optional_host_permissions</code></td>
+                  <td>
+                    Covers <code>https://*/*</code>, <code>http://localhost/*</code>, and
+                    <code>http://127.0.0.1/*</code> as <strong>optional</strong> permissions.
+                    During pairing, the extension requests network access <em>only</em> for the
+                    single Worker origin you enter — never broad access to arbitrary sites.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Content script (<code>https://*/*</code>, <code>http://*/*</code>, top frame only)</td>
+                  <td>
+                    Runs at <code>document_idle</code> (<code>all_frames: false</code>) to detect
+                    login/email inputs locally and render the Shadow-DOM “Sign in with Clavis”
+                    card. Re-verifies exact origin / eTLD+1 binding locally via
+                    <code>decideAutofill</code> before filling on explicit user click. The content
+                    script is strictly isolated from the extension token and vault key, and never
+                    uploads unrelated page content.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="cloudflare-boundary">
+          <h2>5. Cloudflare Account Trust Boundary &amp; Email Handling</h2>
+          <p>
+            When you deploy Clavis, Cloudflare acts as your chosen infrastructure provider under
+            your own Cloudflare account and terms:
+          </p>
+          <ul>
+            <li>
+              <strong>Inbound email:</strong> Cloudflare Email Routing delivers alias mail to your
+              Worker, which stores raw <code>.eml</code> and sanitized HTML in your own R2 bucket
+              and metadata/OTPs in your own Durable Objects. As the Cloudflare account owner, you
+              can inspect stored mail — Clavis protects vault credentials zero-knowledge, while
+              your Cloudflare account forms the inbox trust boundary.
+            </li>
+            <li>
+              <strong>Outbound email privacy:</strong> Cloudflare Email Sending enables
+              <code>Email preview</code> (7-day sent-body retention in Cloudflare logs) by default
+              when you onboard a sending domain. Disable <code>Email preview</code> in
+              <strong>Cloudflare Dashboard → Email → Email Sending → Domain settings</strong> for
+              zero-retention outbound mail.
+            </li>
+            <li>
+              <strong>Retention &amp; deletion:</strong> You control 100% of stored data. Delete
+              individual messages, aliases, or credentials in the Clavis console, enable automatic
+              daily Cron retention purges under <strong>Settings → Mail &amp; R2 retention</strong>,
+              disconnect/uninstall the extension to wipe browser storage, or delete the Worker,
+              Durable Objects, and R2 bucket in Cloudflare to permanently erase all data.
+            </li>
+          </ul>
+        </section>
+
+        <section id="website-privacy">
+          <h2>6. This Website (<code>clavis.wiki</code>)</h2>
+          <p>
+            <code>clavis.wiki</code> is a static informational site served via Cloudflare Workers
+            Static Assets. It sets zero cookies, loads zero external fonts or scripts, and performs
+            zero user tracking. If you toggle between dark and light themes, your choice is stored
+            strictly on-device in <code>localStorage</code> under the key
+            <code>clavis_site_theme</code>.
+          </p>
+        </section>
+
+        <section id="contact">
+          <h2>7. Contact &amp; Policy Updates</h2>
+          <p>
+            Because Clavis source code is publicly auditable under the Apache-2.0 license, any
+            material change to this privacy policy will be versioned in the public repository at
+            <a
+              href="https://github.com/veritaswiki/clavis"
+              target="_blank"
+              rel="noopener noreferrer"
+            >github.com/veritaswiki/clavis</a>
+            and published at <code>https://clavis.wiki/privacy/</code>.
+          </p>
+          <ul>
+            <li>General &amp; privacy inquiries: <a href="mailto:hello@clavis.wiki">hello@clavis.wiki</a></li>
+            <li>
+              Security vulnerabilities: <a href="mailto:security@clavis.wiki">security@clavis.wiki</a>
+              or
+              <a
+                href="https://github.com/veritaswiki/clavis/security/advisories"
+                target="_blank"
+                rel="noopener noreferrer"
+              >GitHub Security Advisories</a>
+            </li>
+          </ul>
+        </section>
+      </article>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-inner">
+          <div class="footer-left">
+            <a class="brand" href="/">
+              <img class="brand-mark" src="/assets/favicon.svg" alt="" width="24" height="24" />
+              <span class="brand-wordmark">Clavis</span>
+            </a>
+            <span>Apache-2.0 · MateOrg · clavis.wiki</span>
+          </div>
+          <nav class="footer-links" aria-label="Footer">
+            <a href="/">Home</a>
+            <a href="/docs/">Docs</a>
+            <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a
+              href="https://github.com/veritaswiki/clavis/blob/main/SECURITY.md"
+              target="_blank"
+              rel="noopener noreferrer"
+            >Security</a>
+            <a href="mailto:hello@clavis.wiki">hello@clavis.wiki</a>
+          </nav>
+        </div>
+        <div class="footer-meta">
+          <span>Clean-room implementation. Self-hosted inside your own Cloudflare account.</span>
+          <span>
+            Security disclosures: <a href="mailto:security@clavis.wiki">security@clavis.wiki</a>
+          </span>
+        </div>
+      </div>
+    </footer>
+
+    <script src="/assets/app.js" defer></script>
+  </body>
+</html>

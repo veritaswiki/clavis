@@ -1,0 +1,56 @@
+{
+  "name": "clavis-cli",
+  "version": "0.2.0",
+  "type": "module",
+  "description": "Unified Clavis CLI for custody tool calls (clavis tool ...), controlled JIT env leases (clavis run), and Varlock .env.schema generation.",
+  "license": "Apache-2.0",
+  "author": "Clavis Contributors",
+  "homepage": "https://clavis.wiki",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/veritaswiki/clavis.git",
+    "directory": "apps/cli"
+  },
+  "bugs": {
+    "url": "https://github.com/veritaswiki/clavis/issues"
+  },
+  "bin": {
+    "clavis": "dist/bin.js",
+    "clavis-cli": "dist/bin.js"
+  },
+  "main": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "keywords": [
+    "clavis",
+    "cli",
+    "secrets",
+    "ai-agents",
+    "mcp",
+    "varlock",
+    "cloudflare",
+    "security"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@clavis/shared": "workspace:*",
+    "vite": "7.3.8",
+    "vitest": "5.1.2"
+  }
+}

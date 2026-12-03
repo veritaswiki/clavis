@@ -1,0 +1,264 @@
+import { DurableObject } from 'cloudflare:workers';
+import type { AliasStatus, IdentityDTO } from '@clavis/shared';
+import type { Env } from '../env';
+import { internalError, internalJson } from '../lib/do';
+import { DoSql } from '../lib/do-sql';
+import { nowIso } from '../lib/ids';
+import { canTransition } from '../lib/status';
+import {
+  deleteMail,
+  getMail,
+  insertMail,
+  latestOtp,
+  listMail,
+  markRead,
+  purgeMailBefore,
+  setMailArchived,
+  traceSenders,
+} from './identity/mail';
+import {
+  createVaultItem,
+  deleteVaultItem,
+  exportLegacyVault,
+  listVault,
+  updateVaultItem,
+  vaultDelta,
+  type IdentityRow,
+  type IdentityStore,
+} from './identity/vault';
+
+/**
+ * IdentityDO owns one alias: its strict origin binding, status, encrypted
+ * vault blobs, and received mail metadata. Every vault operation is scoped to
+ * this object, so a ciphertext from identity A cannot be read through B.
+ */
+export class IdentityDO extends DurableObject<Env> {
+  private readonly db: DoSql;
+  private readonly store: IdentityStore;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.db = new DoSql(ctx.storage.sql);
+    this.store = {
+      db: this.db,
+      storage: ctx.storage,
+      identityRow: () => this.identityRow(),
+      toIdentity: (row) => this.toIdentity(row),
+      vaultCount: () => this.vaultCount(),
+    };
+    ctx.blockConcurrencyWhile(async () => {
+      this.migrate();
+    });
+  }
+
+  private migrate(): void {
+    this.db.exec(
+      `CREATE TABLE IF NOT EXISTS identity (
+        id TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        site TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        registrable_domain TEXT NOT NULL,
+        alias TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        message_count INTEGER NOT NULL DEFAULT 0,
+        last_received_at TEXT
+      )`,
+    );
+    this.db.exec(
+      `CREATE TABLE IF NOT EXISTS vault_items (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        blob_json TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+    );
+    const cols = this.db.all<{ name: string }>('PRAGMA table_info(vault_items)');
+    if (!cols.some((col) => col.name === 'revision')) {
+      this.db.exec('ALTER TABLE vault_items ADD COLUMN revision INTEGER NOT NULL DEFAULT 1');
+    }
+    this.db.exec(
+      `CREATE TABLE IF NOT EXISTS vault_tombstones (
+        id TEXT PRIMARY KEY,
+        revision INTEGER NOT NULL,
+        deleted_at TEXT NOT NULL
+      )`,
+    );
+    this.db.exec('CREATE INDEX IF NOT EXISTS vault_items_updated ON vault_items(updated_at DESC)');
+    this.db.exec(
+      `CREATE TABLE IF NOT EXISTS messages (
+        id TEXT PRIMARY KEY,
+        identity_id TEXT NOT NULL,
+        rfc_message_id TEXT,
+        message_id_hash TEXT NOT NULL UNIQUE,
+        from_addr TEXT NOT NULL,
+        from_name TEXT,
+        reply_to TEXT,
+        to_addr TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        received_at TEXT NOT NULL,
+        spf TEXT NOT NULL,
+        dkim TEXT NOT NULL,
+        dmarc TEXT NOT NULL,
+        auth_json TEXT NOT NULL,
+        trust TEXT NOT NULL,
+        sender_alignment TEXT NOT NULL,
+        otp_code TEXT,
+        otp_confidence INTEGER,
+        links_json TEXT NOT NULL,
+        r2_key TEXT NOT NULL,
+        images_key TEXT,
+        size INTEGER NOT NULL,
+        snippet TEXT NOT NULL,
+        has_html INTEGER NOT NULL,
+        text_body TEXT NOT NULL,
+        read_at TEXT,
+        archived_at TEXT,
+        attachments_json TEXT,
+        created_at TEXT NOT NULL
+      )`,
+    );
+    const msgCols = this.db.all<{ name: string }>('PRAGMA table_info(messages)');
+    if (!msgCols.some((col) => col.name === 'archived_at')) {
+      this.db.exec('ALTER TABLE messages ADD COLUMN archived_at TEXT');
+    }
+    if (!msgCols.some((col) => col.name === 'attachments_json')) {
+      this.db.exec('ALTER TABLE messages ADD COLUMN attachments_json TEXT');
+    }
+    this.db.exec(
+      'CREATE INDEX IF NOT EXISTS messages_received ON messages(received_at DESC, id DESC)',
+    );
+    this.db.exec('CREATE INDEX IF NOT EXISTS messages_from ON messages(from_addr)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS messages_archived ON messages(archived_at, received_at DESC)');
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    try {
+      return await this.route(request);
+    } catch (error) {
+      console.error('IdentityDO error', error instanceof Error ? error.message : error);
+      return internalError(500, 'internal_error', 'Identity storage error');
+    }
+  }
+
+  private async route(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const method = request.method;
+    const s = this.store;
+
+    if (method === 'POST' && path === '/init') return this.init(await request.json());
+    if (method === 'GET' && path === '/identity') return this.getIdentity();
+    if (method === 'PATCH' && path === '/identity') return this.updateIdentity(await request.json());
+
+    if (method === 'GET' && path === '/vault') return internalJson(listVault(s));
+    if (method === 'GET' && path === '/vault/export') return internalJson(exportLegacyVault(s));
+    if (method === 'GET' && path === '/vault/delta') return internalJson(vaultDelta(s, url));
+    if (method === 'POST' && path === '/vault') return createVaultItem(s, await request.json());
+    const vaultMatch = /^\/vault\/([^/]+)$/.exec(path);
+    if (vaultMatch) {
+      const id = decodeURIComponent(vaultMatch[1]);
+      if (method === 'PATCH') return updateVaultItem(s, id, await request.json());
+      if (method === 'DELETE') return deleteVaultItem(s, id, url);
+    }
+
+    if (method === 'POST' && path === '/mail') return insertMail(s, await request.json());
+    if (method === 'GET' && path === '/mail') return internalJson(listMail(s, url));
+    if (method === 'GET' && path === '/mail/latest-otp') return internalJson(latestOtp(s));
+    if (method === 'POST' && path === '/mail/purge') return purgeMailBefore(s, await request.json());
+    if (method === 'GET' && path === '/trace') return internalJson(traceSenders(s));
+    const mailMatch = /^\/mail\/([^/]+)(?:\/(read|archive))?$/.exec(path);
+    if (mailMatch) {
+      const id = decodeURIComponent(mailMatch[1]);
+      if (!mailMatch[2] && method === 'GET') return getMail(s, id);
+      if (!mailMatch[2] && method === 'DELETE') return deleteMail(s, id);
+      if (mailMatch[2] === 'read' && method === 'POST') return markRead(s, id);
+      if (mailMatch[2] === 'archive' && method === 'POST') {
+        return setMailArchived(s, id, await request.json());
+      }
+    }
+
+    return internalError(404, 'not_found', 'Unknown identity operation');
+  }
+
+  private init(body: { identity?: IdentityDTO }): Response {
+    const identity = body.identity;
+    if (!identity || !identity.id) {
+      return internalError(400, 'invalid_identity', 'Identity data is required');
+    }
+    const existing = this.identityRow();
+    if (existing) return internalJson(this.toIdentity(existing));
+    this.db.exec(
+      `INSERT INTO identity
+        (id, label, site, origin, registrable_domain, alias, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      identity.id,
+      identity.label,
+      identity.site,
+      identity.origin,
+      identity.registrableDomain,
+      identity.alias,
+      identity.status,
+      identity.createdAt,
+      identity.updatedAt,
+    );
+    return internalJson(this.toIdentity(this.identityRow()));
+  }
+
+  private getIdentity(): Response {
+    const row = this.identityRow();
+    if (!row) return internalError(404, 'identity_not_found', 'Identity is not initialized');
+    return internalJson(this.toIdentity(row));
+  }
+
+  private updateIdentity(body: { status?: AliasStatus; label?: string }): Response {
+    const row = this.identityRow();
+    if (!row) return internalError(404, 'identity_not_found', 'Identity is not initialized');
+    const status = body.status ?? row.status;
+    if (status !== 'active' && status !== 'paused' && status !== 'revoked') {
+      return internalError(400, 'invalid_status', 'Unknown alias status');
+    }
+    if (!canTransition(row.status, status)) {
+      return internalError(409, 'invalid_transition', `Cannot change a ${row.status} alias to ${status}`);
+    }
+    const label = typeof body.label === 'string' ? body.label.trim().slice(0, 60) : row.label;
+    this.db.exec(
+      'UPDATE identity SET status = ?, label = ?, updated_at = ? WHERE id = ?',
+      status,
+      label || row.label,
+      nowIso(),
+      row.id,
+    );
+    return internalJson(this.toIdentity(this.identityRow()));
+  }
+
+  private identityRow(): IdentityRow | null {
+    return this.db.all<IdentityRow>('SELECT * FROM identity LIMIT 1')[0] ?? null;
+  }
+
+  private toIdentity(row: IdentityRow | null): IdentityDTO {
+    if (!row) throw new Error('Identity row missing');
+    return {
+      id: row.id,
+      label: row.label,
+      site: row.site,
+      origin: row.origin,
+      registrableDomain: row.registrable_domain,
+      alias: row.alias,
+      status: row.status,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      messageCount: row.message_count,
+      lastReceivedAt: row.last_received_at,
+      vaultItemCount: this.vaultCount(),
+    };
+  }
+
+  private vaultCount(): number {
+    return this.db.all<{ count: number }>('SELECT COUNT(*) AS count FROM vault_items')[0]?.count ?? 0;
+  }
+}

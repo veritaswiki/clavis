@@ -1,0 +1,186 @@
+import type { AliasStatus, IdentityDTO } from '@clavis/shared';
+import { internalError, internalJson } from '../../lib/do';
+import { nowIso } from '../../lib/ids';
+import { canTransition } from '../../lib/status';
+import {
+  isStatus,
+  recordAudit,
+  sanitizeLabel,
+  toIdentity,
+  type AccountStore,
+  type IdentityRow,
+} from './types';
+
+export function listIdentities(store: AccountStore): IdentityDTO[] {
+  return store.db.all<IdentityRow>('SELECT * FROM identities ORDER BY created_at DESC').map(toIdentity);
+}
+
+export function getIdentity(store: AccountStore, id: string): Response {
+  const row = store.db.all<IdentityRow>('SELECT * FROM identities WHERE id = ?', id)[0];
+  if (!row) return internalError(404, 'identity_not_found', 'Identity not found');
+  return internalJson(toIdentity(row));
+}
+
+export function createIdentity(
+  store: AccountStore,
+  body: {
+    id?: string;
+    label?: string;
+    site?: string;
+    origin?: string;
+    registrableDomain?: string;
+    alias?: string;
+    aliasLocalPart?: string;
+  },
+): Response {
+  const id = body.id;
+  const label = sanitizeLabel(body.label);
+  const site = body.site;
+  const origin = body.origin;
+  const registrableDomain = body.registrableDomain;
+  const alias = body.alias;
+  const aliasLocalPart = body.aliasLocalPart;
+  if (!id || !label || !site || !origin || !registrableDomain || !alias || !aliasLocalPart) {
+    return internalError(400, 'invalid_identity', 'Identity data is incomplete');
+  }
+  if (store.db.all<{ id: string }>('SELECT id FROM identities WHERE origin = ?', origin)[0]) {
+    return internalError(409, 'identity_exists', 'An alias already exists for this origin');
+  }
+  const now = nowIso();
+  try {
+    store.db.exec(
+      `INSERT INTO identities
+        (id, label, site, origin, registrable_domain, alias, alias_local_part, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+      id,
+      label,
+      site,
+      origin,
+      registrableDomain,
+      alias,
+      aliasLocalPart,
+      now,
+      now,
+    );
+  } catch {
+    return internalError(409, 'alias_taken', 'That alias is already registered');
+  }
+  recordAudit(store, 'identity.created', 'owner', { identityId: id, site, origin }, null);
+  const row = store.db.all<IdentityRow>('SELECT * FROM identities WHERE id = ?', id)[0];
+  return internalJson(toIdentity(row), 201);
+}
+
+export function updateIdentity(
+  store: AccountStore,
+  id: string,
+  body: { status?: AliasStatus; label?: string },
+): Response {
+  const row = store.db.all<IdentityRow>('SELECT * FROM identities WHERE id = ?', id)[0];
+  if (!row) return internalError(404, 'identity_not_found', 'Identity not found');
+  const nextStatus = body.status ?? row.status;
+  if (!isStatus(nextStatus)) return internalError(400, 'invalid_status', 'Unknown alias status');
+  if (!canTransition(row.status, nextStatus)) {
+    return internalError(409, 'invalid_transition', `Cannot change a ${row.status} alias to ${nextStatus}`);
+  }
+  const label = body.label === undefined ? row.label : sanitizeLabel(body.label);
+  if (!label) return internalError(400, 'invalid_label', 'Label is required');
+  store.db.exec(
+    'UPDATE identities SET status = ?, label = ?, updated_at = ? WHERE id = ?',
+    nextStatus,
+    label,
+    nowIso(),
+    id,
+  );
+  recordAudit(store, 'identity.updated', 'owner', { identityId: id, status: nextStatus }, null);
+  const updated = store.db.all<IdentityRow>('SELECT * FROM identities WHERE id = ?', id)[0];
+  return internalJson(toIdentity(updated));
+}
+
+export function deleteIdentity(store: AccountStore, id: string): Response {
+  store.db.exec('DELETE FROM identities WHERE id = ?', id);
+  return internalJson({ ok: true });
+}
+
+export function resolveAlias(
+  store: AccountStore,
+  body: { localPart?: string; domain?: string },
+): Response {
+  const localPart = typeof body.localPart === 'string' ? body.localPart.trim().toLowerCase() : '';
+  const domain = typeof body.domain === 'string' ? body.domain.trim().toLowerCase() : '';
+  if (!localPart || !domain) return internalJson({ identity: null });
+  const row = store.db.all<IdentityRow>(
+    'SELECT * FROM identities WHERE alias_local_part = ? AND alias = ?',
+    localPart,
+    `${localPart}@${domain}`,
+  )[0];
+  return internalJson({ identity: row ? toIdentity(row) : null });
+}
+
+export function lookupIdentity(store: AccountStore, url: URL): Response {
+  const origin = url.searchParams.get('origin') ?? '';
+  const registrableDomain = url.searchParams.get('registrableDomain') ?? '';
+  if (!origin || !registrableDomain) {
+    return internalError(400, 'invalid_request', 'origin and registrableDomain are required');
+  }
+  const exact = store.db.all<IdentityRow>('SELECT * FROM identities WHERE origin = ? LIMIT 1', origin)[0];
+  if (exact) return internalJson({ match: 'exact', identity: toIdentity(exact) });
+  const sibling = store.db.all<IdentityRow>(
+    `SELECT * FROM identities
+     WHERE registrable_domain = ? AND status != 'revoked'
+     ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, updated_at DESC
+     LIMIT 1`,
+    registrableDomain,
+  )[0];
+  if (sibling) return internalJson({ match: 'registrable', identity: toIdentity(sibling) });
+  return internalJson({ match: 'none', identity: null });
+}
+
+export function recordMailStats(
+  store: AccountStore,
+  id: string,
+  body: { receivedAt?: string },
+): Response {
+  const receivedAt = typeof body.receivedAt === 'string' ? body.receivedAt : nowIso();
+  store.db.exec(
+    `UPDATE identities
+     SET message_count = message_count + 1,
+         last_received_at = CASE
+           WHEN last_received_at IS NULL OR last_received_at < ? THEN ?
+           ELSE last_received_at
+         END
+     WHERE id = ?`,
+    receivedAt,
+    receivedAt,
+    id,
+  );
+  return internalJson({ ok: true });
+}
+
+export function syncMailStats(
+  store: AccountStore,
+  id: string,
+  body: { messageCount?: number; lastReceivedAt?: string | null },
+): Response {
+  const count =
+    Number.isInteger(body.messageCount) && (body.messageCount ?? -1) >= 0
+      ? (body.messageCount as number)
+      : 0;
+  const lastReceivedAt = typeof body.lastReceivedAt === 'string' ? body.lastReceivedAt : null;
+  store.db.exec(
+    'UPDATE identities SET message_count = ?, last_received_at = ? WHERE id = ?',
+    count,
+    lastReceivedAt,
+    id,
+  );
+  return internalJson({ ok: true });
+}
+
+export function recordVaultCount(
+  store: AccountStore,
+  id: string,
+  body: { count?: number },
+): Response {
+  const count = Number.isInteger(body.count) && (body.count ?? -1) >= 0 ? (body.count as number) : 0;
+  store.db.exec('UPDATE identities SET vault_item_count = ? WHERE id = ?', count, id);
+  return internalJson({ ok: true });
+}

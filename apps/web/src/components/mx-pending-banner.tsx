@@ -1,0 +1,68 @@
+import { useState } from 'react';
+import { errorMessage } from '@clavis/shared';
+import { api } from '../lib/api';
+import { useI18n } from '../lib/i18n';
+import { Link } from '../lib/router';
+import { useSession } from '../lib/session';
+import { useToast } from '../lib/toast';
+import { CloseIcon, GlobeIcon } from './icons';
+import { Button, buttonClass } from './ui';
+
+/**
+ * Gentle, non-blocking Dashboard reminder shown when an email alias domain is
+ * configured but Cloudflare Email Routing MX records have not been verified yet.
+ */
+export function MxPendingBanner() {
+  const { t } = useI18n();
+  const { session, refresh } = useSession();
+  const toast = useToast();
+  const [dismissed, setDismissed] = useState(false);
+  const [checking, setChecking] = useState(false);
+
+  const domain = session?.setup.domain;
+  if (!domain || session.setup.domainMxOk || dismissed) return null;
+
+  const verifyNow = async () => {
+    setChecking(true);
+    try {
+      const result = await api.configureDomain(domain);
+      await refresh();
+      toast.push(
+        result.mx.cloudflare ? t('settings.toastMxDetected') : t('settings.toastMxNotReady'),
+        result.mx.cloudflare ? 'success' : 'info',
+      );
+    } catch (error) {
+      toast.push(errorMessage(error), 'error');
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  return (
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 text-xs text-amber-100">
+      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+        <GlobeIcon className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+        <div className="min-w-0">
+          <div className="font-medium text-amber-200">{t('dash.mxPendingTitle', { domain })}</div>
+          <p className="mt-0.5 leading-relaxed text-amber-200/75">{t('dash.mxPendingBody')}</p>
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="secondary" loading={checking} onClick={() => void verifyNow()}>
+          {t('dash.mxVerifyBtn')}
+        </Button>
+        <Link to="/settings" className={buttonClass('ghost', 'sm')}>
+          {t('nav.settings')}
+        </Link>
+        <button
+          type="button"
+          onClick={() => setDismissed(true)}
+          aria-label={t('common.close')}
+          className="rounded-lg p-1 text-amber-200/70 transition hover:bg-white/[0.06] hover:text-amber-100"
+        >
+          <CloseIcon className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}

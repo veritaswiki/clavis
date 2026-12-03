@@ -1,0 +1,10 @@
+# Clavis Funding Links Configuration
+#
+# Clavis is free, open-source software maintained under the Apache-2.0 license.
+# Sponsorship links are intentionally disabled until an official project-level
+# funding account (zero personal links) is configured.
+#
+# Supported GitHub funding keys (uncomment with official project accounts only):
+# github: []
+# open_collective:
+# custom: ["https://clavis.wiki"]

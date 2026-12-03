@@ -1,0 +1,123 @@
+import { z } from 'zod';
+import {
+  MAX_ARGON2_MEMORY_MIB,
+  MAX_ARGON2_PARALLELISM,
+  MAX_VAULT_KDF_ITERATIONS,
+  MIN_ARGON2_MEMORY_MIB,
+  MIN_ARGON2_PARALLELISM,
+  VaultError,
+  validateVaultBlob,
+  validateVaultKdf,
+  type VaultBlobDTO,
+  type VaultKdf,
+} from '@clavis/shared';
+import { ApiError } from './http';
+
+/**
+ * Single authoritative Worker-side Zod schemas & validators for Vault KDFs,
+ * encrypted blobs, and optimistic concurrency `If-Match` headers.
+ * Delegates all cryptographic bounds checking directly to `@clavis/shared`.
+ */
+
+export const VaultKdfSchema = z.object({
+  name: z.enum(['PBKDF2-SHA256', 'Argon2id']),
+  iterations: z.number().int().min(1).max(MAX_VAULT_KDF_ITERATIONS),
+  salt: z.string().min(16).max(256),
+  memory: z.number().int().min(MIN_ARGON2_MEMORY_MIB).max(MAX_ARGON2_MEMORY_MIB).optional(),
+  parallelism: z.number().int().min(MIN_ARGON2_PARALLELISM).max(MAX_ARGON2_PARALLELISM).optional(),
+});
+
+export const VaultBlobSchema = z.object({
+  v: z.literal(1),
+  alg: z.literal('AES-256-GCM'),
+  iv: z.string().min(1).max(256),
+  ciphertext: z.string().min(1).max(64_000),
+  aadVersion: z.union([z.literal(1), z.literal(2)]).optional(),
+  envelope: z.string().min(1).max(66_000).optional(),
+});
+
+export function assertValidVaultKdf(kdf: VaultKdf): void {
+  try {
+    validateVaultKdf(kdf);
+  } catch (error) {
+    if (error instanceof VaultError) {
+      throw new ApiError(400, error.code, error.message);
+    }
+    throw new ApiError(400, 'invalid_kdf', 'Vault KDF parameters are invalid');
+  }
+}
+
+export function assertValidVaultBlob(blob: VaultBlobDTO, errorCode = 'invalid_vault_blob'): void {
+  try {
+    validateVaultBlob(blob);
+  } catch (error) {
+    if (error instanceof VaultError) {
+      throw new ApiError(400, errorCode, error.message);
+    }
+    throw new ApiError(400, errorCode, 'Vault blob is invalid');
+  }
+}
+
+/** Parse a strong or weak numeric ETag (`"4"` or `W/"4"`) into an integer revision. */
+export function parseIfMatchRevision(header: string | undefined): number | null {
+  if (!header) return null;
+  const cleaned = header.replace(/^W\//i, '').replace(/^"|"$/g, '').trim();
+  if (/^\d+$/.test(cleaned)) {
+    const parsed = Number.parseInt(cleaned, 10);
+    return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
+  }
+  return null;
+}
+
+/** Sanitize and normalize a VaultBlobDTO inside Durable Objects (returns null on any defect). */
+export function sanitizeVaultBlob(raw: unknown): VaultBlobDTO | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Record<string, unknown>;
+  if (candidate.v !== 1 || candidate.alg !== 'AES-256-GCM') return null;
+  if (typeof candidate.iv !== 'string' || typeof candidate.ciphertext !== 'string') return null;
+  const aadVersion =
+    candidate.aadVersion === 1 || candidate.aadVersion === 2 ? candidate.aadVersion : undefined;
+  const envelope = typeof candidate.envelope === 'string' ? candidate.envelope : undefined;
+  const blob: VaultBlobDTO = {
+    v: 1,
+    alg: 'AES-256-GCM',
+    iv: candidate.iv,
+    ciphertext: candidate.ciphertext,
+    ...(aadVersion ? { aadVersion } : {}),
+    ...(envelope ? { envelope } : {}),
+  };
+  try {
+    validateVaultBlob(blob);
+    return blob;
+  } catch {
+    return null;
+  }
+}
+
+/** Sanitize and normalize a VaultKdf descriptor inside Durable Objects (returns null on any defect). */
+export function sanitizeVaultKdf(raw: unknown): VaultKdf | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Record<string, unknown>;
+  if (candidate.name !== 'PBKDF2-SHA256' && candidate.name !== 'Argon2id') return null;
+  if (typeof candidate.iterations !== 'number' || typeof candidate.salt !== 'string') return null;
+  const kdf: VaultKdf =
+    candidate.name === 'Argon2id'
+      ? {
+          name: 'Argon2id',
+          iterations: candidate.iterations,
+          memory: typeof candidate.memory === 'number' ? candidate.memory : 64,
+          parallelism: typeof candidate.parallelism === 'number' ? candidate.parallelism : 4,
+          salt: candidate.salt,
+        }
+      : {
+          name: 'PBKDF2-SHA256',
+          iterations: candidate.iterations,
+          salt: candidate.salt,
+        };
+  try {
+    validateVaultKdf(kdf);
+    return kdf;
+  } catch {
+    return null;
+  }
+}

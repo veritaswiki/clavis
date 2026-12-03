@@ -1,0 +1,22 @@
+# Copy to .dev.vars for local development (`pnpm dev`).
+#
+# Cloudflare's "Deploy to Cloudflare" button reads uncommented keys in this file
+# to prompt users for required secrets during one-click setup. Clavis leaves all
+# secrets commented out by default so one-click deploys require ZERO manual
+# tokens or `openssl` steps:
+# - Gateway & OIDC wrapping keys auto-generate inside isolated Durable Object SQLite.
+# - Web Push VAPID P-256 keys auto-generate inside AccountDO SQLite on first use.
+#
+# Optional production hardening (set anytime via `wrangler secret put GATEWAY_KEK`):
+# External wrapping secret (>=32 random chars) to separate key wrapping from DO storage.
+# Existing auto-managed keys transparently upgrade on first access when set.
+# Generate with: openssl rand -base64 32
+# GATEWAY_KEK=
+#
+# Local development only (production sets ENVIRONMENT=production in wrangler.jsonc):
+# ENVIRONMENT=development
+#
+# Optional: override auto-managed VAPID P-256 keys (base64url) for RFC 8291 Web Push:
+# VAPID_PUBLIC_KEY=
+# VAPID_PRIVATE_KEY=
+# VAPID_SUBJECT=mailto:owner@example.com
