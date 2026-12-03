@@ -1,12 +1,9 @@
-import { escapeHtml, type TranslationParams } from '@clavis/shared';
-import type { ExtensionTranslationKey } from '../i18n/index';
+import { escapeHtml } from '@clavis/shared/format';
+import type { ContentTranslator } from '../i18n/content';
 import type { ApprovalPush } from './messages';
 import { sendSafe } from './messages-client';
 
-export type ApprovalToastTranslator = (
-  key: ExtensionTranslationKey,
-  params?: TranslationParams,
-) => string;
+export type ApprovalToastTranslator = ContentTranslator;
 
 export function renderApprovalToastMarkup(
   event: ApprovalPush['event'],

@@ -1,19 +1,21 @@
+import type {
+  AgentConnectionDTO,
+  ApprovalRequestDTO,
+  ServiceCredentialDTO,
+} from '@clavis/shared/gateway/types';
+import { normalizeServiceOrigin } from '@clavis/shared/host';
 import {
   API_PREFIX,
-  normalizeServiceOrigin,
-  type AgentConnectionDTO,
-  type ApprovalRequestDTO,
   type IdentityDTO,
   type IdentityLookupDTO,
   type MailSummaryDTO,
   type PairResponseDTO,
-  type ServiceCredentialDTO,
   type VaultBlobDTO,
   type VaultItemDTO,
   type VaultItemKind,
   type VaultKeyDTO,
   type VaultSyncDeltaDTO,
-} from '@clavis/shared';
+} from '@clavis/shared/types';
 import type { CaptureKeyPayload } from './messages';
 import type { ClavisConfig } from './storage';
 

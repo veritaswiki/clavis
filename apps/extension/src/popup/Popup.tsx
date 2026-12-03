@@ -1,10 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  CLAVIS_VERSION,
-  copyToClipboard,
-  type ApprovalRequestDTO,
-  type IdentityLookupDTO,
-} from '@clavis/shared';
+import { copyToClipboard } from '@clavis/shared/browser';
+import type { ApprovalRequestDTO } from '@clavis/shared/gateway/types';
+import { CLAVIS_VERSION, type IdentityLookupDTO } from '@clavis/shared/types';
 import { statusLabelExt } from '../i18n/index';
 import type { ExtensionStatus } from '../lib/messages';
 import { send } from '../lib/messages-client';

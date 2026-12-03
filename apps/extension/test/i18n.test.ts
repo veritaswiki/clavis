@@ -11,13 +11,17 @@ import {
   type MailSummaryDTO,
 } from '@clavis/shared';
 import {
+  CONTENT_FALLBACK_EN,
+  CONTENT_TRANSLATION_KEYS,
   EXT_CATALOGS,
+  buildContentStrings,
   resolveExtensionLocale,
   statusLabelExt,
   translateExt,
   trustLabelExt,
   type ExtensionTranslationKey,
 } from '../src/i18n/index';
+import { createContentTranslator } from '../src/i18n/content';
 import {
   INITIAL_OVERLAY_STATE,
   renderOverlayBody,
@@ -168,7 +172,9 @@ describe('extension i18n catalogs and overlay rendering', () => {
     ];
 
     for (const item of expectations) {
-      const header = renderOverlayHeaderMarkup(item.locale);
+      const contentStrings = buildContentStrings(item.locale);
+      const t = createContentTranslator(contentStrings);
+      const header = renderOverlayHeaderMarkup(t);
       expect(header).toContain(translateExt(item.locale, 'overlay.minimizeAria'));
 
       const idle = renderOverlayBody({
@@ -177,7 +183,7 @@ describe('extension i18n catalogs and overlay rendering', () => {
         hostname: 'example.com',
         copilotMode: false,
         copiedAction: null,
-        locale: item.locale,
+        t,
       });
       expect(idle).toContain(item.idleTitle);
       expect(idle).toContain('<span class="mono">example.com</span>');
@@ -188,7 +194,7 @@ describe('extension i18n catalogs and overlay rendering', () => {
         hostname: 'example.com',
         copilotMode: false,
         copiedAction: null,
-        locale: item.locale,
+        t,
       });
       expect(otp).toContain(item.otpTitle);
       expect(otp).toContain(item.trust);
@@ -196,6 +202,21 @@ describe('extension i18n catalogs and overlay rendering', () => {
       expect(statusLabelExt(item.locale, 'active')).toBe(
         translateExt(item.locale, 'common.statusActive'),
       );
+    }
+  });
+
+  it('keeps CONTENT_FALLBACK_EN and buildContentStrings strictly in sync with EXT_CATALOGS', () => {
+    expect(new Set(CONTENT_TRANSLATION_KEYS).size).toBe(CONTENT_TRANSLATION_KEYS.length);
+    for (const [key, fallbackVal] of Object.entries(CONTENT_FALLBACK_EN)) {
+      expect(CONTENT_TRANSLATION_KEYS).toContain(key);
+      expect(fallbackVal).toBe(EXT_CATALOGS[DEFAULT_LOCALE][key as ExtensionTranslationKey]);
+    }
+    for (const locale of SUPPORTED_LOCALES) {
+      const subset = buildContentStrings(locale);
+      expect(Object.keys(subset).sort()).toEqual([...CONTENT_TRANSLATION_KEYS].sort());
+      for (const key of CONTENT_TRANSLATION_KEYS) {
+        expect(subset[key]).toBe(EXT_CATALOGS[locale][key]);
+      }
     }
   });
 });

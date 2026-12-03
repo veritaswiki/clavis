@@ -6,6 +6,7 @@ export * from './async';
 export * from './browser';
 export * from './icons';
 export * from './i18n';
+export * from './host';
 export * from './origin';
 export * from './domain';
 export * from './auth-results';

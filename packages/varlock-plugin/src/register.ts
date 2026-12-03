@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { errorMessage } from '@clavis/shared';
+import { errorMessage } from '@clavis/shared/format';
 import { ClavisGatewayClient, ClavisGatewayError, type ClavisLeaseDTO } from './client';
 import {
   DEFAULT_APPROVAL_TIMEOUT_MS,

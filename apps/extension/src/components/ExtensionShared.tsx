@@ -1,12 +1,12 @@
 import type { FormEvent, ReactNode } from 'react';
 import {
-  DEFAULT_VAULT_AUTO_LOCK_MINUTES,
   LOCALE_LABELS,
   SUPPORTED_LOCALES,
   type Locale,
   type LocalePreference,
   type TranslationParams,
-} from '@clavis/shared';
+} from '@clavis/shared/i18n';
+import { DEFAULT_VAULT_AUTO_LOCK_MINUTES } from '@clavis/shared/types';
 import { resolveExtensionLocale, type ExtensionTranslationKey } from '../i18n/index';
 import type { ExtensionStatus } from '../lib/messages';
 import { ChromeIcon, GlobeIcon, KeyIcon, LockIcon, UnlockIcon, VaultIcon } from './Icons';

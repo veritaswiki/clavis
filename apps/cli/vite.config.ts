@@ -5,7 +5,7 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     target: 'node22',
-    minify: false,
+    minify: 'esbuild',
     ssr: true,
     lib: {
       entry: {
@@ -22,6 +22,6 @@ export default defineConfig({
   ssr: {
     // Bundle @clavis/shared so dist/bin.js executes natively under Node 22 ESM
     // without requiring raw .ts imports or external workspace symlinks.
-    noExternal: ['@clavis/shared', 'tldts', '@noble/hashes'],
+    noExternal: [/^@clavis\/shared(?:\/|$)/],
   },
 });

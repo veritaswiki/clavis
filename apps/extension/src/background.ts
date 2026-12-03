@@ -1,4 +1,5 @@
-import { resolveSafeNextPath } from '@clavis/shared';
+import { resolveSafeNextPath } from '@clavis/shared/host';
+import { decideAutofill } from '@clavis/shared/origin';
 import {
   REALTIME_ALARM,
   REALTIME_KEEPALIVE_MINUTES,
@@ -7,6 +8,7 @@ import {
   onApprovalResolved,
   onMailReceived,
 } from './background-realtime';
+import { buildContentStrings, resolveExtensionLocale } from './i18n/index';
 import {
   ExtensionApiError,
   extensionApi,
@@ -121,18 +123,30 @@ const messageHandlers: ExtensionRequestHandlerMap = {
     const lookup = await extensionApi.lookup(config, message.origin);
     if (lookup.identity && lookup.match !== 'none') {
       await rememberIdentityTarget(lookup.identity);
+      const decision = decideAutofill({
+        match: lookup.match,
+        identity: { origin: lookup.identity.origin, status: lookup.identity.status },
+        pageOrigin: message.origin,
+      });
       return {
         match: lookup.match,
         identity: lookup.identity,
         created: false,
+        decision,
       };
     }
     const identity = await extensionApi.createIdentity(config, message.origin, message.label);
     await rememberIdentityTarget(identity);
+    const decision = decideAutofill({
+      match: 'exact',
+      identity: { origin: identity.origin, status: identity.status },
+      pageOrigin: message.origin,
+    });
     return {
       match: 'exact',
       identity,
       created: true,
+      decision,
     };
   },
 
@@ -321,6 +335,8 @@ async function latestFor(config: Awaited<ReturnType<typeof requireConfig>>, iden
 
 async function status(): Promise<ExtensionStatus> {
   const config = await getConfig();
+  const localePreference = await getLocalePreference();
+  const resolvedLocale = resolveExtensionLocale(localePreference);
   return {
     paired: Boolean(config),
     ownerEmail: config?.ownerEmail ?? null,
@@ -328,7 +344,8 @@ async function status(): Promise<ExtensionStatus> {
     label: config?.label ?? null,
     vaultUnlocked: await isVaultUnlocked(),
     copilotMode: await getCopilotMode(),
-    localePreference: await getLocalePreference(),
+    localePreference,
+    contentStrings: buildContentStrings(resolvedLocale),
     realtimeConnected: realtime.isConnected(),
     lastError: realtime.getLastError(),
   };

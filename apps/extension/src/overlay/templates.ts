@@ -1,16 +1,18 @@
+import { isSuspiciousSender } from '@clavis/shared/auth-results';
+import { stripUrlSchemeAndWww } from '@clavis/shared/browser';
+import { escapeHtml } from '@clavis/shared/format';
 import {
-  DEFAULT_LOCALE,
-  escapeHtml,
-  isSuspiciousSender,
-  renderSharedIconSvg,
-  stripUrlSchemeAndWww,
-  type IdentityDTO,
-  type Locale,
-  type MagicLinkDTO,
-  type MailSummaryDTO,
-  type TrustLevel,
-} from '@clavis/shared';
-import { translateExt, trustLabelExt, type ExtensionTranslationKey } from '../i18n/index';
+  ICON_KEY_PATHS,
+  ICON_SHIELD_OUTLINE_PATHS,
+  renderIconElementsSvg,
+} from '@clavis/shared/icons';
+import type { IdentityDTO, MagicLinkDTO, MailSummaryDTO, TrustLevel } from '@clavis/shared/types';
+import {
+  translateContent,
+  trustLabelContent,
+  type ContentTranslationKey,
+  type ContentTranslator,
+} from '../i18n/content';
 import type { DetectedFields } from '../lib/dom-utils';
 
 export type OverlayPhase = 'idle' | 'loading' | 'confirm' | 'ready' | 'waiting' | 'otp' | 'error';
@@ -41,39 +43,44 @@ export interface OverlayRenderContext {
   hostname: string;
   copilotMode: boolean;
   copiedAction: string | null;
-  locale?: Locale;
+  t?: ContentTranslator;
 }
 
-const SHIELD_ICON_SVG = renderSharedIconSvg('shieldOutline', {
+const SHIELD_ICON_SVG = renderIconElementsSvg(ICON_SHIELD_OUTLINE_PATHS, {
   size: 9,
   strokeWidth: 2.4,
   roundCaps: false,
 });
 
-const KEY_ICON_SVG = renderSharedIconSvg('key', {
+const KEY_ICON_SVG = renderIconElementsSvg(ICON_KEY_PATHS, {
   size: 13,
   strokeWidth: 1.8,
 });
 
 function renderMonoTemplate(
-  locale: Locale,
-  key: ExtensionTranslationKey,
+  translate: ContentTranslator,
+  key: ContentTranslationKey,
   token: 'host' | 'origin',
   value: string,
 ): string {
   const sentinel = `__CLV_${token.toUpperCase()}__`;
-  const text = translateExt(locale, key, { [token]: sentinel });
+  const text = translate(key, { [token]: sentinel });
   return escapeHtml(text).replace(sentinel, `<span class="mono">${escapeHtml(value)}</span>`);
 }
 
-export function renderTrustBadge(trust: TrustLevel, locale: Locale = DEFAULT_LOCALE): string {
+export function renderTrustBadge(
+  trust: TrustLevel,
+  translate: ContentTranslator = translateContent,
+): string {
   const tone =
     trust === 'verified' ? 'green' : trust === 'dkim_only' ? 'amber' : trust === 'unverified' ? 'red' : '';
-  return `<span class="badge ${tone}">${SHIELD_ICON_SVG} ${escapeHtml(trustLabelExt(locale, trust))}</span>`;
+  return `<span class="badge ${tone}">${SHIELD_ICON_SVG} ${escapeHtml(trustLabelContent(translate, trust))}</span>`;
 }
 
-export function renderOverlayHeaderMarkup(locale: Locale = DEFAULT_LOCALE): string {
-  const t = (key: ExtensionTranslationKey) => escapeHtml(translateExt(locale, key));
+export function renderOverlayHeaderMarkup(
+  translate: ContentTranslator = translateContent,
+): string {
+  const t = (key: ContentTranslationKey) => escapeHtml(translate(key));
   return `
     <div class="brand">
       <span class="mark">${KEY_ICON_SVG}</span>
@@ -87,8 +94,8 @@ export function renderOverlayHeaderMarkup(locale: Locale = DEFAULT_LOCALE): stri
   `;
 }
 
-function renderPasswordActions(locale: Locale): string {
-  const t = (key: ExtensionTranslationKey) => escapeHtml(translateExt(locale, key));
+function renderPasswordActions(translate: ContentTranslator): string {
+  const t = (key: ContentTranslationKey) => escapeHtml(translate(key));
   return `
     <div class="actions">
       <button class="secondary" data-action="use-credential">${t('overlay.useSavedPassword')}</button>
@@ -98,8 +105,8 @@ function renderPasswordActions(locale: Locale): string {
   `;
 }
 
-function renderLinks(links: MagicLinkDTO[], locale: Locale): string {
-  const t = (key: ExtensionTranslationKey) => escapeHtml(translateExt(locale, key));
+function renderLinks(links: MagicLinkDTO[], translate: ContentTranslator): string {
+  const t = (key: ContentTranslationKey) => escapeHtml(translate(key));
   return `
     <div class="links">
       ${links
@@ -119,18 +126,21 @@ function renderLinks(links: MagicLinkDTO[], locale: Locale): string {
 
 export function renderOverlayBody(ctx: OverlayRenderContext): string {
   const { state, fields, copilotMode, copiedAction } = ctx;
-  const locale: Locale = ctx.locale ?? DEFAULT_LOCALE;
-  const t = (key: ExtensionTranslationKey) => escapeHtml(translateExt(locale, key));
+  const translate: ContentTranslator = ctx.t ?? translateContent;
+  const t = (key: ContentTranslationKey) => escapeHtml(translate(key));
   const host = stripUrlSchemeAndWww(ctx.hostname);
   const identity = state.identity;
   const suspicious = state.message
     ? isSuspiciousSender(state.message.trust, state.message.senderAlignment)
     : false;
+  const dots = '<span class="dots"><span></span><span></span><span></span></span>';
+  const listeningBadge = `<span class="badge amber">${dots} ${t('overlay.listening')}</span>`;
+  const footer = `<div class="footer"><button class="ghost" data-action="open-console">${t('common.openInbox')}</button><button class="ghost" data-action="close">${t('common.dismiss')}</button></div>`;
 
   if (state.phase === 'idle') {
     if (fields.email) {
       const sub = host
-        ? renderMonoTemplate(locale, 'overlay.continueSubHost', 'host', host)
+        ? renderMonoTemplate(translate, 'overlay.continueSubHost', 'host', host)
         : t('overlay.continueSubGeneric');
       return `
         <div class="title">${t('overlay.continueTitle')}</div>
@@ -141,7 +151,7 @@ export function renderOverlayBody(ctx: OverlayRenderContext): string {
     }
     if (fields.otp) {
       const sub = host
-        ? renderMonoTemplate(locale, 'overlay.otpIdleSubHost', 'host', host)
+        ? renderMonoTemplate(translate, 'overlay.otpIdleSubHost', 'host', host)
         : t('overlay.otpIdleSubGeneric');
       return `
         <div class="title">${t('overlay.otpIdleTitle')}</div>
@@ -152,7 +162,7 @@ export function renderOverlayBody(ctx: OverlayRenderContext): string {
     }
     return `
       <div class="title">${t('overlay.loginIdleTitle')}</div>
-      <div class="sub">${renderMonoTemplate(locale, 'overlay.loginIdleSub', 'host', host)}</div>
+      <div class="sub">${renderMonoTemplate(translate, 'overlay.loginIdleSub', 'host', host)}</div>
       <button class="primary" data-action="latest">${t('overlay.useClavis')} <span aria-hidden="true">→</span></button>
     `;
   }
@@ -161,15 +171,15 @@ export function renderOverlayBody(ctx: OverlayRenderContext): string {
     return `
       <div class="title">${t('overlay.loadingTitle')}</div>
       <div class="sub">${t('overlay.loadingSub')}</div>
-      <div class="actions"><span class="badge amber"><span class="dots"><span></span><span></span><span></span></span> ${t('overlay.pleaseWait')}</span></div>
+      <div class="actions"><span class="badge amber">${dots} ${t('overlay.pleaseWait')}</span></div>
     `;
   }
 
   if (state.phase === 'confirm' && identity) {
     return `
       <div class="title">${t('overlay.confirmTitle')}</div>
-      <div class="sub">${renderMonoTemplate(locale, 'overlay.confirmSub', 'origin', identity.origin)}</div>
-      <div class="warn">${escapeHtml(state.reason ?? translateExt(locale, 'overlay.confirmDefaultReason'))}</div>
+      <div class="sub">${renderMonoTemplate(translate, 'overlay.confirmSub', 'origin', identity.origin)}</div>
+      <div class="warn">${escapeHtml(state.reason ?? translate('overlay.confirmDefaultReason'))}</div>
       <div class="actions">
         <button class="primary" data-action="confirm" style="margin-top:10px">${t('overlay.useThisAlias')}</button>
         <button class="secondary" data-action="retry">${t('common.cancel')}</button>
@@ -188,20 +198,17 @@ export function renderOverlayBody(ctx: OverlayRenderContext): string {
       <div class="row" style="margin-top:8px">
         <span class="badge green">${SHIELD_ICON_SVG} ${state.created ? t('overlay.newAlias') : t('overlay.exactOrigin')}</span>
         <span class="badge">${escapeHtml(stripUrlSchemeAndWww(identity.origin))}</span>
-        <span class="badge amber"><span class="dots"><span></span><span></span><span></span></span> ${t('overlay.listening')}</span>
+        ${listeningBadge}
         ${copilotMode ? `<span class="badge">${t('overlay.copilotBadge')}</span>` : ''}
       </div>
-      ${fields.secret && !copilotMode ? renderPasswordActions(locale) : ''}
+      ${fields.secret && !copilotMode ? renderPasswordActions(translate) : ''}
       ${
         copilotMode
           ? `<div class="fine">${SHIELD_ICON_SVG} ${t('overlay.copilotFine')}</div>`
           : ''
       }
       ${state.note ? `<div class="info">${escapeHtml(state.note)}</div>` : ''}
-      <div class="footer">
-        <button class="ghost" data-action="open-console">${t('common.openInbox')}</button>
-        <button class="ghost" data-action="close">${t('common.dismiss')}</button>
-      </div>
+      ${footer}
     `;
   }
 
@@ -209,12 +216,9 @@ export function renderOverlayBody(ctx: OverlayRenderContext): string {
     return `
       <div class="title">${t('overlay.waitingTitle')}</div>
       <div class="sub">${t('overlay.waitingSub')}</div>
-      <div class="actions"><span class="badge amber"><span class="dots"><span></span><span></span><span></span></span> ${t('overlay.listening')}</span></div>
+      <div class="actions">${listeningBadge}</div>
       ${state.note ? `<div class="info">${escapeHtml(state.note)}</div>` : ''}
-      <div class="footer">
-        <button class="ghost" data-action="open-console">${t('common.openInbox')}</button>
-        <button class="ghost" data-action="close">${t('common.dismiss')}</button>
-      </div>
+      ${footer}
     `;
   }
 
@@ -226,7 +230,7 @@ export function renderOverlayBody(ctx: OverlayRenderContext): string {
       <div class="title">${message.otp ? t('overlay.otpReceivedTitle') : t('overlay.mailReceivedTitle')}</div>
       <div class="sub">${escapeHtml(message.from.name || message.from.address)} · ${escapeHtml(stripUrlSchemeAndWww(message.from.address.split('@')[1] ?? ''))}</div>
       <div class="row" style="margin-top:8px">
-        ${renderTrustBadge(message.trust, locale)}
+        ${renderTrustBadge(message.trust, translate)}
         <span class="badge">SPF ${escapeHtml(auth.spf)}</span>
         <span class="badge">DKIM ${escapeHtml(auth.dkim)}</span>
         <span class="badge">DMARC ${escapeHtml(auth.dmarc)}</span>
@@ -249,18 +253,15 @@ export function renderOverlayBody(ctx: OverlayRenderContext): string {
         ${message.otp ? `<button class="primary" data-action="fill-otp" ${fields.otp ? '' : 'disabled'}>${t('overlay.fillCode')}</button>` : ''}
         ${message.otp ? `<button class="secondary ${otpCopied ? 'copied' : ''}" data-action="copy-otp">${otpCopied ? t('common.copied') : t('common.copy')}</button>` : ''}
       </div>
-      ${(message.links?.length ?? 0) > 0 ? renderLinks(message.links ?? [], locale) : ''}
+      ${(message.links?.length ?? 0) > 0 ? renderLinks(message.links ?? [], translate) : ''}
       ${state.note ? `<div class="info">${escapeHtml(state.note)}</div>` : ''}
-      <div class="footer">
-        <button class="ghost" data-action="open-console">${t('common.openInbox')}</button>
-        <button class="ghost" data-action="close">${t('common.dismiss')}</button>
-      </div>
+      ${footer}
     `;
   }
 
   return `
     <div class="title">${t('overlay.errorTitle')}</div>
-    <div class="error" style="margin-top:6px">${escapeHtml(state.reason ?? translateExt(locale, 'common.genericError'))}</div>
+    <div class="error" style="margin-top:6px">${escapeHtml(state.reason ?? translate('common.genericError'))}</div>
     <div class="actions">
       <button class="primary" data-action="retry">${t('common.tryAgain')}</button>
       <button class="secondary" data-action="open-console">${t('common.openInbox')}</button>

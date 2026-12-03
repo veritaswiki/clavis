@@ -29,7 +29,7 @@ export interface RenderVarlockSchemaOptions {
 }
 
 const DEFAULT_PLUGIN_SPEC = 'clavis-varlock-plugin';
-const VALID_HTTP_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']);
+const VALID_HTTP_METHODS = /*#__PURE__*/ new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']);
 const ENV_VAR_RE = /^[A-Z_][A-Z0-9_]{0,63}$/;
 
 function sanitizeCommentText(input: string): string {

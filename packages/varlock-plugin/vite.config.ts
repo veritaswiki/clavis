@@ -5,7 +5,7 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     target: 'node22',
-    minify: false,
+    minify: 'esbuild',
     ssr: true,
     lib: {
       entry: 'src/index.ts',
@@ -20,6 +20,6 @@ export default defineConfig({
     },
   },
   ssr: {
-    noExternal: ['@clavis/shared', 'tldts', '@noble/hashes'],
+    noExternal: [/^@clavis\/shared(?:\/|$)/],
   },
 });

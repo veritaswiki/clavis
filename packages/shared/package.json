@@ -3,8 +3,24 @@
   "version": "0.2.2",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./host": "./src/host.ts",
+    "./origin": "./src/origin.ts",
+    "./domain": "./src/domain.ts",
+    "./gateway": "./src/gateway/index.ts",
+    "./gateway/varlock-schema": "./src/gateway/varlock-schema.ts",
+    "./gateway/providers": "./src/gateway/providers.ts",
+    "./gateway/types": "./src/gateway/types.ts",
+    "./i18n": "./src/i18n.ts",
+    "./icons": "./src/icons.ts",
+    "./browser": "./src/browser.ts",
+    "./async": "./src/async.ts",
+    "./auth-results": "./src/auth-results.ts",
+    "./format": "./src/format.ts",
+    "./types": "./src/types.ts",
+    "./vault": "./src/vault.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -1,4 +1,4 @@
-import { API_PATHS, type RealtimeEvent } from '@clavis/shared';
+import { API_PATHS, type RealtimeEvent } from '@clavis/shared/types';
 import { extensionApi } from './lib/api';
 import { shouldDeliverMailToTabUrl } from './lib/sender-trust';
 import {

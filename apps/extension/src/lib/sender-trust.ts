@@ -1,4 +1,5 @@
-import { compareOrigins, isAllowedKeyCaptureOrigin, parseSiteOrigin } from '@clavis/shared';
+import { isAllowedKeyCaptureOrigin } from '@clavis/shared/gateway/providers';
+import { compareOrigins, parseSiteOrigin } from '@clavis/shared/origin';
 import { ExtensionApiError } from './api';
 import type { IdentityMailTarget } from './storage';
 

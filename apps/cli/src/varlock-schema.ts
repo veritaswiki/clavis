@@ -8,7 +8,7 @@ export {
   selectExportableVarlockCredentials,
   type RenderVarlockSchemaOptions,
   type VarlockSchemaServiceInput,
-} from '@clavis/shared';
+} from '@clavis/shared/gateway/varlock-schema';
 
 export function writeVarlockSchemaFile(outPath: string, content: string): void {
   const dir = dirname(outPath);

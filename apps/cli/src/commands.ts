@@ -1,15 +1,14 @@
+import { errorMessage } from '@clavis/shared/format';
 import {
-  API_PATHS,
-  CLAVIS_VERSION,
   DEFAULT_JIT_LEASE_TTL_SECONDS,
-  errorMessage,
   MAX_JIT_LEASE_TTL_SECONDS,
   MCP_TOOLS,
   MIN_JIT_LEASE_TTL_SECONDS,
   type GatewayInvokeResultDTO,
   type GatewayProbeResultDTO,
   type ServiceCredentialDTO,
-} from '@clavis/shared';
+} from '@clavis/shared/gateway/types';
+import { API_PATHS, CLAVIS_VERSION } from '@clavis/shared/types';
 import { flagValue, hasFlag, parseArgs } from './args';
 import { callMcpTool, requestJitLease, waitForApproval } from './client';
 import { loadCliConfig, saveCliConfig } from './config';

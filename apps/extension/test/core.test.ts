@@ -22,6 +22,7 @@ import {
   UnlockIcon,
   VaultIcon,
 } from '../src/components/Icons';
+import { buildContentStrings } from '../src/i18n/index';
 import { normalizeApiBase } from '../src/lib/api';
 import { renderApprovalToastMarkup } from '../src/lib/approval-toast';
 import { createContentSession } from '../src/lib/content-session';
@@ -30,6 +31,7 @@ import type { ExtensionRequest, ExtensionStatus, OpenTabResult } from '../src/li
 import { errorCode, send, sendSafe } from '../src/lib/messages-client';
 import { SHADOW_TOKENS_CSS } from '../src/lib/shadow-tokens';
 import { detectDeviceLabel } from '../src/lib/use-extension-session';
+import { verifyContentAutofillDecision } from '../src/overlay/field-actions';
 import { computeOverlayPosition } from '../src/overlay/position';
 import {
   INITIAL_OVERLAY_STATE,
@@ -369,13 +371,94 @@ describe('extension core modules', () => {
       }
     }
 
-    const header = renderOverlayHeaderMarkup('en');
+    const header = renderOverlayHeaderMarkup();
     expect(header).toContain(renderSharedIconSvg('key', { size: 13, strokeWidth: 1.8 }));
 
-    const badge = renderTrustBadge('verified', 'en');
+    const badge = renderTrustBadge('verified');
     expect(badge).toContain(
       renderSharedIconSvg('shieldOutline', { size: 9, strokeWidth: 2.4, roundCaps: false }),
     );
+  });
+
+  it('enforces local zero-tldts content autofill checks against exact origin, scheme, and SW decision', () => {
+    const activeIdentity: IdentityDTO = {
+      id: 'id-1',
+      label: 'App',
+      site: 'example.com',
+      origin: 'https://app.example.com',
+      registrableDomain: 'example.com',
+      alias: 'app.abc@clavis.test',
+      status: 'active',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      messageCount: 0,
+      lastReceivedAt: null,
+      vaultItemCount: 0,
+    };
+
+    expect(
+      verifyContentAutofillDecision(
+        {
+          match: 'exact',
+          identity: activeIdentity,
+          created: false,
+          decision: { action: 'fill', reason: 'Exact origin match.' },
+        },
+        'https://app.example.com',
+      ).action,
+    ).toBe('fill');
+
+    // Rejects mismatched exact origin even if SW returned fill
+    expect(
+      verifyContentAutofillDecision(
+        {
+          match: 'exact',
+          identity: activeIdentity,
+          created: false,
+          decision: { action: 'fill', reason: 'Exact origin match.' },
+        },
+        'https://evil.example',
+      ).action,
+    ).toBe('block');
+
+    // Rejects insecure HTTP remote page
+    expect(
+      verifyContentAutofillDecision(
+        {
+          match: 'exact',
+          identity: { ...activeIdentity, origin: 'http://app.example.com' },
+          created: false,
+          decision: { action: 'fill', reason: 'Exact origin match.' },
+        },
+        'http://app.example.com',
+      ).action,
+    ).toBe('block');
+
+    // Allows confirm for active sibling subdomain when SW confirmed registrable match
+    expect(
+      verifyContentAutofillDecision(
+        {
+          match: 'registrable',
+          identity: activeIdentity,
+          created: false,
+          decision: { action: 'confirm', reason: 'Confirm sibling.' },
+        },
+        'https://www.example.com',
+      ).action,
+    ).toBe('confirm');
+
+    // Blocks port mismatch on registrable match
+    expect(
+      verifyContentAutofillDecision(
+        {
+          match: 'registrable',
+          identity: activeIdentity,
+          created: false,
+          decision: { action: 'confirm', reason: 'Confirm sibling.' },
+        },
+        'https://www.example.com:8443',
+      ).action,
+    ).toBe('block');
   });
 
   it('deduplicates content-script GET_STATUS, live-syncs CLAVIS_STATUS pushes, and preserves newer pushes over in-flight bootstrap', async () => {
@@ -391,6 +474,7 @@ describe('extension core modules', () => {
       vaultUnlocked: true,
       copilotMode: false,
       localePreference: 'ja',
+      contentStrings: buildContentStrings('ja'),
       realtimeConnected: true,
       lastError: null,
     };
@@ -418,6 +502,9 @@ describe('extension core modules', () => {
     };
 
     const session = createContentSession();
+    // Before GET_STATUS resolves, inline English fallback serves bootstrap strings.
+    expect(session.t('overlay.ready')).toBe('Ready');
+
     const statusUpdates: Array<{ source: string; locale: string; localeChanged: boolean }> = [];
     const pushedTypes: string[] = [];
 
@@ -438,7 +525,12 @@ describe('extension core modules', () => {
     for (const listener of runtimeListeners) {
       listener({
         type: 'CLAVIS_STATUS',
-        status: { ...baseStatus, copilotMode: true, localePreference: 'ko' },
+        status: {
+          ...baseStatus,
+          copilotMode: true,
+          localePreference: 'ko',
+          contentStrings: buildContentStrings('ko'),
+        },
       });
     }
     expect(session.getLocale()).toBe('ko');
@@ -450,6 +542,20 @@ describe('extension core modules', () => {
     expect(r2?.localePreference).toBe('ko');
     expect(session.getLocale()).toBe('ko');
     expect(session.t('overlay.ready')).toBe('준비됨');
+
+    // Switching back to English restores English strings cleanly.
+    for (const listener of runtimeListeners) {
+      listener({
+        type: 'CLAVIS_STATUS',
+        status: {
+          ...baseStatus,
+          localePreference: 'en',
+          contentStrings: buildContentStrings('en'),
+        },
+      });
+    }
+    expect(session.getLocale()).toBe('en');
+    expect(session.t('overlay.ready')).toBe('Ready');
 
     // Subsequent loadStatus hits cache with zero extra IPC.
     const cached = await session.loadStatus();
@@ -464,7 +570,7 @@ describe('extension core modules', () => {
         event: { type: 'gateway.approval_resolved', approvalId: 'apr-1', status: 'approved' },
       });
     }
-    expect(pushedTypes).toEqual(['CLAVIS_STATUS', 'CLAVIS_APPROVAL_RESOLVED']);
+    expect(pushedTypes).toEqual(['CLAVIS_STATUS', 'CLAVIS_STATUS', 'CLAVIS_APPROVAL_RESOLVED']);
     expect(statusUpdates[0]).toEqual({ source: 'push', locale: 'ko', localeChanged: true });
 
     // Unsubscribing all listeners detaches the single runtime listener.

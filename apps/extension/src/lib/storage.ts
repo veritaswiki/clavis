@@ -1,10 +1,5 @@
-import {
-  parseLocalePreference,
-  type IdentityDTO,
-  type LocalePreference,
-  type MailSummaryDTO,
-  type VaultItemDTO,
-} from '@clavis/shared';
+import { parseLocalePreference, type LocalePreference } from '@clavis/shared/i18n';
+import type { IdentityDTO, MailSummaryDTO, VaultItemDTO } from '@clavis/shared/types';
 
 export interface IdentityMailTarget {
   origin: string;

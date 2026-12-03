@@ -716,5 +716,58 @@ describe('extension background security and UX hardening (P0-4)', () => {
       type: 'CLAVIS_STATUS',
       status: snapshot,
     });
+    expect(snapshot.contentStrings?.['overlay.ready']).toBeTruthy();
+  });
+
+  it('delivers active-locale contentStrings on SET_LOCALE/GET_STATUS and returns full-PSL autofill decisions on CONTINUE', async () => {
+    await setConfig(TEST_CONFIG);
+    const popupSender: chrome.runtime.MessageSender = { id: EXT_ID, url: `${EXT_ORIGIN}/popup.html` };
+    const tabSender: chrome.runtime.MessageSender = {
+      id: EXT_ID,
+      url: 'https://github.com/login',
+      tab: { id: 15, url: 'https://github.com/login' } as chrome.tabs.Tab,
+    };
+
+    const enStatus = await handleMessage({ type: 'SET_LOCALE', locale: 'en' }, popupSender);
+    expect(enStatus.contentStrings?.['overlay.ready']).toBe('Ready');
+
+    const jaStatus = await handleMessage({ type: 'SET_LOCALE', locale: 'ja' }, popupSender);
+    expect(jaStatus.contentStrings?.['overlay.continueTitle']).toBe('Clavis で続行');
+
+    const tabStatus = await handleMessage({ type: 'GET_STATUS' }, tabSender);
+    expect(tabStatus.contentStrings?.['overlay.otpReceivedTitle']).toBe('認証コードを受信しました');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(typeof input === 'string' ? input : input.toString());
+        if (url.pathname === `${API_PREFIX}/identities/lookup`) {
+          const origin = url.searchParams.get('origin');
+          if (origin === 'https://github.com') {
+            return Response.json({ match: 'exact', identity: GITHUB_IDENTITY });
+          }
+          if (origin === 'https://gist.github.com') {
+            return Response.json({ match: 'registrable', identity: GITHUB_IDENTITY });
+          }
+          return Response.json({ match: 'registrable', identity: GITHUB_IDENTITY });
+        }
+        return new Response('not found', { status: 404 });
+      }),
+    );
+
+    const exactRes = await handleMessage({ type: 'CONTINUE', origin: 'https://github.com' }, tabSender);
+    expect(exactRes.decision.action).toBe('fill');
+
+    const siblingRes = await handleMessage(
+      { type: 'CONTINUE', origin: 'https://gist.github.com' },
+      tabSender,
+    );
+    expect(siblingRes.decision.action).toBe('confirm');
+
+    const spoofedRes = await handleMessage(
+      { type: 'CONTINUE', origin: 'https://evil.example' },
+      tabSender,
+    );
+    expect(spoofedRes.decision.action).toBe('block');
   });
 });

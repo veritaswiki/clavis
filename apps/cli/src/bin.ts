@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { errorMessage } from '@clavis/shared';
+import { errorMessage } from '@clavis/shared/format';
 import { runCli } from './index.js';
 
 runCli(process.argv.slice(2))

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { normalizeServiceOrigin } from '@clavis/shared/host';
 import {
-  normalizeServiceOrigin,
   parseLocalePreference,
   type Locale,
   type LocalePreference,
   type TranslationParams,
-} from '@clavis/shared';
+} from '@clavis/shared/i18n';
 import {
   resolveExtensionLocale,
   translateExt,

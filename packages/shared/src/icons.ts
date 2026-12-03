@@ -19,11 +19,17 @@ export type IconElementDef =
 
 export const ICON_VIEWBOX = '0 0 24 24';
 
+export const ICON_KEY_PATHS: readonly IconElementDef[] = [
+  { tag: 'circle', cx: 7.5, cy: 15.5, r: 4 },
+  { tag: 'path', d: 'M10.5 12.5 20 3m-4 0h4v4M15 8l2 2' },
+];
+
+export const ICON_SHIELD_OUTLINE_PATHS: readonly IconElementDef[] = [
+  { tag: 'path', d: 'M12 3 5 6v5.5c0 4.3 2.9 7.8 7 9.5 4.1-1.7 7-5.2 7-9.5V6l-7-3Z' },
+];
+
 export const SHARED_ICON_PATHS = {
-  key: [
-    { tag: 'circle', cx: 7.5, cy: 15.5, r: 4 },
-    { tag: 'path', d: 'M10.5 12.5 20 3m-4 0h4v4M15 8l2 2' },
-  ],
+  key: ICON_KEY_PATHS,
   lock: [
     { tag: 'rect', x: 5, y: 10, width: 14, height: 10, rx: 2 },
     { tag: 'path', d: 'M8 10V7a4 4 0 0 1 8 0v3M12 14v2' },
@@ -36,9 +42,7 @@ export const SHARED_ICON_PATHS = {
     { tag: 'path', d: 'M12 3 5 6v5.5c0 4.3 2.9 7.8 7 9.5 4.1-1.7 7-5.2 7-9.5V6l-7-3Z' },
     { tag: 'path', d: 'm9 12 2 2 4-4' },
   ],
-  shieldOutline: [
-    { tag: 'path', d: 'M12 3 5 6v5.5c0 4.3 2.9 7.8 7 9.5 4.1-1.7 7-5.2 7-9.5V6l-7-3Z' },
-  ],
+  shieldOutline: ICON_SHIELD_OUTLINE_PATHS,
   chrome: [
     { tag: 'circle', cx: 12, cy: 12, r: 9 },
     { tag: 'circle', cx: 12, cy: 12, r: 3.4 },
@@ -97,6 +101,23 @@ function serializeIconElement(el: IconElementDef): string {
 }
 
 /**
+ * Render a pure SVG string from an explicit `IconElementDef[]` list so
+ * size-sensitive bundles (such as extension content scripts) only retain
+ * the icons they render.
+ */
+export function renderIconElementsSvg(
+  elements: readonly IconElementDef[],
+  options: RenderSharedIconOptions = {},
+): string {
+  const size = options.size ?? 16;
+  const strokeWidth = options.strokeWidth ?? 1.8;
+  const caps =
+    options.roundCaps === false ? '' : ' stroke-linecap="round" stroke-linejoin="round"';
+  const body = elements.map(serializeIconElement).join('');
+  return `<svg width="${size}" height="${size}" viewBox="${ICON_VIEWBOX}" fill="none" stroke="currentColor" stroke-width="${strokeWidth}"${caps} aria-hidden="true">${body}</svg>`;
+}
+
+/**
  * Render a pure SVG string for Shadow DOM / non-React templates from the
  * canonical `SHARED_ICON_PATHS` geometry.
  */
@@ -104,10 +125,5 @@ export function renderSharedIconSvg(
   name: SharedIconName,
   options: RenderSharedIconOptions = {},
 ): string {
-  const size = options.size ?? 16;
-  const strokeWidth = options.strokeWidth ?? 1.8;
-  const caps =
-    options.roundCaps === false ? '' : ' stroke-linecap="round" stroke-linejoin="round"';
-  const body = SHARED_ICON_PATHS[name].map(serializeIconElement).join('');
-  return `<svg width="${size}" height="${size}" viewBox="${ICON_VIEWBOX}" fill="none" stroke="currentColor" stroke-width="${strokeWidth}"${caps} aria-hidden="true">${body}</svg>`;
+  return renderIconElementsSvg(SHARED_ICON_PATHS[name], options);
 }

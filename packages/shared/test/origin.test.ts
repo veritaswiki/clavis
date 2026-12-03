@@ -180,8 +180,34 @@ describe('decideAutofill', () => {
   });
 });
 
-describe('normalizeOrigin', () => {
+import {
+  isPrivateOrReservedHost,
+  isWorkersDevHost,
+  normalizeServiceOrigin,
+  parseBasicOrigin,
+  parseCanonicalOrigin,
+  resolveSafeNextPath,
+} from '../src/host';
+
+describe('normalizeOrigin & zero-tldts host helpers', () => {
   it('returns null for invalid input', () => {
     expect(normalizeOrigin('not a url')).toBeNull();
+    expect(normalizeOrigin('https://singlelabel')).toBeNull();
+    expect(normalizeOrigin('http://example.com')).toBeNull();
+    expect(normalizeOrigin('https://Example.COM.:443')).toBe('https://example.com');
+    expect(normalizeOrigin('http://localhost:8787')).toBe('http://localhost:8787');
+  });
+
+  it('validates canonical and service origins cleanly without tldts', () => {
+    expect(parseBasicOrigin('https://github.com').ok).toBe(true);
+    expect(parseBasicOrigin('https://singlelabel').ok).toBe(false);
+    expect(parseCanonicalOrigin('https://app.example.com')?.origin).toBe('https://app.example.com');
+    expect(parseCanonicalOrigin('http://app.example.com')).toBeNull();
+    expect(parseCanonicalOrigin('http://localhost:3000')?.isLocalhost).toBe(true);
+    expect(normalizeServiceOrigin('clavis.example.com/setup')).toBe('https://clavis.example.com');
+    expect(() => normalizeServiceOrigin('https://singlelabel')).toThrow(/single label/i);
+    expect(isWorkersDevHost('my-worker.workers.dev')).toBe(true);
+    expect(isPrivateOrReservedHost('169.254.169.254')).toBe(true);
+    expect(resolveSafeNextPath('//evil.example')).toBe('/');
   });
 });

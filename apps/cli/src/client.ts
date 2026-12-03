@@ -1,11 +1,11 @@
 import {
-  API_PATHS,
   DEFAULT_APPROVAL_TIMEOUT_MS,
   DEFAULT_POLL_INTERVAL_MS,
   MCP_TOOLS,
   type ApprovalRequestDTO,
   type JitLeaseDTO,
-} from '@clavis/shared';
+} from '@clavis/shared/gateway/types';
+import { API_PATHS } from '@clavis/shared/types';
 import type { ClavisCliConfig, CliIO } from './types';
 
 export async function callMcpTool<T>(

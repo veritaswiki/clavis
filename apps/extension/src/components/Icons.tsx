@@ -4,7 +4,7 @@ import {
   SHARED_ICON_PATHS,
   type IconElementDef,
   type SharedIconName,
-} from '@clavis/shared';
+} from '@clavis/shared/icons';
 
 type Props = SVGProps<SVGSVGElement>;
 

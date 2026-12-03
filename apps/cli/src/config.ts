@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { normalizeServiceOrigin } from '@clavis/shared';
+import { normalizeServiceOrigin } from '@clavis/shared/host';
 import type { ClavisCliConfig, CliIO } from './types';
 
 export const normalizeBaseUrl = normalizeServiceOrigin;

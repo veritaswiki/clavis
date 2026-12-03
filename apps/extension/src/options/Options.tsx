@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { CLAVIS_VERSION } from '@clavis/shared';
+import { CLAVIS_VERSION } from '@clavis/shared/types';
 import type { ExtensionStatus } from '../lib/messages';
 import { errorMessage } from '../lib/messages-client';
 import { useExtensionSession } from '../lib/use-extension-session';

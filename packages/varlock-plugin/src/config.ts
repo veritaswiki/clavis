@@ -7,9 +7,8 @@ import {
   DEFAULT_POLL_INTERVAL_MS as SHARED_DEFAULT_POLL_INTERVAL_MS,
   MAX_JIT_LEASE_TTL_SECONDS,
   MIN_JIT_LEASE_TTL_SECONDS,
-  isIpAddress,
-  isLocalhost,
-} from '@clavis/shared';
+} from '@clavis/shared/gateway/types';
+import { isIpAddress, isLocalhost } from '@clavis/shared/host';
 
 export const DEFAULT_LEASE_TTL_SECONDS: number = DEFAULT_JIT_LEASE_TTL_SECONDS;
 export const MIN_LEASE_TTL_SECONDS: number = MIN_JIT_LEASE_TTL_SECONDS;

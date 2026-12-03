@@ -10,7 +10,7 @@ export function fingerprintSecret(secret: string): string {
   return `${trimmed.slice(0, prefixLen)}••••${suffix}`;
 }
 
-const SENSITIVE_RESPONSE_HEADERS = new Set([
+const SENSITIVE_RESPONSE_HEADERS = /*#__PURE__*/ new Set([
   'authorization',
   'proxy-authorization',
   'x-api-key',

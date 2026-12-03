@@ -1,9 +1,6 @@
-import {
-  API_PATHS,
-  errorMessage,
-  type ApprovalRequestDTO,
-  type JitLeaseDTO,
-} from '@clavis/shared';
+import { errorMessage } from '@clavis/shared/format';
+import type { ApprovalRequestDTO, JitLeaseDTO } from '@clavis/shared/gateway/types';
+import { API_PATHS } from '@clavis/shared/types';
 import {
   DEFAULT_APPROVAL_TIMEOUT_MS,
   DEFAULT_LEASE_TTL_SECONDS,

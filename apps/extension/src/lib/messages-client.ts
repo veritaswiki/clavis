@@ -1,4 +1,4 @@
-import { errorMessage } from '@clavis/shared';
+import { errorMessage } from '@clavis/shared/format';
 import type {
   ExtensionRequest,
   ExtensionRequestMap,

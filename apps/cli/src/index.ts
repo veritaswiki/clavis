@@ -1,4 +1,4 @@
-import { CLAVIS_VERSION } from '@clavis/shared';
+import { CLAVIS_VERSION } from '@clavis/shared/types';
 
 export const CLI_VERSION = CLAVIS_VERSION;
 export { parseArgs } from './args';

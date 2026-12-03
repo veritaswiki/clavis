@@ -1,5 +1,7 @@
 import { getDomain } from 'tldts';
-import { isIpAddress, isLocalhost } from './origin';
+import { isIpAddress, isLocalhost, isWorkersDevHost } from './host';
+
+export { isWorkersDevHost };
 
 export type DomainRole = 'app' | 'mail';
 
@@ -29,11 +31,6 @@ const RESERVED_SUFFIXES = [
   '.home.arpa',
   '.arpa',
 ] as const;
-
-export function isWorkersDevHost(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase().replace(/\.$/, '');
-  return host === 'workers.dev' || host.endsWith('.workers.dev');
-}
 
 function isReservedInternalDomain(hostname: string): boolean {
   return RESERVED_SUFFIXES.some((suffix) => hostname.endsWith(suffix));

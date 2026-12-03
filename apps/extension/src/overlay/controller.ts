@@ -1,8 +1,9 @@
-import { prefersReducedMotion, type Locale, type MailSummaryDTO } from '@clavis/shared';
-import type { ExtensionTranslationKey } from '../i18n/index';
+import { prefersReducedMotion } from '@clavis/shared/browser';
+import type { MailSummaryDTO } from '@clavis/shared/types';
+import type { ContentTranslationKey } from '../i18n/content';
 import { createContentSession, type ContentSession } from '../lib/content-session';
 import { findFields, type DetectedFields } from '../lib/dom-utils';
-import { createOverlayFieldActions, type OverlayFieldActions } from './field-actions';
+import { createOverlayFieldActions } from './field-actions';
 import {
   attachOverlayDrag,
   collectProtectedRects,
@@ -21,311 +22,99 @@ import {
 
 export const OVERLAY_HOST_ID = 'clavis-one-tap-root';
 
-export class ClavisOverlay {
-  private readonly host: HTMLDivElement;
-  private readonly shadow: ShadowRoot;
-  private readonly mount: HTMLDivElement;
-  private readonly cardEl: HTMLDivElement;
-  private readonly headEl: HTMLDivElement;
-  private readonly bodyEl: HTMLDivElement;
-  private readonly session: ContentSession;
-  private readonly actions: OverlayFieldActions;
-  private fields: DetectedFields;
-  private state: OverlayState = { ...INITIAL_OVERLAY_STATE };
-  private lastRenderedPhase: OverlayPhase | null = null;
-  private renderedHeaderLocale: Locale | null = null;
-  private copilotMode = false;
-  private collapsed = false;
-  private autoCollapsed = false;
-  private userExpanded = false;
-  private suppressed = false;
-  private dismissed = false;
-  private userPosition: { left: number; top: number } | null = null;
-  private copiedAction: string | null = null;
-  private copiedTimer: number | undefined;
-  private positionFrame = 0;
-  private openFrame = 0;
-  private closeTimer: number | undefined;
-  private mutationTimer: number | undefined;
-  private waitTimer: number | undefined;
-  private observer: MutationObserver | null = null;
+/**
+ * Factory-backed one-tap sign-in Shadow DOM overlay controller.
+ * Keeping internal state in closure bindings allows the content-script bundle
+ * to minify private state names without affecting external semantics.
+ */
+export function createClavisOverlay(session: ContentSession = createContentSession()): {
+  start: () => void;
+} {
+  const host = document.createElement('div');
+  host.id = OVERLAY_HOST_ID;
+  host.style.cssText = [
+    'position:fixed',
+    `left:${OVERLAY_MARGIN}px`,
+    `top:${OVERLAY_MARGIN}px`,
+    'z-index:2147483646',
+    `width:${OVERLAY_CARD_WIDTH}px`,
+    'max-width:calc(100vw - 24px)',
+    'pointer-events:none',
+    'display:none',
+  ].join(';');
+  const shadow = host.attachShadow({ mode: 'closed' });
+  const style = document.createElement('style');
+  style.textContent = OVERLAY_STYLE;
+  shadow.appendChild(style);
+  const mount = document.createElement('div');
+  const cardEl = document.createElement('div');
+  cardEl.className = 'card';
+  cardEl.dataset.state = 'hidden';
+  const headEl = document.createElement('div');
+  headEl.className = 'head';
+  const bodyEl = document.createElement('div');
+  bodyEl.className = 'body';
+  cardEl.appendChild(headEl);
+  cardEl.appendChild(bodyEl);
+  mount.appendChild(cardEl);
+  shadow.appendChild(mount);
 
-  constructor(session: ContentSession = createContentSession()) {
-    this.session = session;
-    this.host = document.createElement('div');
-    this.host.id = OVERLAY_HOST_ID;
-    this.host.style.cssText = [
-      'position:fixed',
-      `left:${OVERLAY_MARGIN}px`,
-      `top:${OVERLAY_MARGIN}px`,
-      'z-index:2147483646',
-      `width:${OVERLAY_CARD_WIDTH}px`,
-      'max-width:calc(100vw - 24px)',
-      'pointer-events:none',
-      'display:none',
-    ].join(';');
-    this.shadow = this.host.attachShadow({ mode: 'closed' });
-    const style = document.createElement('style');
-    style.textContent = OVERLAY_STYLE;
-    this.shadow.appendChild(style);
-    this.mount = document.createElement('div');
-    this.cardEl = document.createElement('div');
-    this.cardEl.className = 'card';
-    this.cardEl.dataset.state = 'hidden';
-    this.headEl = document.createElement('div');
-    this.headEl.className = 'head';
-    this.bodyEl = document.createElement('div');
-    this.bodyEl.className = 'body';
-    this.cardEl.appendChild(this.headEl);
-    this.cardEl.appendChild(this.bodyEl);
-    this.mount.appendChild(this.cardEl);
-    this.shadow.appendChild(this.mount);
-    this.renderHeader();
-    this.fields = findFields();
+  let fields: DetectedFields = findFields();
+  let state: OverlayState = { ...INITIAL_OVERLAY_STATE };
+  let lastRenderedPhase: OverlayPhase | null = null;
+  let renderedHeaderRevision = -1;
+  let copilotMode = false;
+  let collapsed = false;
+  let autoCollapsed = false;
+  let userExpanded = false;
+  let suppressed = false;
+  let dismissed = false;
+  let userPosition: { left: number; top: number } | null = null;
+  let copiedAction: string | null = null;
+  let copiedTimer: number | undefined;
+  let positionFrame = 0;
+  let openFrame = 0;
+  let closeTimer: number | undefined;
+  let mutationTimer: number | undefined;
+  let waitTimer: number | undefined;
 
-    this.actions = createOverlayFieldActions({
-      getState: () => this.state,
-      setState: (next) => {
-        this.state = next;
-      },
-      getFields: () => this.fields,
-      getOrigin: () => window.location.origin,
-      t: (key) => this.t(key),
-      render: () => this.render(),
-      show: () => this.show(),
-      dismiss: () => this.dismiss(),
-      toggleCollapse: () => this.toggleCollapse(),
-      flashCopied: (actionKey) => this.flashCopied(actionKey),
-      scheduleWaitReminder: (callback, delayMs) => {
-        if (this.waitTimer) window.clearTimeout(this.waitTimer);
-        this.waitTimer = window.setTimeout(callback, delayMs);
-      },
-      clearWaitReminder: () => {
-        if (this.waitTimer) {
-          window.clearTimeout(this.waitTimer);
-          this.waitTimer = undefined;
-        }
-      },
-    });
+  const t = (key: ContentTranslationKey): string => session.t(key);
+  const hasNonPasswordAnchor = (target: DetectedFields = fields): boolean =>
+    Boolean(target.email || target.otp);
 
-    this.shadow.addEventListener('click', (event) => {
-      if (!event.isTrusted) return;
-      const target = (event.target as Element | null)?.closest('[data-action]');
-      if (!target) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const action = target.getAttribute('data-action');
-      const url = target.getAttribute('data-url');
-      if (action) void this.actions.handleAction(action, url);
-    });
-
-    this.shadow.addEventListener('keydown', (event: Event) => {
-      if (!event.isTrusted) return;
-      if ((event as KeyboardEvent).key === 'Escape') {
-        event.preventDefault();
-        this.dismiss();
-      }
-    });
-
-    attachOverlayDrag({
-      headEl: this.headEl,
-      hostEl: this.host,
-      cardEl: this.cardEl,
-      onUserPosition: (pos) => {
-        this.userPosition = pos;
-      },
-      onResetPosition: () => {
-        this.schedulePosition();
-      },
-    });
-
-    document.addEventListener('focusin', this.onFocusIn, true);
-    window.addEventListener('resize', this.schedulePosition, { passive: true });
-    window.addEventListener('scroll', this.schedulePosition, { passive: true, capture: true });
-
-    this.observer = new MutationObserver(() => {
-      if (this.mutationTimer) window.clearTimeout(this.mutationTimer);
-      this.mutationTimer = window.setTimeout(() => {
-        const next = findFields();
-        if (!this.shouldShowForFields(next)) {
-          this.host.style.display = 'none';
-          return;
-        }
-        this.fields = next;
-        if (!this.dismissed) this.show();
-        this.schedulePosition();
-      }, 200);
-    });
-    this.observer.observe(document.documentElement, { childList: true, subtree: true });
-
-    this.session.subscribePush((message) => {
-      if (message.type !== 'CLAVIS_MAIL') return;
-      const event = message.event as {
-        type?: string;
-        identityId?: string;
-        message?: MailSummaryDTO;
-      };
-      if (
-        event?.type === 'mail.received' &&
-        event.identityId === this.state.identity?.id &&
-        event.message
-      ) {
-        this.actions.applyIncomingMail(event.message);
-      }
-    });
-
-    this.session.subscribeStatus(({ status, localeChanged, source }) => {
-      if (this.suppressed || source !== 'push') return;
-      if (typeof status.copilotMode === 'boolean') {
-        this.copilotMode = status.copilotMode;
-        if (this.copilotMode && !this.hasNonPasswordAnchor()) {
-          this.host.style.display = 'none';
-        } else if (this.host.style.display !== 'none') {
-          this.render();
-        }
-      } else if (localeChanged && this.host.style.display !== 'none') {
-        this.render();
-      }
-      if (
-        status.vaultUnlocked === false &&
-        !this.copilotMode &&
-        this.state.phase === 'ready'
-      ) {
-        this.state.note = this.t('overlay.noteVaultLocked');
-        this.render();
-      }
-    });
-  }
-
-  private t(key: ExtensionTranslationKey): string {
-    return this.session.t(key);
-  }
-
-  start(): void {
-    document.documentElement.appendChild(this.host);
-    void this.session.loadStatus().then((status) => {
-      if (!status) {
-        if (this.fields.anchor) this.show();
-        return;
-      }
-      this.copilotMode = Boolean(status.copilotMode);
-      if (status.apiBaseUrl && status.apiBaseUrl === window.location.origin) {
-        this.suppressed = true;
-        this.host.style.display = 'none';
-        this.observer?.disconnect();
-        return;
-      }
-      if (this.shouldShowForFields(this.fields)) {
-        this.show();
-      } else {
-        this.host.style.display = 'none';
-      }
-    });
-  }
-
-  private hasNonPasswordAnchor(fields: DetectedFields = this.fields): boolean {
-    return Boolean(fields.email || fields.otp);
-  }
-
-  private shouldShowForFields(fields: DetectedFields): boolean {
-    if (this.suppressed) return false;
-    if (!fields.anchor) return false;
-    if (this.copilotMode && !this.hasNonPasswordAnchor(fields)) return false;
+  const shouldShowForFields = (target: DetectedFields): boolean => {
+    if (suppressed || !target.anchor) return false;
+    if (copilotMode && !hasNonPasswordAnchor(target)) return false;
     return true;
-  }
-
-  private readonly onFocusIn = (event: FocusEvent): void => {
-    const target = event.target;
-    if (!(target instanceof HTMLInputElement)) return;
-    if (this.copilotMode && target.type === 'password') return;
-    const next = findFields();
-    if (!this.shouldShowForFields(next)) return;
-    this.fields = next;
-    this.dismissed = false;
-    this.show();
   };
 
-  private toggleCollapse(): void {
-    this.collapsed = !this.collapsed;
-    this.autoCollapsed = false;
-    this.userExpanded = !this.collapsed;
-    this.renderHeader();
-    this.schedulePosition();
-  }
-
-  private show(): void {
-    this.dismissed = false;
-    if (this.closeTimer) {
-      window.clearTimeout(this.closeTimer);
-      this.closeTimer = undefined;
+  const renderHeader = (): void => {
+    const revision = session.getStringsRevision();
+    cardEl.dataset.collapsed = collapsed ? 'true' : 'false';
+    const existingToggle = headEl.querySelector('[data-action="toggle-collapse"]');
+    if (!existingToggle || renderedHeaderRevision !== revision) {
+      headEl.innerHTML = renderOverlayHeaderMarkup(session.t);
+      renderedHeaderRevision = revision;
     }
-    if (this.openFrame) {
-      window.cancelAnimationFrame(this.openFrame);
-      this.openFrame = 0;
+    const toggle = headEl.querySelector('[data-action="toggle-collapse"]');
+    if (toggle) {
+      toggle.textContent = collapsed ? '+' : '−';
+      toggle.setAttribute('aria-label', t(collapsed ? 'overlay.expandAria' : 'overlay.minimizeAria'));
+      toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
     }
-    const wasHidden = this.host.style.display === 'none';
-    this.host.style.display = 'block';
-    this.render();
-    if (wasHidden && !prefersReducedMotion()) {
-      this.cardEl.dataset.state = 'hidden';
-      this.openFrame = window.requestAnimationFrame(() => {
-        this.openFrame = 0;
-        this.cardEl.dataset.state = 'open';
-      });
-    } else {
-      this.cardEl.dataset.state = 'open';
-    }
-  }
-
-  private dismiss(): void {
-    this.dismissed = true;
-    if (this.openFrame) {
-      window.cancelAnimationFrame(this.openFrame);
-      this.openFrame = 0;
-    }
-    if (this.copiedTimer) {
-      window.clearTimeout(this.copiedTimer);
-      this.copiedTimer = undefined;
-      this.copiedAction = null;
-    }
-    if (this.closeTimer) {
-      window.clearTimeout(this.closeTimer);
-      this.closeTimer = undefined;
-    }
-    if (prefersReducedMotion() || this.host.style.display === 'none') {
-      this.cardEl.dataset.state = 'hidden';
-      this.host.style.display = 'none';
-      return;
-    }
-    this.cardEl.dataset.state = 'closing';
-    this.closeTimer = window.setTimeout(() => {
-      this.closeTimer = undefined;
-      if (this.dismissed) {
-        this.cardEl.dataset.state = 'hidden';
-        this.host.style.display = 'none';
-      }
-    }, 185);
-  }
-
-  private schedulePosition = (): void => {
-    if (this.positionFrame) return;
-    this.positionFrame = window.requestAnimationFrame(() => {
-      this.positionFrame = 0;
-      this.position();
-    });
   };
 
-  private position(): void {
+  const position = (): void => {
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const fullWidth = Math.min(OVERLAY_CARD_WIDTH, vw - OVERLAY_MARGIN * 2);
-    this.cardEl.dataset.collapsed = this.collapsed ? 'true' : 'false';
-    this.host.style.width = this.collapsed ? 'auto' : `${fullWidth}px`;
-    const measured = this.cardEl.getBoundingClientRect();
-    const cardWidth = this.collapsed ? Math.max(132, Math.ceil(measured.width) || 148) : fullWidth;
-    const cardHeight = Math.ceil(measured.height) || (this.collapsed ? 38 : 210);
+    cardEl.dataset.collapsed = collapsed ? 'true' : 'false';
+    host.style.width = collapsed ? 'auto' : `${fullWidth}px`;
+    const measured = cardEl.getBoundingClientRect();
+    const cardWidth = collapsed ? Math.max(132, Math.ceil(measured.width) || 148) : fullWidth;
+    const cardHeight = Math.ceil(measured.height) || (collapsed ? 38 : 210);
 
-    const anchor = this.fields.anchor;
+    const anchor = fields.anchor;
     const formEl = anchor?.closest('form') ?? null;
     const containerEl =
       formEl?.parentElement &&
@@ -340,89 +129,297 @@ export class ClavisOverlay {
       anchorRect: anchor?.getBoundingClientRect() ?? null,
       formRect: formEl?.getBoundingClientRect() ?? null,
       containerRect: containerEl?.getBoundingClientRect() ?? null,
-      protectedRects: collectProtectedRects(this.fields),
+      protectedRects: collectProtectedRects(fields),
       cardWidth,
       cardHeight,
-      collapsed: this.collapsed,
-      autoCollapsed: this.autoCollapsed,
-      userExpanded: this.userExpanded,
-      userPosition: this.userPosition,
-      isIdlePhase: this.state.phase === 'idle',
+      collapsed,
+      autoCollapsed,
+      userExpanded,
+      userPosition,
+      isIdlePhase: state.phase === 'idle',
     });
 
     if (layout.action === 'expand' || layout.action === 'collapse') {
-      this.collapsed = layout.action === 'collapse';
-      this.autoCollapsed = this.collapsed;
-      this.renderHeader();
-      this.position();
+      collapsed = layout.action === 'collapse';
+      autoCollapsed = collapsed;
+      renderHeader();
+      position();
       return;
     }
-    if (layout.clampedUserPosition) this.userPosition = layout.clampedUserPosition;
-    this.host.style.left = `${layout.left}px`;
-    this.host.style.top = `${layout.top}px`;
-  }
+    if (layout.clampedUserPosition) userPosition = layout.clampedUserPosition;
+    host.style.left = `${layout.left}px`;
+    host.style.top = `${layout.top}px`;
+  };
 
-  private flashCopied(actionKey: string): void {
-    this.copiedAction = actionKey;
-    if (this.copiedTimer) window.clearTimeout(this.copiedTimer);
-    this.render();
-    this.copiedTimer = window.setTimeout(() => {
-      this.copiedAction = null;
-      this.copiedTimer = undefined;
-      this.render();
-    }, 1500);
-  }
+  const schedulePosition = (): void => {
+    if (positionFrame) return;
+    positionFrame = window.requestAnimationFrame(() => {
+      positionFrame = 0;
+      position();
+    });
+  };
 
-  private render(): void {
+  const render = (): void => {
     const body = renderOverlayBody({
-      state: this.state,
-      fields: this.fields,
+      state,
+      fields,
       hostname: window.location.hostname,
-      copilotMode: this.copilotMode,
-      copiedAction: this.copiedAction,
-      locale: this.session.getLocale(),
+      copilotMode,
+      copiedAction,
+      t: session.t,
     });
 
     // Preserve active focus inside the card body across state updates without recreating the card shell.
-    const activeEl = this.shadow.activeElement as HTMLElement | null;
-    const activeInBody = activeEl && this.bodyEl.contains(activeEl);
+    const activeEl = shadow.activeElement as HTMLElement | null;
+    const activeInBody = activeEl && bodyEl.contains(activeEl);
     const activeAction = activeInBody ? activeEl.getAttribute('data-action') : null;
     const activeUrl = activeInBody ? activeEl.getAttribute('data-url') : null;
-    const phaseChanged =
-      this.lastRenderedPhase !== null && this.lastRenderedPhase !== this.state.phase;
-    this.lastRenderedPhase = this.state.phase;
+    const phaseChanged = lastRenderedPhase !== null && lastRenderedPhase !== state.phase;
+    lastRenderedPhase = state.phase;
 
-    this.renderHeader();
-    this.bodyEl.innerHTML = phaseChanged ? `<div class="body-enter">${body}</div>` : body;
+    renderHeader();
+    bodyEl.innerHTML = phaseChanged ? `<div class="body-enter">${body}</div>` : body;
 
     if (activeAction) {
       const selector = activeUrl
         ? `[data-action="${CSS.escape(activeAction)}"][data-url="${CSS.escape(activeUrl)}"]`
         : `[data-action="${CSS.escape(activeAction)}"]`;
-      const restored = this.bodyEl.querySelector(selector) as HTMLElement | null;
+      const restored = bodyEl.querySelector(selector) as HTMLElement | null;
       if (restored && !restored.hasAttribute('disabled')) {
         restored.focus({ preventScroll: true });
       }
     }
-    this.schedulePosition();
+    schedulePosition();
+  };
+
+  const show = (): void => {
+    dismissed = false;
+    if (closeTimer) {
+      window.clearTimeout(closeTimer);
+      closeTimer = undefined;
+    }
+    if (openFrame) {
+      window.cancelAnimationFrame(openFrame);
+      openFrame = 0;
+    }
+    const wasHidden = host.style.display === 'none';
+    host.style.display = 'block';
+    render();
+    if (wasHidden && !prefersReducedMotion()) {
+      cardEl.dataset.state = 'hidden';
+      openFrame = window.requestAnimationFrame(() => {
+        openFrame = 0;
+        cardEl.dataset.state = 'open';
+      });
+    } else {
+      cardEl.dataset.state = 'open';
+    }
+  };
+
+  const dismiss = (): void => {
+    dismissed = true;
+    if (openFrame) {
+      window.cancelAnimationFrame(openFrame);
+      openFrame = 0;
+    }
+    if (copiedTimer) {
+      window.clearTimeout(copiedTimer);
+      copiedTimer = undefined;
+      copiedAction = null;
+    }
+    if (closeTimer) {
+      window.clearTimeout(closeTimer);
+      closeTimer = undefined;
+    }
+    if (prefersReducedMotion() || host.style.display === 'none') {
+      cardEl.dataset.state = 'hidden';
+      host.style.display = 'none';
+      return;
+    }
+    cardEl.dataset.state = 'closing';
+    closeTimer = window.setTimeout(() => {
+      closeTimer = undefined;
+      if (dismissed) {
+        cardEl.dataset.state = 'hidden';
+        host.style.display = 'none';
+      }
+    }, 185);
+  };
+
+  const toggleCollapse = (): void => {
+    collapsed = !collapsed;
+    autoCollapsed = false;
+    userExpanded = !collapsed;
+    renderHeader();
+    schedulePosition();
+  };
+
+  const flashCopied = (actionKey: string): void => {
+    copiedAction = actionKey;
+    if (copiedTimer) window.clearTimeout(copiedTimer);
+    render();
+    copiedTimer = window.setTimeout(() => {
+      copiedAction = null;
+      copiedTimer = undefined;
+      render();
+    }, 1500);
+  };
+
+  renderHeader();
+
+  const actions = createOverlayFieldActions({
+    getState: () => state,
+    setState: (next) => {
+      state = next;
+    },
+    getFields: () => fields,
+    getOrigin: () => window.location.origin,
+    t,
+    render,
+    show,
+    dismiss,
+    toggleCollapse,
+    flashCopied,
+    scheduleWaitReminder: (callback, delayMs) => {
+      if (waitTimer) window.clearTimeout(waitTimer);
+      waitTimer = window.setTimeout(callback, delayMs);
+    },
+    clearWaitReminder: () => {
+      if (waitTimer) {
+        window.clearTimeout(waitTimer);
+        waitTimer = undefined;
+      }
+    },
+  });
+
+  shadow.addEventListener('click', (event) => {
+    if (!event.isTrusted) return;
+    const target = (event.target as Element | null)?.closest('[data-action]');
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const action = target.getAttribute('data-action');
+    const url = target.getAttribute('data-url');
+    if (action) void actions.handleAction(action, url);
+  });
+
+  shadow.addEventListener('keydown', (event: Event) => {
+    if (!event.isTrusted) return;
+    if ((event as KeyboardEvent).key === 'Escape') {
+      event.preventDefault();
+      dismiss();
+    }
+  });
+
+  attachOverlayDrag({
+    headEl,
+    hostEl: host,
+    cardEl,
+    onUserPosition: (pos) => {
+      userPosition = pos;
+    },
+    onResetPosition: schedulePosition,
+  });
+
+  document.addEventListener(
+    'focusin',
+    (event: FocusEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLInputElement)) return;
+      if (copilotMode && target.type === 'password') return;
+      const next = findFields();
+      if (!shouldShowForFields(next)) return;
+      fields = next;
+      dismissed = false;
+      show();
+    },
+    true,
+  );
+  window.addEventListener('resize', schedulePosition, { passive: true });
+  window.addEventListener('scroll', schedulePosition, { passive: true, capture: true });
+
+  const observer = new MutationObserver(() => {
+    if (mutationTimer) window.clearTimeout(mutationTimer);
+    mutationTimer = window.setTimeout(() => {
+      const next = findFields();
+      if (!shouldShowForFields(next)) {
+        host.style.display = 'none';
+        return;
+      }
+      fields = next;
+      if (!dismissed) show();
+      schedulePosition();
+    }, 200);
+  });
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+
+  session.subscribePush((message) => {
+    if (message.type !== 'CLAVIS_MAIL') return;
+    const event = message.event as {
+      type?: string;
+      identityId?: string;
+      message?: MailSummaryDTO;
+    };
+    if (event?.type === 'mail.received' && event.identityId === state.identity?.id && event.message) {
+      actions.applyIncomingMail(event.message);
+    }
+  });
+
+  session.subscribeStatus(({ status, localeChanged, source }) => {
+    if (suppressed) return;
+    if (source !== 'push') {
+      if (localeChanged && host.style.display !== 'none') render();
+      return;
+    }
+    if (typeof status.copilotMode === 'boolean') {
+      copilotMode = status.copilotMode;
+      if (copilotMode && !hasNonPasswordAnchor()) {
+        host.style.display = 'none';
+      } else if (host.style.display !== 'none') {
+        render();
+      }
+    } else if (localeChanged && host.style.display !== 'none') {
+      render();
+    }
+    if (status.vaultUnlocked === false && !copilotMode && state.phase === 'ready') {
+      state.note = t('overlay.noteVaultLocked');
+      render();
+    }
+  });
+
+  return {
+    start(): void {
+      document.documentElement.appendChild(host);
+      void session.loadStatus().then((status) => {
+        if (!status) {
+          if (fields.anchor) show();
+          return;
+        }
+        copilotMode = Boolean(status.copilotMode);
+        if (status.apiBaseUrl && status.apiBaseUrl === window.location.origin) {
+          suppressed = true;
+          host.style.display = 'none';
+          observer.disconnect();
+          return;
+        }
+        if (shouldShowForFields(fields)) {
+          show();
+        } else {
+          host.style.display = 'none';
+        }
+      });
+    },
+  };
+}
+
+export class ClavisOverlay {
+  private readonly controller: { start: () => void };
+
+  constructor(session: ContentSession = createContentSession()) {
+    this.controller = createClavisOverlay(session);
   }
 
-  private renderHeader(): void {
-    const locale = this.session.getLocale();
-    this.cardEl.dataset.collapsed = this.collapsed ? 'true' : 'false';
-    const existingToggle = this.headEl.querySelector('[data-action="toggle-collapse"]');
-    if (!existingToggle || this.renderedHeaderLocale !== locale) {
-      this.headEl.innerHTML = renderOverlayHeaderMarkup(locale);
-      this.renderedHeaderLocale = locale;
-    }
-    const toggle = this.headEl.querySelector('[data-action="toggle-collapse"]');
-    if (toggle) {
-      toggle.textContent = this.collapsed ? '+' : '−';
-      toggle.setAttribute(
-        'aria-label',
-        this.t(this.collapsed ? 'overlay.expandAria' : 'overlay.minimizeAria'),
-      );
-      toggle.setAttribute('aria-expanded', this.collapsed ? 'false' : 'true');
-    }
+  start(): void {
+    this.controller.start();
   }
 }

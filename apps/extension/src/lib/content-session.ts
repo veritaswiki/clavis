@@ -1,9 +1,10 @@
-import type { Locale, TranslationParams } from '@clavis/shared';
+import type { Locale, TranslationParams } from '@clavis/shared/i18n';
 import {
   resolveExtensionLocale,
-  translateExt,
-  type ExtensionTranslationKey,
-} from '../i18n/index';
+  translateContent,
+  type ContentStringsMap,
+  type ContentTranslationKey,
+} from '../i18n/content';
 import type { ExtensionPushMessage, ExtensionStatus, StatusPush } from './messages';
 import { sendSafe } from './messages-client';
 
@@ -26,8 +27,9 @@ export type ContentPushListener = (message: ExtensionPushMessage) => void;
 
 export interface ContentSession {
   getLocale: () => Locale;
+  getStringsRevision: () => number;
   getStatus: () => Partial<ExtensionStatus> | null;
-  t: (key: ExtensionTranslationKey, params?: TranslationParams) => string;
+  t: (key: ContentTranslationKey, params?: TranslationParams) => string;
   loadStatus: () => Promise<ExtensionStatus | null>;
   subscribeStatus: (listener: ContentStatusListener) => () => void;
   subscribePush: (listener: ContentPushListener) => () => void;
@@ -46,10 +48,13 @@ function isPushMessage(message: unknown): message is ExtensionPushMessage {
 /**
  * Shared content-script status, locale, and runtime-push session for `ClavisOverlay`
  * and `ClavisKeyCapture`. Keeps one `chrome.runtime.onMessage` listener and deduplicates
- * `GET_STATUS` roundtrips without importing privileged background/storage modules.
+ * `GET_STATUS` roundtrips without importing privileged background/storage modules or
+ * bundling non-English locale catalogs into every webpage.
  */
 export function createContentSession(): ContentSession {
   let locale: Locale = resolveExtensionLocale('auto');
+  let contentStrings: ContentStringsMap | null = null;
+  let stringsRevision = 0;
   let status: Partial<ExtensionStatus> | null = null;
   let bootstrapped = false;
   let inFlight: Promise<ExtensionStatus | null> | null = null;
@@ -63,7 +68,14 @@ export function createContentSession(): ContentSession {
     incoming: Partial<ExtensionStatus>,
     source: 'bootstrap' | 'push',
   ): void => {
-    status = status ? { ...status, ...incoming } : { ...incoming };
+    const mergedStatus: Partial<ExtensionStatus> = status
+      ? { ...status, ...incoming }
+      : { ...incoming };
+    if (incoming.localePreference !== undefined && incoming.contentStrings === undefined) {
+      mergedStatus.contentStrings = undefined;
+    }
+    status = mergedStatus;
+
     let localeChanged = false;
     if (incoming.localePreference) {
       const nextLocale = resolveExtensionLocale(incoming.localePreference);
@@ -72,6 +84,19 @@ export function createContentSession(): ContentSession {
         localeChanged = true;
       }
     }
+
+    let nextStrings = contentStrings;
+    if (incoming.contentStrings !== undefined) {
+      nextStrings = incoming.contentStrings;
+    } else if (incoming.localePreference !== undefined && locale === 'en') {
+      nextStrings = null;
+    }
+    if (nextStrings !== contentStrings) {
+      contentStrings = nextStrings;
+      stringsRevision += 1;
+      localeChanged = true;
+    }
+
     const update: ContentStatusUpdate = { status: incoming, locale, localeChanged, source };
     for (const listener of statusListeners) listener(update);
   };
@@ -133,8 +158,9 @@ export function createContentSession(): ContentSession {
 
   return {
     getLocale: () => locale,
+    getStringsRevision: () => stringsRevision,
     getStatus: () => status,
-    t: (key, params) => translateExt(locale, key, params),
+    t: (key, params) => translateContent(key, params, contentStrings),
     loadStatus,
     subscribeStatus: (listener) => register(statusListeners, listener),
     subscribePush: (listener) => register(pushListeners, listener),

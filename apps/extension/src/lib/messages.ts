@@ -3,13 +3,17 @@ import type {
   ApprovalRequestDTO,
   AuthInjectionMode,
   CredentialOwnerMode,
+  ServiceCredentialDTO,
+} from '@clavis/shared/gateway/types';
+import type { LocalePreference } from '@clavis/shared/i18n';
+import type { AutofillDecision } from '@clavis/shared/origin';
+import type {
   IdentityDTO,
   IdentityLookupDTO,
-  LocalePreference,
   MailSummaryDTO,
   RealtimeEvent,
-  ServiceCredentialDTO,
-} from '@clavis/shared';
+} from '@clavis/shared/types';
+import type { ContentStringsMap } from '../i18n/content';
 
 export interface CaptureKeyPayload {
   service: string;
@@ -39,6 +43,8 @@ export interface ExtensionStatus {
   vaultUnlocked: boolean;
   copilotMode: boolean;
   localePreference: LocalePreference;
+  /** Active non-English content-script strings pushed by background SW (omitted for `en`). */
+  contentStrings?: ContentStringsMap;
   realtimeConnected: boolean;
   lastError: string | null;
 }
@@ -47,6 +53,7 @@ export interface ContinueResult {
   match: IdentityLookupDTO['match'];
   identity: IdentityDTO;
   created: boolean;
+  decision: AutofillDecision;
 }
 
 export interface CredentialResult {
