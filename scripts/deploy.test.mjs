@@ -6,6 +6,15 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { resolveBuildSteps } from './build.mjs';
+import { DeployAbortError, withEphemeralWranglerConfig } from './deploy/io.mjs';
+import {
+  cloudflareApiFetch,
+  fetchEmailDestinations,
+  lookupActiveZoneByName,
+  registerEmailDestination,
+} from './lib/cloudflare-api.mjs';
+import { stripJsonc } from './lib/jsonc.mjs';
+import { verifyReleaseTag } from './verify-release-tag.mjs';
 import {
   CLOUDFLARE_R2_DASHBOARD_URL,
   buildEphemeralWranglerConfig,
@@ -689,9 +698,11 @@ test('resolveExistingSecretNames fails closed on non-zero exit or corrupt output
     /unparseable output[\s\S]*GATEWAY_KEK/i,
   );
 
-  // Verify scripts/deploy.mjs uses fail-closed resolveExistingSecretNames and never falls back to []
+  // Verify deploy secret provisioning uses fail-closed resolveExistingSecretNames and never falls back to []
+  const provisionSrc = readFileSync(join(ROOT, 'scripts/deploy/provision.mjs'), 'utf8');
+  assert.match(provisionSrc, /resolveExistingSecretNames\(secretListRes\)/);
+  assert.doesNotMatch(provisionSrc, /secretListRes\.status === 0\s*\?[\s\S]*:\s*\[\]/);
   const deploySrc = readFileSync(join(ROOT, 'scripts/deploy.mjs'), 'utf8');
-  assert.match(deploySrc, /resolveExistingSecretNames\(secretListRes\)/);
   assert.doesNotMatch(deploySrc, /secretListRes\.status === 0\s*\?[\s\S]*:\s*\[\]/);
 });
 
@@ -754,4 +765,131 @@ test('isR2NotEnabledError and formatR2ActivationGuide handle Cloudflare error 10
   // Malformed accountId falls back to universal deep link
   const fallbackGuide = formatR2ActivationGuide('../evil');
   assert.ok(fallbackGuide.includes(CLOUDFLARE_R2_DASHBOARD_URL));
+});
+
+test('stripJsonc and parseJsonc strip comments and trailing commas without mangling strings', () => {
+  const raw = `{
+    // line comment with "quotes"
+    "url": "https://example.com/path/*not-a-comment*/",
+    /* multi-line
+       block comment */
+    "items": [1, 2, 3,],
+    "nested": { "escaped": "a\\"//b", },
+  }`;
+  const stripped = stripJsonc(raw);
+  const parsed = JSON.parse(stripped);
+  assert.deepEqual(parsed, {
+    url: 'https://example.com/path/*not-a-comment*/',
+    items: [1, 2, 3],
+    nested: { escaped: 'a"//b' },
+  });
+  assert.deepEqual(parseJsonc(raw), parsed);
+});
+
+test('withEphemeralWranglerConfig ALWAYS cleans up ephemeral config when DeployAbortError is thrown', async () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), 'clavis-ephemeral-'));
+  const cfgPath = join(tmpDir, '.wrangler.deploy.jsonc');
+  try {
+    await assert.rejects(
+      () =>
+        withEphemeralWranglerConfig(cfgPath, { name: 'clavis-test' }, { keepConfig: false }, async () => {
+          assert.equal(existsSync(cfgPath), true, 'ephemeral config should exist during task');
+          throw new DeployAbortError('Simulated wrangler failure');
+        }),
+      (err) => err instanceof DeployAbortError && err.exitCode === 1 && /Simulated wrangler failure/.test(err.message),
+    );
+    assert.equal(
+      existsSync(cfgPath),
+      false,
+      'ephemeral config MUST be removed by finally block after DeployAbortError',
+    );
+
+    // keepConfig: true preserves the file even on DeployAbortError
+    await assert.rejects(
+      () =>
+        withEphemeralWranglerConfig(cfgPath, { name: 'clavis-keep' }, { keepConfig: true }, async () => {
+          throw new DeployAbortError('Simulated abort', 0);
+        }),
+      (err) => err instanceof DeployAbortError && err.exitCode === 0,
+    );
+    assert.equal(existsSync(cfgPath), true, 'keepConfig: true should retain ephemeral config');
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('verify-release-tag.mjs validates tag parity and is shared by both release workflows', () => {
+  const rootPkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+  const expectedTag = `v${rootPkg.version}`;
+
+  const okRes = verifyReleaseTag({ tagName: expectedTag });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.expected, expectedTag);
+
+  const badRes = verifyReleaseTag({ tagName: 'v99.99.99' });
+  assert.equal(badRes.ok, false);
+  assert.match(badRes.message, /Release tag mismatch/);
+
+  const emptyRes = verifyReleaseTag({ tagName: '' });
+  assert.equal(emptyRes.ok, false);
+
+  const cliOk = spawnSync(process.execPath, [join(ROOT, 'scripts/verify-release-tag.mjs')], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    env: { ...process.env, TAG_NAME: expectedTag },
+  });
+  assert.equal(cliOk.status, 0, cliOk.stderr);
+  assert.match(cliOk.stdout, new RegExp(expectedTag.replace(/\./g, '\\.')));
+
+  const cliFail = spawnSync(process.execPath, [join(ROOT, 'scripts/verify-release-tag.mjs')], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    env: { ...process.env, TAG_NAME: 'v0.0.0-mismatch' },
+  });
+  assert.equal(cliFail.status, 1);
+  assert.match(cliFail.stderr, /Release tag mismatch/);
+
+  for (const wf of ['.github/workflows/npm-publish.yml', '.github/workflows/release-extension.yml']) {
+    const yaml = readFileSync(join(ROOT, wf), 'utf8');
+    assert.match(yaml, /run:\s*node scripts\/verify-release-tag\.mjs/, `${wf} must call verify-release-tag.mjs`);
+  }
+});
+
+test('cloudflare-api.mjs consolidates Cloudflare API v4 requests cleanly', async () => {
+  const calls = [];
+  const mockFetch = async (url, init) => {
+    calls.push({ url, method: init.method, auth: init.headers.Authorization });
+    if (url.includes('/zones?name=example.com')) {
+      return new Response(JSON.stringify({ success: true, result: [{ id: 'z1', name: 'example.com' }] }), {
+        status: 200,
+      });
+    }
+    if (url.includes('/email/routing/addresses') && init.method === 'POST') {
+      return new Response(JSON.stringify({ success: true, result: { verified: false } }), { status: 200 });
+    }
+    if (url.includes('/email/routing/addresses')) {
+      return new Response(JSON.stringify({ success: false, errors: [{ message: 'Forbidden' }] }), {
+        status: 403,
+      });
+    }
+    return new Response(JSON.stringify({ success: true }), { status: 200 });
+  };
+
+  const zoneRes = await lookupActiveZoneByName('tok-123', 'example.com', { fetchImpl: mockFetch });
+  assert.equal(zoneRes.zone?.id, 'z1');
+
+  const destRes = await fetchEmailDestinations('tok-123', 'acct-1', { fetchImpl: mockFetch });
+  assert.equal(destRes.ok, false);
+  assert.equal(destRes.permissionDenied, true);
+
+  const regRes = await registerEmailDestination('tok-123', 'acct-1', 'owner@example.com', {
+    fetchImpl: mockFetch,
+  });
+  assert.equal(regRes.ok, true);
+  assert.equal(regRes.verified, false);
+
+  const missingToken = await cloudflareApiFetch('', '/zones', { fetchImpl: mockFetch });
+  assert.equal(missingToken.ok, false);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].auth, 'Bearer tok-123');
 });

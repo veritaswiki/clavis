@@ -24,18 +24,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           TAG_NAME: ${{ github.ref_name }}
-        run: |
-          node -e '
-            const fs = require("node:fs");
-            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-            const expected = `v${pkg.version}`;
-            const actual = process.env.TAG_NAME || "";
-            if (actual !== expected) {
-              console.error(`Release tag mismatch: git tag "${actual}" !== expected "${expected}" from package.json`);
-              process.exit(1);
-            }
-            console.log(`✓ Release tag matches package.json version (${expected})`);
-          '
+        run: node scripts/verify-release-tag.mjs
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:arch

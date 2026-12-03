@@ -155,4 +155,97 @@ test.describe('Clavis full-stack console E2E', () => {
     await page.getByLabel(/separate master passphrase/i).check();
     await expect(page.locator('#setup-master')).toBeVisible();
   });
+
+  test('persists clavis:theme across full page reload via theme-init.js without reverting', async ({
+    page,
+  }) => {
+    await page.route('**/api/v1/auth/session', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          authenticated: false,
+          owner: null,
+          setup: {
+            ownerCreated: false,
+            domain: null,
+            domainMxOk: false,
+            customDomain: null,
+            suggestedDomain: null,
+            vaultConfigured: false,
+            completed: false,
+          },
+        }),
+      });
+    });
+
+    await page.goto('/setup');
+    const themeToggle = page.getByRole('button', { name: /^Appearance:/ });
+    await expect(themeToggle).toHaveAttribute('aria-label', /Appearance: System\. Switch to Light\./);
+
+    // Switch system -> light
+    await themeToggle.click();
+    await expect(themeToggle).toHaveAttribute('aria-label', /Appearance: Light\. Switch to Dark\./);
+    await expect
+      .poll(() =>
+        page.evaluate(() => ({
+          stored: window.localStorage.getItem('clavis:theme'),
+          datasetTheme: document.documentElement.dataset.theme,
+          themeColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+        })),
+      )
+      .toEqual({
+        stored: 'light',
+        datasetTheme: 'light',
+        themeColor: '#f7f6f2',
+      });
+
+    // Reload: theme-init.js applies light synchronously before React hydrates, and React does not revert it
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const immediateAfterLightReload = await page.evaluate(() => ({
+      stored: window.localStorage.getItem('clavis:theme'),
+      datasetTheme: document.documentElement.dataset.theme,
+      themeColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+    }));
+    expect(immediateAfterLightReload).toEqual({
+      stored: 'light',
+      datasetTheme: 'light',
+      themeColor: '#f7f6f2',
+    });
+
+    await expect(themeToggle).toHaveAttribute('aria-label', /Appearance: Light\. Switch to Dark\./);
+    expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe('light');
+
+    // Switch light -> dark and confirm persistence across reload
+    await themeToggle.click();
+    await expect(themeToggle).toHaveAttribute('aria-label', /Appearance: Dark\. Switch to System\./);
+    await expect
+      .poll(() =>
+        page.evaluate(() => ({
+          stored: window.localStorage.getItem('clavis:theme'),
+          datasetTheme: document.documentElement.dataset.theme,
+          themeColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+        })),
+      )
+      .toEqual({
+        stored: 'dark',
+        datasetTheme: 'dark',
+        themeColor: '#07080b',
+      });
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const immediateAfterDarkReload = await page.evaluate(() => ({
+      stored: window.localStorage.getItem('clavis:theme'),
+      datasetTheme: document.documentElement.dataset.theme,
+      themeColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+    }));
+    expect(immediateAfterDarkReload).toEqual({
+      stored: 'dark',
+      datasetTheme: 'dark',
+      themeColor: '#07080b',
+    });
+
+    await expect(themeToggle).toHaveAttribute('aria-label', /Appearance: Dark\. Switch to System\./);
+    expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe('dark');
+  });
 });
