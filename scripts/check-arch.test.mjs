@@ -297,3 +297,59 @@ test('ssot:api-prefix full scope flags hardcoded /api/v1 in packages/varlock-plu
     },
   );
 });
+
+test('boundary:ext-ui-isolation and boundary:ext-content-security block background-realtime.ts imports', () => {
+  withTempFixture(
+    {
+      'apps/extension/src/background-realtime.ts': `export function connectRealtime() {}`,
+      'apps/extension/src/background.ts': `import { connectRealtime } from './background-realtime'; export const init = connectRealtime;`,
+      'apps/extension/src/popup/App.tsx': `import { connectRealtime } from '../background-realtime'; export const x = connectRealtime;`,
+      'apps/extension/src/options/App.tsx': `import { connectRealtime } from '../background-realtime'; export const y = connectRealtime;`,
+      'apps/extension/src/components/Banner.tsx': `import { connectRealtime } from '../background-realtime'; export const z = connectRealtime;`,
+      'apps/extension/src/content.ts': `import { connectRealtime } from './background-realtime'; export const c = connectRealtime;`,
+    },
+    (root) => {
+      const files = [
+        'apps/extension/src/background-realtime.ts',
+        'apps/extension/src/background.ts',
+        'apps/extension/src/popup/App.tsx',
+        'apps/extension/src/options/App.tsx',
+        'apps/extension/src/components/Banner.tsx',
+        'apps/extension/src/content.ts',
+      ];
+      const modules = new Map();
+      const graphAll = new Map();
+      const graphRuntime = new Map();
+      for (const rel of files) {
+        const mod = parseModuleAst(join(root, rel), root);
+        modules.set(rel, mod);
+        graphAll.set(rel, mod.edges.filter((e) => e.target).map((e) => e.target));
+        graphRuntime.set(
+          rel,
+          mod.edges.filter((e) => e.target && !e.typeOnly).map((e) => e.target),
+        );
+      }
+      const { errors, fail } = makeCollector();
+      checkBoundaries({ modules, graphAll, graphRuntime }, fail);
+      assert.equal(errors.length, 4);
+      assert.ok(
+        errors.some((e) => e.includes('[boundary:ext-ui-isolation]') && e.includes('popup/App.tsx')),
+      );
+      assert.ok(
+        errors.some((e) => e.includes('[boundary:ext-ui-isolation]') && e.includes('options/App.tsx')),
+      );
+      assert.ok(
+        errors.some(
+          (e) => e.includes('[boundary:ext-ui-isolation]') && e.includes('components/Banner.tsx'),
+        ),
+      );
+      assert.ok(
+        errors.some(
+          (e) =>
+            e.includes('[boundary:ext-content-security]') &&
+            e.includes('apps/extension/src/background-realtime.ts'),
+        ),
+      );
+    },
+  );
+});

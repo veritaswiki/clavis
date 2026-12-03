@@ -9,6 +9,7 @@ const PRIVILEGED_EXT_MODULES = new Set([
   'apps/extension/src/lib/vault.ts',
   'apps/extension/src/lib/api.ts',
   'apps/extension/src/background.ts',
+  'apps/extension/src/background-realtime.ts',
 ]);
 
 export function checkBoundaries(ctx, fail) {

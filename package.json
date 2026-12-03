@@ -35,8 +35,9 @@
     "deploy:raw": "pnpm build && wrangler deploy",
     "typecheck": "pnpm -r typecheck",
     "test:deploy": "node --test scripts/deploy.test.mjs",
+    "test:scripts": "node --test scripts/deploy.test.mjs scripts/check-arch.test.mjs",
     "test:e2e": "playwright test",
-    "test": "pnpm --filter @clavis/shared test && pnpm --filter clavis-varlock-plugin test && pnpm --filter @clavis/web test && pnpm --filter @clavis/extension test && pnpm --filter @clavis/worker test && pnpm --filter clavis-cli test && pnpm test:deploy",
+    "test": "pnpm --filter @clavis/shared test && pnpm --filter clavis-varlock-plugin test && pnpm --filter @clavis/web test && pnpm --filter @clavis/extension test && pnpm --filter @clavis/worker test && pnpm --filter clavis-cli test && pnpm test:scripts",
     "test:watch": "pnpm --filter @clavis/shared test:watch",
     "format": "prettier --write ."
   },

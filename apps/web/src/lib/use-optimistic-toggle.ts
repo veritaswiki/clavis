@@ -43,11 +43,10 @@ export async function runOptimisticToggle<TItem extends { id: string }, TValue>(
 
   try {
     const updated = await config.persist(id, next);
-    let committedList: TItem[] = [];
-    config.setItems((list) => {
-      committedList = list.map((item) => (item.id === updated.id ? updated : item));
-      return committedList;
-    });
+    const applyUpdated = (list: ReadonlyArray<TItem>): TItem[] =>
+      list.map((item) => (item.id === updated.id ? updated : item));
+    const committedList = applyUpdated(config.getItems());
+    config.setItems(applyUpdated);
     config.onCommitted?.(updated, next, committedList);
 
     const toastSpec = config.getSuccessToast(updated, next);

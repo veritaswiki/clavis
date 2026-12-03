@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createElement } from 'react';
+import { createElement, type SetStateAction } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { DisclosureSection } from '../src/components/ui';
@@ -176,5 +176,85 @@ describe('useOptimisticToggle runner', () => {
       ['active-1', true],
       ['active-1', false],
     ]);
+  });
+
+  it('passes accurate committed list to onCommitted when setItems updaters are deferred (React 19 batching) on toggle and undo', async () => {
+    let items: MockToggleItem[] = [
+      { id: 'ag-1', label: 'Agent One', status: 'active' },
+      { id: 'ag-2', label: 'Agent Two', status: 'active' },
+    ];
+    const pendingUpdaters: Array<SetStateAction<MockToggleItem[]>> = [];
+    const flushItems = () => {
+      while (pendingUpdaters.length > 0) {
+        const nextAction = pendingUpdaters.shift()!;
+        if (typeof nextAction === 'function') {
+          // Invoke twice like React 19 StrictMode to verify updater purity
+          const first = nextAction(items);
+          const second = nextAction(items);
+          expect(second).toEqual(first);
+          items = second;
+        } else {
+          items = nextAction;
+        }
+      }
+    };
+
+    const toasts: Array<{ message: string; tone: ToastTone; options?: ToastOptions }> = [];
+    const onCommitted = vi.fn(
+      (_updated: MockToggleItem, _next: 'active' | 'paused', _nextItems: MockToggleItem[]) =>
+        undefined,
+    );
+    const persist = vi.fn(async (id: string, next: 'active' | 'paused'): Promise<MockToggleItem> => ({
+      id,
+      label: id === 'ag-1' ? 'Agent One' : 'Agent Two',
+      status: next,
+    }));
+
+    const config: OptimisticToggleConfig<MockToggleItem, 'active' | 'paused'> = {
+      getItems: () => items,
+      setItems: (updater) => {
+        pendingUpdaters.push(updater);
+      },
+      getValue: (item) => (item.status === 'paused' ? 'paused' : 'active'),
+      patchOptimistic: (item, next) => ({ ...item, status: next }),
+      persist,
+      onCommitted,
+      getSuccessToast: (updated, next) => ({ message: `${updated.label}:${next}`, tone: 'success' }),
+      undoLabel: 'Undo',
+      onErrorRefresh: vi.fn(async () => undefined),
+      pushToast: (message, tone, options) => {
+        toasts.push({ message, tone, options });
+      },
+      setBusy: () => undefined,
+    };
+
+    // 1. Primary toggle: setItems updaters remain queued (deferred) when onCommitted fires
+    const ok = await runOptimisticToggle(config, 'ag-1', 'paused', true);
+    expect(ok).toBe(true);
+    expect(pendingUpdaters).toHaveLength(2);
+    expect(onCommitted).toHaveBeenCalledTimes(1);
+    const firstCommittedList = onCommitted.mock.calls[0]![2];
+    expect(firstCommittedList).toHaveLength(2);
+    expect(firstCommittedList.filter((item) => item.status === 'active')).toHaveLength(1);
+    expect(firstCommittedList.find((item) => item.id === 'ag-1')?.status).toBe('paused');
+
+    // Simulate React 19 committing the batched state updates before user clicks Undo
+    flushItems();
+    expect(items.find((item) => item.id === 'ag-1')?.status).toBe('paused');
+    expect(onCommitted).toHaveBeenCalledTimes(1);
+
+    // 2. Undo path: setItems updaters again remain deferred when onCommitted fires
+    toasts[0]!.options!.action!.onClick();
+    await vi.waitFor(() => {
+      expect(onCommitted).toHaveBeenCalledTimes(2);
+    });
+    expect(pendingUpdaters).toHaveLength(2);
+    const undoCommittedList = onCommitted.mock.calls[1]![2];
+    expect(undoCommittedList).toHaveLength(2);
+    expect(undoCommittedList.filter((item) => item.status === 'active')).toHaveLength(2);
+    expect(undoCommittedList.find((item) => item.id === 'ag-1')?.status).toBe('active');
+
+    flushItems();
+    expect(items.filter((item) => item.status === 'active')).toHaveLength(2);
   });
 });
