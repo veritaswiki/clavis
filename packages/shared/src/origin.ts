@@ -32,6 +32,24 @@ export type OriginParseResult =
 const IPV4 = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 const IPV6_BRACKETED = /^\[[0-9a-f:.]+\]$/i;
 const HOSTNAME = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const ASCII_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Validates a same-origin relative redirect target, rejecting protocol-relative
+ * URLs (`//...`), backslash prefixes (`/\...`), and ASCII control characters.
+ */
+export function resolveSafeNextPath(raw: string | null | undefined): string {
+  if (
+    !raw ||
+    !raw.startsWith('/') ||
+    raw.startsWith('//') ||
+    raw.startsWith('/\\') ||
+    ASCII_CONTROL_CHAR_RE.test(raw)
+  ) {
+    return '/';
+  }
+  return raw;
+}
 
 export function isIpAddress(hostname: string): boolean {
   if (IPV6_BRACKETED.test(hostname)) return true;

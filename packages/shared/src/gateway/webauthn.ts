@@ -1,4 +1,5 @@
 import { base64UrlToBytes, bytesToHex, concatBytes, utf8 } from '../encoding';
+import { errorMessage } from '../format';
 
 /**
  * Pure WebCrypto WebAuthn ES256 assertion verification (Section 7.4).
@@ -156,7 +157,7 @@ export async function verifyWebAuthnAssertion(
   } catch (error) {
     return {
       ok: false,
-      reason: error instanceof Error ? error.message : 'WebAuthn verification failed',
+      reason: errorMessage(error, 'WebAuthn verification failed'),
       signCount: 0,
       userVerified: false,
     };
@@ -208,7 +209,7 @@ export async function verifyWebAuthnRegistrationClientData(
   } catch (error) {
     return {
       ok: false,
-      reason: error instanceof Error ? error.message : 'WebAuthn registration verification failed',
+      reason: errorMessage(error, 'WebAuthn registration verification failed'),
     };
   }
 }

@@ -19,4 +19,7 @@ export default defineConfig({
       },
     },
   },
+  ssr: {
+    noExternal: ['@clavis/shared', 'tldts', '@noble/hashes'],
+  },
 });

@@ -146,7 +146,6 @@ function scoreCandidate(
   if (numeric && YEAR.test(code)) return null;
 
   const before = value.slice(Math.max(0, index - 70), index);
-  const after = value.slice(index + code.length, index + code.length + 50);
   const context = value.slice(Math.max(0, index - 70), index + code.length + 70);
   const keyword = KEYWORD.test(before);
   const strong = STRONG_KEYWORD.test(before);

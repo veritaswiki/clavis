@@ -639,4 +639,128 @@ describe('Clavis unified CLI (v0.1.2)', () => {
     expect(errOut.join('')).toContain('Agent token suspended');
     expect(readFileSync(protectedOut, 'utf8')).toBe('# sentinel existing schema\n');
   });
+
+  it('does not falsely expire approval polling when expiresAt is missing or malformed and honors explicit envVarName', async () => {
+    const env = {
+      CLAVIS_URL: 'https://clavis.example.com',
+      CLAVIS_TOKEN: 'clv_ag_nan_expiry_guard_tok',
+    };
+    let pollCalls = 0;
+    const fakeFetch: typeof fetch = async (_input, init) => {
+      const payload = JSON.parse(String(init?.body)) as {
+        params: { name: string; arguments: Record<string, unknown> };
+      };
+      if (payload.params.name === 'clavis_http_request' && !payload.params.arguments.approvalId) {
+        return Response.json({
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            content: [
+              {
+                text: JSON.stringify({
+                  outcome: 'pending_approval',
+                  auditId: 'aud-nan-1',
+                  approval: {
+                    id: 'app-nan-1',
+                    service: 'Stripe',
+                    scopeSummary: 'POST api.stripe.com/v1/charges',
+                    status: 'pending',
+                    expiresAt: 'not-a-valid-timestamp',
+                  },
+                }),
+              },
+            ],
+            isError: false,
+          },
+        });
+      }
+      if (payload.params.name === 'clavis_check_approval') {
+        pollCalls += 1;
+        return Response.json({
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            content: [
+              {
+                text: JSON.stringify({
+                  approval: { id: 'app-nan-1', status: 'approved' },
+                }),
+              },
+            ],
+            isError: false,
+          },
+        });
+      }
+      if (payload.params.name === 'clavis_http_request' && payload.params.arguments.approvalId === 'app-nan-1') {
+        return Response.json({
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            content: [
+              {
+                text: JSON.stringify({
+                  outcome: 'worked',
+                  auditId: 'aud-nan-2',
+                  httpStatus: 200,
+                }),
+              },
+            ],
+            isError: false,
+          },
+        });
+      }
+      if (payload.params.name === 'clavis_list_services') {
+        return Response.json({
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            content: [
+              {
+                text: JSON.stringify({
+                  services: [
+                    {
+                      id: 'cred-env',
+                      service: 'Stripe',
+                      label: 'Stripe Billing',
+                      authInjection: { envVarName: 'STRIPE_SECRET_KEY' },
+                      allowedDomains: ['api.stripe.com'],
+                    },
+                  ],
+                }),
+              },
+            ],
+            isError: false,
+          },
+        });
+      }
+      throw new Error(`Unexpected tool: ${payload.params.name}`);
+    };
+
+    const out: string[] = [];
+    const code = await runCli(
+      ['tool', 'http', 'Stripe', 'POST', 'https://api.stripe.com/v1/charges', '--wait'],
+      {
+        stdout: (s) => out.push(s),
+        stderr: () => {},
+        configPath,
+        env,
+        fetchImpl: fakeFetch,
+        sleep: async () => {},
+      },
+    );
+    expect(code).toBe(0);
+    expect(pollCalls).toBe(1);
+    expect(out.join('')).toContain('"outcome": "worked"');
+
+    const schemaOut: string[] = [];
+    const schemaCode = await runCli(['varlock-schema'], {
+      stdout: (s) => schemaOut.push(s),
+      stderr: () => {},
+      configPath,
+      env,
+      fetchImpl: fakeFetch,
+    });
+    expect(schemaCode).toBe(0);
+    expect(schemaOut.join('')).toContain('STRIPE_SECRET_KEY=clavis("Stripe")');
+  });
 });

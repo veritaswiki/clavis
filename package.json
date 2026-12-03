@@ -19,10 +19,6 @@
       }
     }
   },
-  "workspaces": [
-    "packages/*",
-    "apps/*"
-  ],
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:web": "pnpm --filter @clavis/web build",

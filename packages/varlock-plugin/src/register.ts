@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { errorMessage } from '@clavis/shared';
 import { ClavisGatewayClient, ClavisGatewayError, type ClavisLeaseDTO } from './client';
 import {
   DEFAULT_APPROVAL_TIMEOUT_MS,
@@ -14,6 +15,7 @@ import {
 import type {
   VarlockPluginCache,
   VarlockPluginLib,
+  VarlockResolvedValue,
   VarlockResolver,
 } from './varlock-types';
 
@@ -239,6 +241,24 @@ export function registerClavisPlugin(
 
   const instances: Record<string, ClavisPluginInstance> = {};
 
+  const nonEmptyString = (raw: VarlockResolvedValue): string | undefined =>
+    typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
+
+  async function resolveOption<T>(
+    resolver: VarlockResolver | undefined,
+    parse: (raw: VarlockResolvedValue) => T | undefined,
+    tip?: string,
+  ): Promise<T | undefined> {
+    if (!resolver) return undefined;
+    const raw = await resolver.resolve();
+    if (raw === undefined || raw === null) return undefined;
+    try {
+      return parse(raw);
+    } catch (err) {
+      throw new SchemaError(errorMessage(err, String(err)), tip ? { tip } : undefined);
+    }
+  }
+
   plugin.registerRootDecorator({
     name: 'initClavis',
     description:
@@ -283,66 +303,38 @@ export function registerClavisPlugin(
       configPathResolver,
     }) {
       const instance = instances[id]!;
-      if (configPathResolver) {
-        const rawPath = await configPathResolver.resolve();
-        if (typeof rawPath === 'string' && rawPath.trim()) {
-          instance.configPath = rawPath.trim();
-        }
-      }
-      if (urlResolver) {
-        const rawUrl = await urlResolver.resolve();
-        if (typeof rawUrl === 'string' && rawUrl.trim()) {
-          try {
-            instance.url = normalizeClavisUrl(rawUrl);
-          } catch (err) {
-            throw new SchemaError(err instanceof Error ? err.message : String(err), {
-              tip: 'Use an https:// Clavis Worker origin (http:// is allowed only for localhost).',
-            });
-          }
-        }
-      }
-      if (tokenResolver) {
-        const rawToken = await tokenResolver.resolve();
-        if (typeof rawToken === 'string' && rawToken.trim()) {
-          try {
-            instance.token = validateClavisToken(rawToken);
-          } catch (err) {
-            throw new SchemaError(err instanceof Error ? err.message : String(err), {
-              tip: 'Create an Agent token (clv_ag_...) in Clavis Console -> AI Gateway -> Agents.',
-            });
-          }
-        }
-      }
-      if (ttlResolver) {
-        const rawTtl = await ttlResolver.resolve();
-        if (rawTtl !== undefined && rawTtl !== null && rawTtl !== '') {
-          try {
-            instance.ttlSeconds = parseLeaseTtlSeconds(rawTtl);
-          } catch (err) {
-            throw new SchemaError(err instanceof Error ? err.message : String(err));
-          }
-        }
-      }
-      if (waitForApprovalResolver) {
-        const rawWait = await waitForApprovalResolver.resolve();
-        if (rawWait !== undefined && rawWait !== null) {
-          try {
-            instance.waitForApproval = parseBooleanOption(rawWait, 'waitForApproval');
-          } catch (err) {
-            throw new SchemaError(err instanceof Error ? err.message : String(err));
-          }
-        }
-      }
-      if (approvalTimeoutResolver) {
-        const rawTimeout = await approvalTimeoutResolver.resolve();
-        if (rawTimeout !== undefined && rawTimeout !== null && rawTimeout !== '') {
-          try {
-            instance.approvalTimeoutMs = parseDurationMs(rawTimeout, 'approvalTimeout');
-          } catch (err) {
-            throw new SchemaError(err instanceof Error ? err.message : String(err));
-          }
-        }
-      }
+      const configPath = await resolveOption(configPathResolver, nonEmptyString);
+      if (configPath !== undefined) instance.configPath = configPath;
+
+      const url = await resolveOption(
+        urlResolver,
+        (raw) => (typeof raw === 'string' && raw.trim() ? normalizeClavisUrl(raw) : undefined),
+        'Use an https:// Clavis Worker origin (http:// is allowed only for localhost).',
+      );
+      if (url !== undefined) instance.url = url;
+
+      const token = await resolveOption(
+        tokenResolver,
+        (raw) => (typeof raw === 'string' && raw.trim() ? validateClavisToken(raw) : undefined),
+        'Create an Agent token (clv_ag_...) in Clavis Console -> AI Gateway -> Agents.',
+      );
+      if (token !== undefined) instance.token = token;
+
+      const ttl = await resolveOption(ttlResolver, (raw) =>
+        raw === '' ? undefined : parseLeaseTtlSeconds(raw),
+      );
+      if (ttl !== undefined) instance.ttlSeconds = ttl;
+
+      const waitForApproval = await resolveOption(waitForApprovalResolver, (raw) =>
+        parseBooleanOption(raw, 'waitForApproval'),
+      );
+      if (waitForApproval !== undefined) instance.waitForApproval = waitForApproval;
+
+      const approvalTimeout = await resolveOption(approvalTimeoutResolver, (raw) =>
+        raw === '' ? undefined : parseDurationMs(raw, 'approvalTimeout'),
+      );
+      if (approvalTimeout !== undefined) instance.approvalTimeoutMs = approvalTimeout;
+
       if (cacheTtlResolver) {
         const resolvedCacheTtl = pluginLib.resolveCacheTtl
           ? await pluginLib.resolveCacheTtl(cacheTtlResolver)
@@ -373,7 +365,7 @@ export function registerClavisPlugin(
         validateClavisToken(val);
         return true;
       } catch (err) {
-        return new ValidationError(err instanceof Error ? err.message : String(err));
+        return new ValidationError(errorMessage(err, String(err)));
       }
     },
     generatePlaceholder(seed) {
@@ -392,7 +384,7 @@ export function registerClavisPlugin(
         normalizeClavisUrl(val);
         return true;
       } catch (err) {
-        return new ValidationError(err instanceof Error ? err.message : String(err));
+        return new ValidationError(errorMessage(err, String(err)));
       }
     },
     generatePlaceholder(seed) {
@@ -479,37 +471,13 @@ export function registerClavisPlugin(
       }
       const service = resolvedService.trim();
 
-      let ttlSeconds: number | undefined;
-      if (ttlResolver) {
-        const rawTtl = await ttlResolver.resolve();
-        if (rawTtl !== undefined && rawTtl !== null && rawTtl !== '') {
-          try {
-            ttlSeconds = parseLeaseTtlSeconds(rawTtl);
-          } catch (err) {
-            throw new SchemaError(err instanceof Error ? err.message : String(err));
-          }
-        }
-      }
-
-      let waitForApproval: boolean | undefined;
-      if (waitForApprovalResolver) {
-        const rawWait = await waitForApprovalResolver.resolve();
-        if (rawWait !== undefined && rawWait !== null) {
-          try {
-            waitForApproval = parseBooleanOption(rawWait, 'waitForApproval');
-          } catch (err) {
-            throw new SchemaError(err instanceof Error ? err.message : String(err));
-          }
-        }
-      }
-
-      let credentialId: string | undefined;
-      if (credentialIdResolver) {
-        const rawCred = await credentialIdResolver.resolve();
-        if (typeof rawCred === 'string' && rawCred.trim()) {
-          credentialId = rawCred.trim();
-        }
-      }
+      const ttlSeconds = await resolveOption(ttlResolver, (raw) =>
+        raw === '' ? undefined : parseLeaseTtlSeconds(raw),
+      );
+      const waitForApproval = await resolveOption(waitForApprovalResolver, (raw) =>
+        parseBooleanOption(raw, 'waitForApproval'),
+      );
+      const credentialId = await resolveOption(credentialIdResolver, nonEmptyString);
 
       const fetchLease = async (): Promise<ClavisLeaseDTO> => {
         try {
@@ -527,7 +495,7 @@ export function registerClavisPlugin(
             }
             throw new ResolutionError(err.message, err.tip ? { tip: err.tip } : undefined);
           }
-          throw new ResolutionError(err instanceof Error ? err.message : String(err));
+          throw new ResolutionError(errorMessage(err, String(err)));
         }
       };
 

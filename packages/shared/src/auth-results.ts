@@ -141,19 +141,6 @@ export function canForwardOtpMail(input: {
   return true;
 }
 
-export function trustLabel(trust: TrustLevel): string {
-  switch (trust) {
-    case 'verified':
-      return 'Sender verified';
-    case 'dkim_only':
-      return 'DKIM only';
-    case 'unverified':
-      return 'Not verified';
-    case 'untrusted':
-      return 'Untrusted headers';
-  }
-}
-
 function parseProps(tokens: string[]): Map<string, string> {
   const props = new Map<string, string>();
   for (const token of tokens) {

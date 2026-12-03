@@ -362,6 +362,8 @@ export const MCP_TOOLS = {
 export const DEFAULT_JIT_LEASE_TTL_SECONDS = 900;
 export const MIN_JIT_LEASE_TTL_SECONDS = 60;
 export const MAX_JIT_LEASE_TTL_SECONDS = 3600;
+export const DEFAULT_APPROVAL_TIMEOUT_MS = 120_000;
+export const DEFAULT_POLL_INTERVAL_MS = 1_500;
 
 export const DEFAULT_TOOL_DAILY_LIMITS: Record<string, number> = {
   'http.get': 1000,

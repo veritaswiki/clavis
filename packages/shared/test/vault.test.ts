@@ -1,15 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BW_KDF_ARGON2ID,
-  BW_KDF_PBKDF2,
   createBwInitialKeyMaterial,
   decryptBwLoginCipher,
   encryptBwLoginCipherPayload,
   isValidCipherString,
   rewrapBwKeyMaterial,
   unwrapBwSymmetricKey,
-  type BwCipherDTO,
 } from '../src/bitwarden';
+import { BW_KDF_ARGON2ID, BW_KDF_PBKDF2, type BwCipherDTO } from '../src/bitwarden-types';
 import { canForwardOtpMail } from '../src/auth-results';
 import {
   createArgon2idVaultKdf,

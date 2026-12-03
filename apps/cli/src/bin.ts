@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { errorMessage } from '@clavis/shared';
 import { runCli } from './index.js';
 
 runCli(process.argv.slice(2))
@@ -6,6 +7,6 @@ runCli(process.argv.slice(2))
     process.exitCode = code;
   })
   .catch((error) => {
-    process.stderr.write(`Fatal: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.stderr.write(`Fatal: ${errorMessage(error, String(error))}\n`);
     process.exitCode = 1;
   });

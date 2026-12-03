@@ -159,8 +159,6 @@ export function suggestMailDomainFromAppDomain(appDomain: string): string | null
 export const CLOUDFLARE_R2_DASHBOARD_URL = 'https://dash.cloudflare.com/?to=/:account/r2/overview';
 export const CLOUDFLARE_WORKERS_DASHBOARD_URL =
   'https://dash.cloudflare.com/?to=/:account/workers-and-pages';
-export const CLOUDFLARE_EMAIL_ROUTING_DASHBOARD_URL =
-  'https://dash.cloudflare.com/?to=/:account/:zone/email/routing/overview';
 
 const CLOUDFLARE_CONNECT_TOKEN_PERMISSIONS = [
   { key: 'zone', type: 'read' },

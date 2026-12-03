@@ -5,4 +5,5 @@ export * from './ssrf';
 export * from './scrub';
 export * from './providers';
 export * from './share';
+export * from './varlock-schema';
 export * from './webauthn';

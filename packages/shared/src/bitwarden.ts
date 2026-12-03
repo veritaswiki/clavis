@@ -16,8 +16,6 @@ import {
 } from './bitwarden-types';
 import type { VaultItemPlaintext } from './types';
 
-export * from './bitwarden-types';
-
 /**
  * Clean-room Bitwarden-compatible sync protocol & client crypto.
  *

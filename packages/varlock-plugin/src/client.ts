@@ -1,4 +1,10 @@
 import {
+  API_PATHS,
+  errorMessage,
+  type ApprovalRequestDTO,
+  type JitLeaseDTO,
+} from '@clavis/shared';
+import {
   DEFAULT_APPROVAL_TIMEOUT_MS,
   DEFAULT_LEASE_TTL_SECONDS,
   DEFAULT_POLL_INTERVAL_MS,
@@ -6,12 +12,14 @@ import {
   validateClavisToken,
 } from './config';
 
-export const GATEWAY_LEASE_PATH = '/api/v1/gateway/lease';
+export const GATEWAY_LEASE_PATH: string = API_PATHS.gatewayLease;
 
 export function gatewayApprovalStatusPath(approvalId: string): string {
-  return `/api/v1/gateway/approvals/${encodeURIComponent(approvalId)}/status`;
+  return API_PATHS.gatewayApprovalStatus(approvalId);
 }
 
+// Self-contained published DTO interfaces (zero private workspace imports in `dist/*.d.ts`),
+// compile-time asserted against canonical shared `ApprovalRequestDTO` and `JitLeaseDTO` below.
 export interface ClavisApprovalDTO {
   id: string;
   service: string;
@@ -28,6 +36,15 @@ export interface ClavisLeaseDTO {
   secretValue: string;
   expiresAt: string;
 }
+
+type AssertExactLease = ClavisLeaseDTO extends JitLeaseDTO
+  ? JitLeaseDTO extends ClavisLeaseDTO
+    ? true
+    : never
+  : never;
+type AssertApprovalSubset = ApprovalRequestDTO extends ClavisApprovalDTO ? true : never;
+const _dtoParity: [AssertExactLease, AssertApprovalSubset] = [true, true];
+void _dtoParity;
 
 export interface ClavisGatewayClientOptions {
   baseUrl: string;
@@ -220,7 +237,7 @@ export class ClavisGatewayClient {
         }),
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorMessage(err, String(err));
       throw new ClavisGatewayError(
         `Failed to reach Clavis gateway at ${this.baseUrl}: ${msg}`,
         {
@@ -262,7 +279,7 @@ export class ClavisGatewayClient {
           },
         );
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = errorMessage(err, String(err));
         throw new ClavisGatewayError(
           `Failed while polling Clavis approval "${approval.id}": ${msg}`,
           { code: 'approval_poll_network_error', approvalId: approval.id },
@@ -339,7 +356,7 @@ export class ClavisGatewayClient {
       {
         status,
         code: error?.code ?? 'gateway_error',
-        tip: `Check your Clavis Worker health at ${this.baseUrl}/api/v1/health`,
+        tip: `Check your Clavis Worker health at ${this.baseUrl}${API_PATHS.health}`,
       },
     );
   }

@@ -1,5 +1,7 @@
 import {
   API_PATHS,
+  DEFAULT_APPROVAL_TIMEOUT_MS,
+  DEFAULT_POLL_INTERVAL_MS,
   MCP_TOOLS,
   type ApprovalRequestDTO,
   type JitLeaseDTO,
@@ -49,9 +51,13 @@ export async function waitForApproval(
   io.stderr(
     `[clavis] Waiting for Touch ID / Face ID approval (${approval.id}) on ${approval.service} — ${approval.scopeSummary}\n`,
   );
-  const deadline = Math.min(Date.parse(approval.expiresAt), Date.now() + 120_000);
+  const parsedExpiry = Date.parse(approval.expiresAt);
+  const fallbackDeadline = Date.now() + DEFAULT_APPROVAL_TIMEOUT_MS;
+  const deadline = Number.isFinite(parsedExpiry)
+    ? Math.min(parsedExpiry, fallbackDeadline)
+    : fallbackDeadline;
   while (Date.now() < deadline) {
-    await sleep(1500);
+    await sleep(DEFAULT_POLL_INTERVAL_MS);
     const check = await callMcpTool<{ approval: ApprovalRequestDTO }>(
       config,
       MCP_TOOLS.checkApproval,

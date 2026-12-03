@@ -102,7 +102,7 @@ export function vaultItemAadV2(input: VaultItemAadV2Input): string {
  * envelope string while preserving `aadVersion`.
  */
 export function encodeCipherEnvelope(blob: VaultBlobDTO): string {
-  assertBlob(blob);
+  decodeVaultBlob(blob, { checkEnvelope: false });
   const aadTag = blob.aadVersion === 2 ? 'aad2' : 'aad1';
   return `clv1:aes256gcm:${aadTag}:${blob.iv}.${blob.ciphertext}`;
 }
@@ -143,7 +143,7 @@ export function parseCipherEnvelope(encoded: string): VaultBlobDTO {
     ...(aadVersion ? { aadVersion } : {}),
     envelope: encoded,
   };
-  assertBlob(blob);
+  decodeVaultBlob(blob, { checkEnvelope: false });
   return blob;
 }
 
@@ -255,22 +255,10 @@ export async function encryptVaultItem(
   options: { aadVersion?: 1 | 2 } = {},
 ): Promise<VaultBlobDTO> {
   const validated = validatePlaintext(plaintext);
-  const iv = randomBytes(12);
-  const encoded = utf8(JSON.stringify(validated));
-  const ciphertext = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: utf8(aad), tagLength: 128 },
-    key,
-    encoded,
-  );
-  const blob: VaultBlobDTO = {
-    v: 1,
-    alg: 'AES-256-GCM',
-    iv: bytesToBase64(iv),
-    ciphertext: bytesToBase64(new Uint8Array(ciphertext)),
-    ...(options.aadVersion ? { aadVersion: options.aadVersion } : {}),
-  };
-  blob.envelope = encodeCipherEnvelope(blob);
-  return blob;
+  return encryptAesGcmBlob(key, utf8(JSON.stringify(validated)), aad, {
+    aadVersion: options.aadVersion,
+    withEnvelope: true,
+  });
 }
 
 export async function decryptVaultItem(
@@ -278,33 +266,11 @@ export async function decryptVaultItem(
   blob: VaultBlobDTO,
   aad: string,
 ): Promise<VaultItemPlaintext> {
-  assertBlob(blob);
-  let effective = blob;
-  if (typeof blob.envelope === 'string') {
-    const fromEnv = parseCipherEnvelope(blob.envelope);
-    if (fromEnv.iv !== blob.iv || fromEnv.ciphertext !== blob.ciphertext) {
-      throw new VaultError('invalid_envelope', 'Vault envelope does not match ciphertext payload');
-    }
-    effective = { ...fromEnv, ...blob, aadVersion: fromEnv.aadVersion ?? blob.aadVersion };
-  }
-  let plaintext: ArrayBuffer;
-  try {
-    plaintext = await crypto.subtle.decrypt(
-      {
-        name: 'AES-GCM',
-        iv: base64ToBytes(effective.iv),
-        additionalData: utf8(aad),
-        tagLength: 128,
-      },
-      key,
-      base64ToBytes(effective.ciphertext),
-    );
-  } catch {
-    throw new VaultError(
-      'decrypt_failed',
+  const plaintext = await decryptAesGcmBlob(key, blob, aad, {
+    checkEnvelope: true,
+    decryptError:
       'Could not decrypt this item. The master password is wrong or the ciphertext was altered.',
-    );
-  }
+  });
 
   let parsed: unknown;
   try {
@@ -325,22 +291,10 @@ export async function wrapRawSecret(
   rawSecret: Uint8Array,
   aad: string,
 ): Promise<VaultBlobDTO> {
-  const iv = randomBytes(12);
-  const bytes = new Uint8Array(rawSecret);
-  const ciphertext = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: utf8(aad), tagLength: 128 },
-    key,
-    bytes,
-  );
-  const blob: VaultBlobDTO = {
-    v: 1,
-    alg: 'AES-256-GCM',
-    iv: bytesToBase64(iv),
-    ciphertext: bytesToBase64(new Uint8Array(ciphertext)),
+  return encryptAesGcmBlob(key, new Uint8Array(rawSecret), aad, {
     aadVersion: 2,
-  };
-  blob.envelope = encodeCipherEnvelope(blob);
-  return blob;
+    withEnvelope: true,
+  });
 }
 
 export async function unwrapRawSecret(
@@ -348,38 +302,25 @@ export async function unwrapRawSecret(
   blob: VaultBlobDTO,
   aad: string,
 ): Promise<Uint8Array> {
-  if (typeof blob?.envelope === 'string') {
-    const fromEnv = parseCipherEnvelope(blob.envelope);
-    if (fromEnv.iv !== blob.iv || fromEnv.ciphertext !== blob.ciphertext) {
-      throw new VaultError('invalid_envelope', 'Bridge envelope does not match ciphertext payload');
-    }
-  }
-  assertBlob(blob);
-  try {
-    const plain = await crypto.subtle.decrypt(
-      {
-        name: 'AES-GCM',
-        iv: base64ToBytes(blob.iv),
-        additionalData: utf8(aad),
-        tagLength: 128,
-      },
-      key,
-      base64ToBytes(blob.ciphertext),
-    );
-    return new Uint8Array(plain);
-  } catch {
-    throw new VaultError('decrypt_failed', 'Could not unwrap bridge key with this vault key');
-  }
+  const plain = await decryptAesGcmBlob(key, blob, aad, {
+    checkEnvelope: true,
+    envelopeMismatchMessage: 'Bridge envelope does not match ciphertext payload',
+    decryptError: 'Could not unwrap bridge key with this vault key',
+  });
+  return new Uint8Array(plain);
 }
 
 export async function createVaultCheck(key: CryptoKey): Promise<VaultBlobDTO> {
-  return encryptRaw(key, VAULT_CHECK_PLAINTEXT, VAULT_CHECK_AAD);
+  return encryptAesGcmBlob(key, utf8(VAULT_CHECK_PLAINTEXT), VAULT_CHECK_AAD);
 }
 
 export async function verifyVaultCheck(key: CryptoKey, blob: VaultBlobDTO): Promise<boolean> {
   try {
-    const value = await decryptRaw(key, blob, VAULT_CHECK_AAD);
-    return timingSafeEqual(value, VAULT_CHECK_PLAINTEXT);
+    const plain = await decryptAesGcmBlob(key, blob, VAULT_CHECK_AAD, {
+      checkEnvelope: false,
+      decryptError: 'Vault check failed',
+    });
+    return timingSafeEqual(new TextDecoder().decode(plain), VAULT_CHECK_PLAINTEXT);
   } catch {
     return false;
   }
@@ -464,32 +405,10 @@ export function validateVaultBlob(
   blob: VaultBlobDTO,
   options: { maxBytes?: number; checkEnvelope?: boolean } = {},
 ): void {
-  const maxBytes = options.maxBytes ?? MAX_VAULT_BLOB_BYTES;
-  if (!blob || blob.v !== 1 || blob.alg !== 'AES-256-GCM') {
-    throw new VaultError('invalid_blob', 'Unsupported vault envelope');
-  }
-  let iv: Uint8Array;
-  let ciphertext: Uint8Array;
-  try {
-    iv = base64ToBytes(blob.iv);
-    ciphertext = base64ToBytes(blob.ciphertext);
-  } catch {
-    throw new VaultError('invalid_blob', 'Vault blob encoding is invalid');
-  }
-  if (iv.length !== 12) throw new VaultError('invalid_blob', 'Vault IV must be 12 bytes');
-  if (ciphertext.length < 17) throw new VaultError('invalid_blob', 'Vault ciphertext is too short');
-  if (ciphertext.length > maxBytes) {
-    throw new VaultError('invalid_blob', 'Vault ciphertext exceeds maximum allowed size');
-  }
-  if (options.checkEnvelope !== false && typeof blob.envelope === 'string') {
-    const parsed = parseCipherEnvelope(blob.envelope);
-    if (parsed.iv !== blob.iv || parsed.ciphertext !== blob.ciphertext) {
-      throw new VaultError('invalid_envelope', 'Vault envelope does not match ciphertext payload');
-    }
-    if (blob.aadVersion && parsed.aadVersion && parsed.aadVersion !== blob.aadVersion) {
-      throw new VaultError('invalid_envelope', 'Vault envelope AAD version mismatch');
-    }
-  }
+  decodeVaultBlob(blob, {
+    maxBytes: options.maxBytes ?? MAX_VAULT_BLOB_BYTES,
+    checkEnvelope: options.checkEnvelope !== false,
+  });
 }
 
 function assertIterations(iterations: number): void {
@@ -514,14 +433,85 @@ function assertArgon2Params(iterations: number, memory: number, parallelism: num
   }
 }
 
-function assertBlob(blob: VaultBlobDTO): void {
+function decodeVaultBlob(
+  blob: VaultBlobDTO,
+  options: { maxBytes?: number; checkEnvelope?: boolean; envelopeMismatchMessage?: string } = {},
+): { iv: Uint8Array<ArrayBuffer>; ciphertext: Uint8Array<ArrayBuffer> } {
   if (!blob || blob.v !== 1 || blob.alg !== 'AES-256-GCM') {
     throw new VaultError('invalid_blob', 'Unsupported vault envelope');
   }
-  const iv = base64ToBytes(blob.iv);
+  let iv: Uint8Array<ArrayBuffer>;
+  let ciphertext: Uint8Array<ArrayBuffer>;
+  try {
+    iv = base64ToBytes(blob.iv);
+    ciphertext = base64ToBytes(blob.ciphertext);
+  } catch {
+    throw new VaultError('invalid_blob', 'Vault blob encoding is invalid');
+  }
   if (iv.length !== 12) throw new VaultError('invalid_blob', 'Vault IV must be 12 bytes');
-  const ciphertext = base64ToBytes(blob.ciphertext);
   if (ciphertext.length < 17) throw new VaultError('invalid_blob', 'Vault ciphertext is too short');
+  if (options.maxBytes !== undefined && ciphertext.length > options.maxBytes) {
+    throw new VaultError('invalid_blob', 'Vault ciphertext exceeds maximum allowed size');
+  }
+  if (options.checkEnvelope && typeof blob.envelope === 'string') {
+    const parsed = parseCipherEnvelope(blob.envelope);
+    if (parsed.iv !== blob.iv || parsed.ciphertext !== blob.ciphertext) {
+      throw new VaultError(
+        'invalid_envelope',
+        options.envelopeMismatchMessage ?? 'Vault envelope does not match ciphertext payload',
+      );
+    }
+    if (blob.aadVersion && parsed.aadVersion && parsed.aadVersion !== blob.aadVersion) {
+      throw new VaultError('invalid_envelope', 'Vault envelope AAD version mismatch');
+    }
+  }
+  return { iv, ciphertext };
+}
+
+async function encryptAesGcmBlob(
+  key: CryptoKey,
+  plaintext: Uint8Array<ArrayBuffer>,
+  aad: string,
+  options: { aadVersion?: 1 | 2; withEnvelope?: boolean } = {},
+): Promise<VaultBlobDTO> {
+  const iv = randomBytes(12);
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: utf8(aad), tagLength: 128 },
+    key,
+    plaintext,
+  );
+  const blob: VaultBlobDTO = {
+    v: 1,
+    alg: 'AES-256-GCM',
+    iv: bytesToBase64(iv),
+    ciphertext: bytesToBase64(new Uint8Array(ciphertext)),
+    ...(options.aadVersion ? { aadVersion: options.aadVersion } : {}),
+  };
+  if (options.withEnvelope) {
+    blob.envelope = encodeCipherEnvelope(blob);
+  }
+  return blob;
+}
+
+async function decryptAesGcmBlob(
+  key: CryptoKey,
+  blob: VaultBlobDTO,
+  aad: string,
+  options: { decryptError: string; checkEnvelope?: boolean; envelopeMismatchMessage?: string },
+): Promise<ArrayBuffer> {
+  const { iv, ciphertext } = decodeVaultBlob(blob, {
+    checkEnvelope: options.checkEnvelope,
+    envelopeMismatchMessage: options.envelopeMismatchMessage,
+  });
+  try {
+    return await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv, additionalData: utf8(aad), tagLength: 128 },
+      key,
+      ciphertext,
+    );
+  } catch {
+    throw new VaultError('decrypt_failed', options.decryptError);
+  }
 }
 
 function validatePlaintext(value: unknown): VaultItemPlaintext {
@@ -549,36 +539,6 @@ function validatePlaintext(value: unknown): VaultItemPlaintext {
     ...(typeof item.notes === 'string' ? { notes: item.notes } : {}),
     ...(typeof item.totp === 'string' ? { totp: item.totp } : {}),
   };
-}
-
-async function encryptRaw(key: CryptoKey, value: string, aad: string): Promise<VaultBlobDTO> {
-  const iv = randomBytes(12);
-  const ciphertext = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: utf8(aad), tagLength: 128 },
-    key,
-    utf8(value),
-  );
-  return {
-    v: 1,
-    alg: 'AES-256-GCM',
-    iv: bytesToBase64(iv),
-    ciphertext: bytesToBase64(new Uint8Array(ciphertext)),
-  };
-}
-
-async function decryptRaw(key: CryptoKey, blob: VaultBlobDTO, aad: string): Promise<string> {
-  assertBlob(blob);
-  const plaintext = await crypto.subtle.decrypt(
-    {
-      name: 'AES-GCM',
-      iv: base64ToBytes(blob.iv),
-      additionalData: utf8(aad),
-      tagLength: 128,
-    },
-    key,
-    base64ToBytes(blob.ciphertext),
-  );
-  return new TextDecoder().decode(plaintext);
 }
 
 function randomInt(maxExclusive: number): number {

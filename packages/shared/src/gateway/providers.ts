@@ -1,5 +1,5 @@
 import { fingerprintSecret } from './scrub';
-import type { AuthInjectionMode } from './types';
+import type { AuthInjectionMode, ServiceCredentialDTO } from './types';
 
 /**
  * Single authoritative catalog of known AI / infrastructure API providers,
@@ -202,4 +202,55 @@ export function detectApiKeyCandidates(text: string): DetectedApiKey[] {
     }
   }
   return results;
+}
+
+export type OutboundMailProviderName = 'Resend' | 'Postmark' | 'SendGrid';
+
+export interface OutboundMailProviderSpec {
+  name: OutboundMailProviderName;
+  host: string;
+  url: string;
+}
+
+export const OUTBOUND_MAIL_PROVIDERS: readonly OutboundMailProviderSpec[] = [
+  { name: 'Resend', host: 'api.resend.com', url: 'https://api.resend.com/emails' },
+  { name: 'Postmark', host: 'api.postmarkapp.com', url: 'https://api.postmarkapp.com/email' },
+  { name: 'SendGrid', host: 'api.sendgrid.com', url: 'https://api.sendgrid.com/v3/mail/send' },
+] as const;
+
+/**
+ * Detect whether an active Gateway service credential targets a supported BYO
+ * outbound mail provider (Resend, Postmark, or SendGrid), including wildcard
+ * allowed domains such as `*.resend.com`.
+ */
+export function detectOutboundMailProvider(
+  cred: Pick<ServiceCredentialDTO, 'service' | 'allowedDomains' | 'status'>,
+): OutboundMailProviderSpec | null {
+  if (cred.status !== 'active') return null;
+  const serviceLower = cred.service.toLowerCase();
+  const domains = cred.allowedDomains.map((d) => d.trim().toLowerCase().replace(/\.$/, ''));
+  for (const provider of OUTBOUND_MAIL_PROVIDERS) {
+    const host = provider.host;
+    if (
+      domains.includes(host) ||
+      domains.some(
+        (d) =>
+          d.startsWith('*.') &&
+          d.length > 2 &&
+          host.endsWith(d.slice(1)) &&
+          host.length > d.length - 1,
+      ) ||
+      serviceLower.includes(provider.name.toLowerCase())
+    ) {
+      return provider;
+    }
+  }
+  return null;
+}
+
+/** True when a Gateway service credential can be used to send outbound mail drafts. */
+export function isOutboundMailCredential(
+  cred: Pick<ServiceCredentialDTO, 'service' | 'allowedDomains' | 'status'>,
+): boolean {
+  return detectOutboundMailProvider(cred) !== null;
 }

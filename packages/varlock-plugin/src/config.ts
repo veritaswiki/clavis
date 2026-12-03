@@ -1,42 +1,34 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import {
+  DEFAULT_APPROVAL_TIMEOUT_MS as SHARED_DEFAULT_APPROVAL_TIMEOUT_MS,
+  DEFAULT_JIT_LEASE_TTL_SECONDS,
+  DEFAULT_POLL_INTERVAL_MS as SHARED_DEFAULT_POLL_INTERVAL_MS,
+  MAX_JIT_LEASE_TTL_SECONDS,
+  MIN_JIT_LEASE_TTL_SECONDS,
+  isIpAddress,
+  isLocalhost,
+} from '@clavis/shared';
 
-export const DEFAULT_LEASE_TTL_SECONDS = 900;
-export const MIN_LEASE_TTL_SECONDS = 60;
-export const MAX_LEASE_TTL_SECONDS = 3600;
-export const DEFAULT_APPROVAL_TIMEOUT_MS = 120_000;
-export const DEFAULT_POLL_INTERVAL_MS = 1_500;
+export const DEFAULT_LEASE_TTL_SECONDS: number = DEFAULT_JIT_LEASE_TTL_SECONDS;
+export const MIN_LEASE_TTL_SECONDS: number = MIN_JIT_LEASE_TTL_SECONDS;
+export const MAX_LEASE_TTL_SECONDS: number = MAX_JIT_LEASE_TTL_SECONDS;
+export const DEFAULT_APPROVAL_TIMEOUT_MS: number = SHARED_DEFAULT_APPROVAL_TIMEOUT_MS;
+export const DEFAULT_POLL_INTERVAL_MS: number = SHARED_DEFAULT_POLL_INTERVAL_MS;
 
 export interface ClavisStoredConfig {
   baseUrl: string;
   token: string;
 }
 
-const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
-const IPV6_BRACKETED_RE = /^\[[0-9a-f:.]+\]$/i;
 const HOSTNAME_RE =
   /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const AGENT_TOKEN_RE = /^clv_ag_[A-Za-z0-9_-]{3,}$/;
 const DURATION_RE = /^(\d+(?:\.\d+)?)\s*(ms|s|m|h|d)$/i;
 
-function isIpv4(hostname: string): boolean {
-  if (!IPV4_RE.test(hostname)) return false;
-  return hostname.split('.').every((part) => {
-    const num = Number(part);
-    return Number.isInteger(num) && num >= 0 && num <= 255;
-  });
-}
-
 export function isLocalhostHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host === '[::1]' ||
-    host === '::1' ||
-    (isIpv4(host) && host.startsWith('127.'))
-  );
+  return isLocalhost(hostname);
 }
 
 /**
@@ -79,7 +71,7 @@ export function normalizeClavisUrl(raw: string): string {
   if (!hostname) {
     throw new Error('Clavis URL is missing a hostname');
   }
-  const ip = isIpv4(hostname) || IPV6_BRACKETED_RE.test(hostname);
+  const ip = isIpAddress(hostname);
   if (!ip && !HOSTNAME_RE.test(hostname)) {
     throw new Error(`Invalid Clavis hostname: "${hostname}"`);
   }
