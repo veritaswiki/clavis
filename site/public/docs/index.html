@@ -210,17 +210,22 @@ pnpm run deploy -- --domain clavis.example.com --dry-run --yes</code></pre>
             <ol>
               <li>
                 Open <code>https://&lt;your-worker-url&gt;/setup</code> immediately after deploy.
-                Owner initialization executes inside a single SQLite transaction and permanently
-                locks after creation (<code>409 Conflict</code> on repeat calls).
+                Use the built-in <strong>Connect your Cloudflare domain &amp; mail</strong> card to
+                pick a domain in your Cloudflare account, customize your subdomain prefix (e.g.
+                <code>clavis.example.com</code>), and auto-configure Custom Domain DNS/TLS, Email
+                Routing Catch-all, and native Email Sending (with 7-day <code>Email preview</code>
+                disabled) using an ephemeral in-memory token — then jump straight to
+                <code>https://clavis.example.com/setup</code>.
               </li>
               <li>
-                Enter your owner email, mail domain (e.g. <code>example.com</code>), and master
-                vault passphrase. Remember: the vault passphrase never leaves the browser and has
-                no recovery path by design.
+                Enter your owner email, mail domain (pre-filled automatically), and master vault
+                passphrase. Owner initialization executes inside a single SQLite transaction and
+                permanently locks after creation (<code>409 Conflict</code> on repeat calls).
               </li>
               <li>
-                Optionally enroll a WebAuthn Passkey (Touch ID / Face ID / YubiKey) and bind a
-                custom app domain under <strong>Settings → Custom app domain</strong>.
+                Optionally enroll a WebAuthn Passkey (Touch ID / Face ID / YubiKey) directly on your
+                custom domain, or switch domains anytime later under
+                <strong>Settings → Custom app domain</strong>.
               </li>
             </ol>
 

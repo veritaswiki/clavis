@@ -4,6 +4,13 @@ All notable changes to Clavis are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Clavis adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-03
+
+### Added
+- **In-app 1-click Cloudflare domain & mail connect (`/setup` and Settings → Custom app domain):** Added ephemeral Cloudflare discovery and binding endpoints (`POST /api/v1/cloudflare/discover` & `POST /api/v1/cloudflare/connect`) plus `CloudflareConnectCard` across all 5 locales (`en`, `zh-CN`, `ja`, `ko`, `es`). Using a pre-filled one-time Cloudflare API Token (kept strictly in memory, never stored in SQLite/DO/R2/logs), users can pick any active Cloudflare domain from a dropdown, customize the console subdomain prefix (for example `clavis.example.com`), and automatically attach the Worker Custom Domain (DNS + TLS), enable Email Routing + Catch-all → Worker, and enable native `SEND_EMAIL` with 7-day `Email preview` retention disabled in one click — then continue `/setup` directly on their own domain.
+- **Interactive subdomain prefix selection in `pnpm run deploy`:** Choosing an active Cloudflare zone now prompts for a customizable subdomain prefix (default `clavis`, or `@` for apex) instead of hardcoding `clavis.<zone>`.
+- **Direct Cloudflare Custom Domains deep link in Settings:** Added a 0-token manual deep-link button to Cloudflare Workers Custom Domains alongside the CLI deploy snippet.
+
 ## [0.2.1] - 2026-12-03
 
 ### Added

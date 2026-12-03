@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  CLOUDFLARE_WORKERS_DASHBOARD_URL,
   buildDeployCommand,
   errorMessage,
   parseCustomDomain,
@@ -12,6 +13,7 @@ import { useSession } from '../lib/session';
 import { useToast } from '../lib/toast';
 import { translateWeb, type WebTranslationKey } from '../i18n';
 import { CopyButton } from './clavis-widgets';
+import { CloudflareConnectCard } from './cloudflare-connect-card';
 import {
   ArrowUpRightIcon,
   CheckIcon,
@@ -427,17 +429,40 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
               </div>
             ) : null}
 
+            <div className="mt-4">
+              <CloudflareConnectCard
+                mode="settings"
+                defaultOpen={Boolean(settings?.onWorkersDev && !settings?.customDomain)}
+                onConnected={async () => {
+                  await load();
+                  await refresh();
+                  onAuditChange();
+                }}
+              />
+            </div>
+
             <div className="mt-4 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-medium text-mist-200">
                   <SparkIcon className="h-3.5 w-3.5 text-brass-300" />
                   {copy.deploySnippetTitle}
                 </div>
-                <CopyButton
-                  value={view.deployCommand}
-                  label={copy.copyDeployLabel}
-                  toastLabel={copy.copyDeployToast}
-                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={CLOUDFLARE_WORKERS_DASHBOARD_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-brass-300 hover:text-brass-200"
+                  >
+                    <span>{t('customDomain.openCfDashboard')}</span>
+                    <ArrowUpRightIcon className="h-3 w-3" />
+                  </a>
+                  <CopyButton
+                    value={view.deployCommand}
+                    label={copy.copyDeployLabel}
+                    toastLabel={copy.copyDeployToast}
+                  />
+                </div>
               </div>
               <pre className="mt-2 overflow-x-auto rounded-lg border border-white/[0.06] bg-black/25 px-3 py-2 font-mono text-[11px] text-brass-200">
                 <code>{view.deployCommand}</code>

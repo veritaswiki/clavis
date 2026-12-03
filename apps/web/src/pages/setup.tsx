@@ -4,6 +4,7 @@ import {
   createVaultCheck,
   deriveVaultKey,
   errorMessage,
+  isWorkersDevHost,
   normalizeUserDomain,
   suggestCustomDomainFromEmail,
 } from '@clavis/shared';
@@ -22,6 +23,7 @@ import {
   ShieldIcon,
 } from '../components/icons';
 import { PasswordStrengthBar, ThemeControl, Wordmark } from '../components/clavis-widgets';
+import { CloudflareConnectCard } from '../components/cloudflare-connect-card';
 import { LanguageControl } from '../components/language-control';
 import {
   Badge,
@@ -346,7 +348,17 @@ export function SetupPage() {
                 </Button>
               </form>
             ) : (
-              <form className="space-y-4" onSubmit={submitOneStep}>
+              <div className="space-y-5">
+                <CloudflareConnectCard
+                  mode="setup"
+                  defaultOpen={isWorkersDevHost(window.location.hostname)}
+                  onConnected={async (res) => {
+                    setDomainInput(res.mailDomain);
+                    setDomainTouched(true);
+                    await refresh();
+                  }}
+                />
+                <form className="space-y-4" onSubmit={submitOneStep}>
                 {prefixMode ? (
                   <Field
                     label={t('setup.emailLabel')}
@@ -540,6 +552,7 @@ export function SetupPage() {
                 </Button>
                 <p className="text-center text-[11px] text-mist-500">{t('setup.singleOwnerNote')}</p>
               </form>
+              </div>
             )}
           </div>
         </Card>

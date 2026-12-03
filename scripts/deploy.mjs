@@ -278,8 +278,30 @@ async function promptInteractiveConfig(
           const idx = Number(raw) - 1;
           if (idx >= 0 && idx < activeZones.length) {
             selectedZoneName = activeZones[idx].name;
-            domain = `clavis.${selectedZoneName}`;
-            ok(`Selected zone ${selectedZoneName} → app domain ${domain}`);
+            while (true) {
+              const prefixRaw = (
+                await rl.question(
+                  `Subdomain prefix for ${selectedZoneName} (Enter for "clavis" -> clavis.${selectedZoneName}, "@" for apex): `,
+                )
+              )
+                .trim()
+                .toLowerCase();
+              const candidate =
+                prefixRaw === ''
+                  ? `clavis.${selectedZoneName}`
+                  : prefixRaw === '@'
+                    ? selectedZoneName
+                    : prefixRaw === selectedZoneName || prefixRaw.endsWith(`.${selectedZoneName}`)
+                      ? prefixRaw
+                      : `${prefixRaw}.${selectedZoneName}`;
+              const subCheck = validateDeployDomain(candidate, 'app');
+              if (subCheck.ok) {
+                domain = subCheck.hostname;
+                ok(`Selected zone ${selectedZoneName} → app domain ${domain}`);
+                break;
+              }
+              warn(subCheck.error);
+            }
             break;
           }
           warn(`Enter a number between 1 and ${activeZones.length}, or type a full hostname.`);

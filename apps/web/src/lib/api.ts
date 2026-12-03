@@ -7,6 +7,8 @@ import {
   type BitwardenKeyMaterialDTO,
   type BitwardenStatusDTO,
   type BwKdfType,
+  type CloudflareConnectResponseDTO,
+  type CloudflareDiscoverResponseDTO,
   type CustomDomainDnsCheckDTO,
   type CustomDomainSettingsDTO,
   type IdentityDTO,
@@ -281,6 +283,28 @@ export const api = {
     }>('/settings/domain/verify', {
       method: 'POST',
       json: customDomain ? { customDomain } : {},
+    }),
+
+  // Ephemeral one-click Cloudflare Custom Domain + Email Routing/Sending setup (token never stored)
+  discoverCloudflare: (cfToken: string) =>
+    requestJson<CloudflareDiscoverResponseDTO>('/cloudflare/discover', {
+      method: 'POST',
+      json: { cfToken },
+    }),
+  connectCloudflareDomain: (input: {
+    cfToken: string;
+    accountId: string;
+    zoneId: string;
+    zoneName: string;
+    subdomainPrefix?: string;
+    customDomain?: string;
+    workerName: string;
+    configureEmailRouting?: boolean;
+    configureEmailSending?: boolean;
+  }) =>
+    requestJson<CloudflareConnectResponseDTO>('/cloudflare/connect', {
+      method: 'POST',
+      json: input,
     }),
 
   // Mobile OTP forwarding & Web Push subscriptions

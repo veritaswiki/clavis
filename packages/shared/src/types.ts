@@ -8,7 +8,7 @@
 
 import type { BwCipherDTO } from './bitwarden-types';
 
-export const CLAVIS_VERSION = '0.2.1';
+export const CLAVIS_VERSION = '0.2.2';
 
 export const API_PREFIX = '/api/v1';
 export const API_PATHS = {
@@ -534,4 +534,49 @@ export interface OidcAuthorizeContextDTO {
     alias: string;
     status: AliasStatus;
   }>;
+}
+
+// ---------------------------------------------------------------- Cloudflare One-Click Domain & Mail Connect
+
+export interface CloudflareZoneOptionDTO {
+  id: string;
+  name: string;
+  accountId: string;
+  accountName: string;
+  emailRoutingEnabled: boolean;
+}
+
+export interface CloudflareWorkerOptionDTO {
+  id: string;
+  accountId: string;
+}
+
+export interface CloudflareDiscoverResponseDTO {
+  zones: CloudflareZoneOptionDTO[];
+  workers: CloudflareWorkerOptionDTO[];
+  suggestedWorkerName: string;
+}
+
+export type CloudflareConnectStepName =
+  | 'custom_domain'
+  | 'email_routing'
+  | 'email_catch_all'
+  | 'email_sending'
+  | 'clavis_settings';
+
+export type CloudflareConnectStepStatus = 'ok' | 'skipped' | 'warning' | 'error';
+
+export interface CloudflareConnectStepDTO {
+  step: CloudflareConnectStepName;
+  status: CloudflareConnectStepStatus;
+  detail: string;
+}
+
+export interface CloudflareConnectResponseDTO {
+  ok: boolean;
+  customDomain: string;
+  customOrigin: string;
+  mailDomain: string;
+  workerName: string;
+  steps: CloudflareConnectStepDTO[];
 }

@@ -375,6 +375,34 @@ export const WEB_VAULT_JA: Record<WebVaultKey, string> = {
   'customDomain.toastCleared': 'カスタムドメインを解除しました',
   'customDomain.toastVerifiedOk': 'カスタムドメインを検証し、Clavis の稼働を確認しました',
   'customDomain.toastVerifiedPending': 'カスタムドメインはまだ Clavis を配信していません',
+  'customDomain.openCfDashboard': 'Cloudflare カスタムドメイン設定を開く',
+
+  // One-click Cloudflare domain & mail connect (ephemeral token, never stored)
+  'cfConnect.toggleTitle': 'Cloudflare ドメインとメールを自動で接続',
+  'cfConnect.toggleBadge': 'ワンクリック・トークン非保存',
+  'cfConnect.toggleDesc':
+    'Cloudflare アカウント内のドメインを選択し、サブドメイン（例: clavis.example.com）を指定して DNS/TLS・Email Routing Catch-all・送信メールを一括設定します。',
+  'cfConnect.step1Link': '1. Cloudflare 権限入力済みトークンページを開く',
+  'cfConnect.tokenPlaceholder': '一時的な Cloudflare API Token を貼り付け',
+  'cfConnect.tokenPrivacyNote':
+    'このリクエストのメモリ内のみで使用し、SQLite・Durable Object・R2・ログには一切保存しません。',
+  'cfConnect.discoverBtn': 'ドメインを読み込む',
+  'cfConnect.noZonesError': 'この Cloudflare アカウントに有効なドメインが見つかりませんでした。',
+  'cfConnect.zoneLabel': 'Cloudflare ドメイン（@エイリアスにも使用）',
+  'cfConnect.subdomainLabel': 'コンソール用サブドメイン接頭辞',
+  'cfConnect.subdomainHint': '空欄または @ でルートドメイン、または clavis / vault などを入力してください。',
+  'cfConnect.subdomainPlaceholder': 'clavis',
+  'cfConnect.workerLabel': '対象 Cloudflare Worker',
+  'cfConnect.previewConsole': 'コンソール URL',
+  'cfConnect.previewMail': 'メールエイリアス',
+  'cfConnect.optEmailRouting': 'Email Routing（MX/SPF/DKIM）を有効化し Catch-all をこの Worker に接続',
+  'cfConnect.optEmailSending': 'ネイティブ Email Sending を有効化し 7 日間の本文プレビュー保存を無効化',
+  'cfConnect.applyBtn': 'ドメインを紐付けてメールを有効化',
+  'cfConnect.resultReadyTitle': 'ドメインと Cloudflare メールの設定が完了しました',
+  'cfConnect.resultPartialTitle': 'ドメインは紐付け済み（一部に注意あり）',
+  'cfConnect.jumpSetupBtn': '{{origin}} でセットアップを続行',
+  'cfConnect.jumpConsoleBtn': '{{origin}} を開く',
+  'cfConnect.toastConnected': 'Cloudflare ドメインを紐付けました',
 
   // Native OIDC Identity Provider
   'oidc.title': 'OIDC ID プロバイダー',

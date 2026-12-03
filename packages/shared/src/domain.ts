@@ -156,6 +156,59 @@ export function suggestMailDomainFromAppDomain(appDomain: string): string | null
   return parsed.ok ? parsed.value.registrableDomain : null;
 }
 
+export const CLOUDFLARE_R2_DASHBOARD_URL = 'https://dash.cloudflare.com/?to=/:account/r2/overview';
+export const CLOUDFLARE_WORKERS_DASHBOARD_URL =
+  'https://dash.cloudflare.com/?to=/:account/workers-and-pages';
+export const CLOUDFLARE_EMAIL_ROUTING_DASHBOARD_URL =
+  'https://dash.cloudflare.com/?to=/:account/:zone/email/routing/overview';
+
+const CLOUDFLARE_CONNECT_TOKEN_PERMISSIONS = [
+  { key: 'zone', type: 'read' },
+  { key: 'dns', type: 'edit' },
+  { key: 'workers_scripts', type: 'edit' },
+  { key: 'workers_routes', type: 'edit' },
+  { key: 'email_routing', type: 'edit' },
+  { key: 'email_sending', type: 'edit' },
+] as const;
+
+/**
+ * Build a Cloudflare Dashboard User API Token template URL pre-populated with
+ * the minimal permissions required for Clavis one-click Custom Domain + Email Routing
+ * + Email Sending onboarding.
+ */
+export function buildCloudflareTokenTemplateUrl(name = 'Clavis One-Time Setup'): string {
+  const params = new URLSearchParams({
+    permissionGroupKeys: JSON.stringify(CLOUDFLARE_CONNECT_TOKEN_PERMISSIONS),
+    accountId: '*',
+    zoneId: 'all',
+    name,
+  });
+  return `https://dash.cloudflare.com/profile/api-tokens?${params.toString()}`;
+}
+
+/**
+ * Combine an optional subdomain prefix (empty or "@" for zone apex, or labels like "clavis" / "app.id")
+ * with a Cloudflare zone name and validate the resulting app custom domain.
+ */
+export function composeSubdomainHostname(
+  subdomainPrefix: string,
+  zoneName: string,
+): DomainValidationResult {
+  const zoneRes = parseMailDomain(zoneName);
+  if (!zoneRes.ok) {
+    return { ok: false, error: `Invalid zone name: ${zoneRes.error}` };
+  }
+  const zone = zoneRes.value.hostname;
+  const cleanedPrefix = subdomainPrefix.trim().toLowerCase().replace(/^\.+|\.+$/g, '');
+  if (!cleanedPrefix || cleanedPrefix === '@') {
+    return parseCustomDomain(zone);
+  }
+  if (cleanedPrefix === zone || cleanedPrefix.endsWith(`.${zone}`)) {
+    return parseCustomDomain(cleanedPrefix);
+  }
+  return parseCustomDomain(`${cleanedPrefix}.${zone}`);
+}
+
 /** Build the copy-ready turnkey deploy command for binding a custom domain (and optional mail domain). */
 export function buildDeployCommand(options: {
   customDomain?: string | null;

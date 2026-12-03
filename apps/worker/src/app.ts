@@ -25,6 +25,7 @@ import {
 } from './routes/alias-compat';
 import { gatewayRoutes, publicShareRoutes } from './routes/gateway';
 import { domainSettingsRoutes } from './routes/domain-settings';
+import { cloudflareConnectRoutes } from './routes/cloudflare-connect';
 import { mcpRoutes } from './routes/mcp';
 import { oidcAdminRoutes, oidcPublicRoutes } from './routes/oidc';
 
@@ -50,6 +51,7 @@ export function createApp(): Hono<AppEnv> {
   api.route('/bitwarden', bitwardenAdminRoutes);
   api.route('/alias-keys', aliasKeyRoutes);
   api.route('/settings/domain', domainSettingsRoutes);
+  api.route('/cloudflare', cloudflareConnectRoutes);
   api.route('/settings', mobileSettingsRoutes);
   api.route('/oidc', oidcAdminRoutes);
   api.route('/gateway', gatewayRoutes);

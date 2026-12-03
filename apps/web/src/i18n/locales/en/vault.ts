@@ -375,6 +375,34 @@ export const WEB_VAULT_EN = {
   'customDomain.toastCleared': 'Custom domain cleared',
   'customDomain.toastVerifiedOk': 'Custom domain verified and serving Clavis',
   'customDomain.toastVerifiedPending': 'Custom domain is not serving Clavis yet',
+  'customDomain.openCfDashboard': 'Open Cloudflare Custom Domains',
+
+  // One-click Cloudflare domain & mail connect (ephemeral token, never stored)
+  'cfConnect.toggleTitle': 'Connect your Cloudflare domain & mail automatically',
+  'cfConnect.toggleBadge': '1-click · No stored token',
+  'cfConnect.toggleDesc':
+    'Pick any domain already in your Cloudflare account, choose a subdomain (for example clavis.example.com), and bind DNS/TLS + Email Routing Catch-all + outbound mail in one click.',
+  'cfConnect.step1Link': '1. Open Cloudflare pre-filled token page',
+  'cfConnect.tokenPlaceholder': 'Paste your one-time Cloudflare API Token',
+  'cfConnect.tokenPrivacyNote':
+    'Used in memory for this request only — never saved to SQLite, Durable Objects, R2, or logs.',
+  'cfConnect.discoverBtn': 'Load my domains',
+  'cfConnect.noZonesError': 'No active domains were found on this Cloudflare account.',
+  'cfConnect.zoneLabel': 'Cloudflare domain (also used for @aliases)',
+  'cfConnect.subdomainLabel': 'Console subdomain prefix',
+  'cfConnect.subdomainHint': 'Leave blank (or @) for root domain, or enter a prefix such as clavis or vault.',
+  'cfConnect.subdomainPlaceholder': 'clavis',
+  'cfConnect.workerLabel': 'Target Cloudflare Worker',
+  'cfConnect.previewConsole': 'Console URL',
+  'cfConnect.previewMail': 'Email aliases',
+  'cfConnect.optEmailRouting': 'Enable Email Routing (MX/SPF/DKIM) and point Catch-all to this Worker',
+  'cfConnect.optEmailSending': 'Enable native Email Sending and disable 7-day Email preview retention',
+  'cfConnect.applyBtn': 'Bind domain & enable mail',
+  'cfConnect.resultReadyTitle': 'Domain & Cloudflare mail configured',
+  'cfConnect.resultPartialTitle': 'Domain bound with warnings',
+  'cfConnect.jumpSetupBtn': 'Continue setup on {{origin}}',
+  'cfConnect.jumpConsoleBtn': 'Open {{origin}}',
+  'cfConnect.toastConnected': 'Cloudflare domain bound successfully',
 
   // Native OIDC Identity Provider
   'oidc.title': 'OIDC Identity Provider',

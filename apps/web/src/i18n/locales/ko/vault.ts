@@ -375,6 +375,34 @@ export const WEB_VAULT_KO: Record<WebVaultKey, string> = {
   'customDomain.toastCleared': '사용자 지정 도메인이 해제되었습니다',
   'customDomain.toastVerifiedOk': '사용자 지정 도메인이 확인되었으며 Clavis를 정상 제공 중입니다',
   'customDomain.toastVerifiedPending': '사용자 지정 도메인에서 아직 Clavis가 응답하지 않습니다',
+  'customDomain.openCfDashboard': 'Cloudflare 사용자 지정 도메인 열기',
+
+  // One-click Cloudflare domain & mail connect (ephemeral token, never stored)
+  'cfConnect.toggleTitle': 'Cloudflare 도메인 및 메일 원클릭 자동 연결',
+  'cfConnect.toggleBadge': '원클릭 · 토큰 미저장',
+  'cfConnect.toggleDesc':
+    'Cloudflare 계정의 활성 도메인을 선택하고 하위 도메인(예: clavis.example.com)을 지정해 DNS/TLS, Email Routing Catch-all, 발신 메일을 한 번에 구성합니다.',
+  'cfConnect.step1Link': '1. Cloudflare 권한 사전 입력 토큰 페이지 열기',
+  'cfConnect.tokenPlaceholder': '일회용 Cloudflare API Token 붙여넣기',
+  'cfConnect.tokenPrivacyNote':
+    '이 요청의 메모리에서만 사용되며 SQLite, Durable Object, R2 또는 로그에 저장되지 않습니다.',
+  'cfConnect.discoverBtn': '내 도메인 불러오기',
+  'cfConnect.noZonesError': '이 Cloudflare 계정에서 활성 도메인을 찾지 못했습니다.',
+  'cfConnect.zoneLabel': 'Cloudflare 도메인 (@별칭에도 사용)',
+  'cfConnect.subdomainLabel': '콘솔 하위 도메인 접두사',
+  'cfConnect.subdomainHint': '비워두거나 @ 입력 시 루트 도메인, 또는 clavis·vault 등을 입력하세요.',
+  'cfConnect.subdomainPlaceholder': 'clavis',
+  'cfConnect.workerLabel': '대상 Cloudflare Worker',
+  'cfConnect.previewConsole': '콘솔 URL',
+  'cfConnect.previewMail': '이메일 별칭',
+  'cfConnect.optEmailRouting': 'Email Routing(MX/SPF/DKIM) 활성화 및 Catch-all을 이 Worker에 연결',
+  'cfConnect.optEmailSending': '네이티브 Email Sending 활성화 및 7일 본문 미리보기 보관 비활성화',
+  'cfConnect.applyBtn': '도메인 연결 및 메일 활성화',
+  'cfConnect.resultReadyTitle': '도메인 및 Cloudflare 메일 설정 완료',
+  'cfConnect.resultPartialTitle': '도메인 연결 완료 (일부 안내 확인)',
+  'cfConnect.jumpSetupBtn': '{{origin}}에서 설정 계속하기',
+  'cfConnect.jumpConsoleBtn': '{{origin}} 열기',
+  'cfConnect.toastConnected': 'Cloudflare 도메인이 연결되었습니다',
 
   // Native OIDC Identity Provider
   'oidc.title': 'OIDC ID 공급자',

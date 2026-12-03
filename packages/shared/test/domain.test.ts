@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildCloudflareTokenTemplateUrl,
   buildDeployCommand,
+  composeSubdomainHostname,
   isWorkersDevHost,
   normalizeCustomDomain,
   normalizeMailDomain,
@@ -144,5 +146,43 @@ describe('custom app domain validation & canonicalization', () => {
     ).toBe('pnpm run deploy -- --domain clavis.example.com --mail-domain example.com');
     // Invalid inputs are safely omitted rather than producing shell-injectable commands.
     expect(buildDeployCommand({ customDomain: 'bad; rm -rf /' })).toBe('pnpm run deploy');
+  });
+
+  it('composes subdomain hostnames cleanly and generates Cloudflare token template URLs', () => {
+    const sub = composeSubdomainHostname('clavis', 'cardo.wiki');
+    expect(sub.ok).toBe(true);
+    if (sub.ok) expect(sub.value.hostname).toBe('clavis.cardo.wiki');
+
+    const nested = composeSubdomainHostname('  Vault.EU ', 'Example.COM');
+    expect(nested.ok).toBe(true);
+    if (nested.ok) expect(nested.value.hostname).toBe('vault.eu.example.com');
+
+    const apexEmpty = composeSubdomainHostname('', 'cardo.wiki');
+    expect(apexEmpty.ok).toBe(true);
+    if (apexEmpty.ok) expect(apexEmpty.value.hostname).toBe('cardo.wiki');
+
+    const apexAt = composeSubdomainHostname('@', 'cardo.wiki');
+    expect(apexAt.ok).toBe(true);
+    if (apexAt.ok) expect(apexAt.value.hostname).toBe('cardo.wiki');
+
+    const fullEcho = composeSubdomainHostname('clavis.cardo.wiki', 'cardo.wiki');
+    expect(fullEcho.ok).toBe(true);
+    if (fullEcho.ok) expect(fullEcho.value.hostname).toBe('clavis.cardo.wiki');
+
+    expect(composeSubdomainHostname('bad_label', 'cardo.wiki').ok).toBe(false);
+    expect(composeSubdomainHostname('*.evil', 'cardo.wiki').ok).toBe(false);
+
+    const url = new URL(buildCloudflareTokenTemplateUrl());
+    expect(url.origin).toBe('https://dash.cloudflare.com');
+    expect(url.pathname).toBe('/profile/api-tokens');
+    expect(url.searchParams.get('accountId')).toBe('*');
+    expect(url.searchParams.get('zoneId')).toBe('all');
+    const keys = JSON.parse(url.searchParams.get('permissionGroupKeys') ?? '[]') as Array<{
+      key: string;
+      type: string;
+    }>;
+    expect(keys.some((k) => k.key === 'workers_scripts' && k.type === 'edit')).toBe(true);
+    expect(keys.some((k) => k.key === 'email_routing' && k.type === 'edit')).toBe(true);
+    expect(keys.some((k) => k.key === 'zone' && k.type === 'read')).toBe(true);
   });
 });

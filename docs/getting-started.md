@@ -103,12 +103,13 @@ pnpm deploy:raw
 
 Running Clavis on your own subdomain (for example, `https://clavis.example.com`) keeps your console URL, Passkey RP ID, OIDC Issuer URL, Bitwarden server URL, and Remote MCP endpoint cleanly anchored to your domain.
 
-You can bind a custom domain in any of three ways:
+You can bind a custom domain (and automatically wire Email Routing) in any of four ways:
 
-1. **During CLI deploy:** `pnpm run deploy -- --domain clavis.example.com`
-2. **During GitHub Actions deploy:** set the `custom_domain` workflow input to `clavis.example.com`.
-3. **In Cloudflare Dashboard / Console:**
-   - Open **Cloudflare Dashboard → Workers & Pages → `clavis` → Settings → Domains & Routes → Add → Custom Domain**, and add `clavis.example.com`. Cloudflare automatically provisions DNS records and TLS certificates while keeping `*.workers.dev` reachable during cutover.
+1. **Right inside Clavis `/setup` or Settings → Custom app domain (easiest after Deploy button):** Click **Connect your Cloudflare domain & mail automatically**, open the pre-filled Cloudflare token link, paste the one-time token (used in memory only, never stored), select your Cloudflare domain, choose any subdomain prefix (e.g. `clavis.example.com`), and click **Bind domain & enable mail** to configure Custom Domain DNS/TLS, Email Routing Catch-all, and native Email Sending (with 7-day `Email preview` disabled) in one click.
+2. **During CLI deploy:** `pnpm run deploy -- --domain clavis.example.com` (interactive mode also lets you pick an active Cloudflare zone and choose a custom subdomain prefix).
+3. **During GitHub Actions deploy:** set the `custom_domain` workflow input to `clavis.example.com`.
+4. **Manually in Cloudflare Dashboard:**
+   - Open **[Cloudflare Dashboard → Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) → `clavis` → Settings → Domains & Routes → Add → Custom Domain**, and add `clavis.example.com`. Cloudflare automatically provisions DNS records and TLS certificates while keeping `*.workers.dev` reachable during cutover.
    - Then open Clavis **Settings → Custom app domain** to save and verify DNS/HTTPS reachability.
 
 > **Passkey RP ID tip:** Register your Passkeys *after* binding your custom domain so WebAuthn credentials are scoped to `clavis.example.com` rather than `*.workers.dev`.
