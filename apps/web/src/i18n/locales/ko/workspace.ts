@@ -105,7 +105,7 @@ export const WEB_WORKSPACE_KO: Record<WebWorkspaceKey, string> = {
   'mail.noAliasesDesc':
     '사이트용 별칭을 만들어 가입에 사용하면 수신되는 인증 메일이 여기에 실시간으로 나타납니다.',
   'mail.createAliasBtn': '별칭 만들기',
-  'mail.sandboxBadge': '샌드박스 iframe',
+  'mail.sandboxBadge': '샌드박스 미리보기',
   'mail.chooseAliasAria': '별칭 선택',
   'mail.copyAlias': '별칭 복사',
   'mail.inboxHeading': '받은편지함',

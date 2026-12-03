@@ -185,16 +185,16 @@ export const WEB_COMMON_ES: Record<WebCommonKey, string> = {
   'setup.ownerPassHint':
     'Al menos 12 caracteres. Protege la consola de administración, separada de tu bóveda.',
   'setup.ownerPassPlaceholder': 'Una frase de paso larga y única',
-  'setup.confirmOwnerPass': 'Confirmar frase de paso del propietario',
+  'setup.confirmOwnerPass': 'Confirmar frase de paso de administrador',
   'setup.repeatPlaceholder': 'Repítela',
   'setup.singleOwnerNote': 'Solo se puede crear una cuenta de propietario en esta instancia.',
   'setup.domainLabel': 'Dominio de correo',
   'setup.domainExampleHint': 'Ejemplo: example.com o mail.example.com',
-  'setup.masterPassLabel': 'Frase de paso maestra',
+  'setup.masterPassLabel': 'Frase de paso maestra de la bóveda',
   'setup.masterPassHint':
     'Argon2id (64 MiB) deriva una clave AES-256-GCM localmente. Nunca se envía al Worker.',
   'setup.masterPassPlaceholder': 'Una frase de paso maestra larga y única',
-  'setup.confirmMasterPass': 'Confirmar frase de paso maestra',
+  'setup.confirmMasterPass': 'Confirmar frase de paso maestra de la bóveda',
   'setup.readyDescUnlocked':
     'Tu bóveda ya está desbloqueada para esta sesión. Termina la configuración para abrir la consola.',
   'setup.openOverviewBtn': 'Abrir resumen',
@@ -239,7 +239,7 @@ export const WEB_COMMON_ES: Record<WebCommonKey, string> = {
   'setup.resumeTitle': 'Terminar configuración inicial',
   'setup.resumeDesc': 'Completa los ajustes pendientes para abrir tu espacio Clavis.',
   'setup.prefixEmailHint': 'Tu correo de acceso será prefijo@{{domain}}.',
-  'setup.singlePassLabel': 'Frase de paso principal',
+  'setup.singlePassLabel': 'Frase de paso de administrador',
   'setup.singlePassHint':
     'Al menos 12 caracteres. Protege tu acceso a la consola y deriva localmente la clave Argon2id de la bóveda.',
   'setup.advancedToggle': 'Opciones avanzadas (otro correo, dominio o contraseña de bóveda separada)',

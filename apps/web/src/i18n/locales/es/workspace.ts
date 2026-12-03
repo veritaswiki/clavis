@@ -107,7 +107,7 @@ export const WEB_WORKSPACE_ES: Record<WebWorkspaceKey, string> = {
   'mail.noAliasesDesc':
     'Crea un alias para un sitio y úsalo al registrarte. Los correos de verificación llegarán aquí en tiempo real.',
   'mail.createAliasBtn': 'Crear un alias',
-  'mail.sandboxBadge': 'iframe en sandbox',
+  'mail.sandboxBadge': 'Vista previa en sandbox',
   'mail.chooseAliasAria': 'Elegir alias',
   'mail.copyAlias': 'Copiar alias',
   'mail.inboxHeading': 'Bandeja',

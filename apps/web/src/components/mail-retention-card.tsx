@@ -93,8 +93,8 @@ export function MailRetentionCard({ onAuditChange }: { onAuditChange?: () => voi
         </div>
       ) : (
         <>
-          <form className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center" onSubmit={save}>
-            <div className="flex-1">
+          <form className="mt-4 flex flex-wrap items-center gap-2 sm:flex-nowrap" onSubmit={save}>
+            <div className="min-w-[180px] flex-1 sm:min-w-0">
               <Select
                 value={String(days)}
                 onChange={(e) => setDays(Number(e.target.value))}
@@ -109,7 +109,7 @@ export function MailRetentionCard({ onAuditChange }: { onAuditChange?: () => voi
                 ))}
               </Select>
             </div>
-            <div className="flex gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <Button
                 type="submit"
                 loading={saving}

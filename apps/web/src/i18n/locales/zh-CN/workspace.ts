@@ -96,7 +96,7 @@ export const WEB_WORKSPACE_ZH_CN: Record<WebWorkspaceKey, string> = {
   'mail.noAliasesTitle': '暂无别名',
   'mail.noAliasesDesc': '先为某个网站创建别名并用它注册，随后收到的验证邮件会实时显示在这里。',
   'mail.createAliasBtn': '创建别名',
-  'mail.sandboxBadge': '沙箱 iframe',
+  'mail.sandboxBadge': '沙箱预览',
   'mail.chooseAliasAria': '选择别名',
   'mail.copyAlias': '复制别名',
   'mail.inboxHeading': '收件箱',

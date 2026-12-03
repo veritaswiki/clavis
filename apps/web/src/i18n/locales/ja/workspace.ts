@@ -105,7 +105,7 @@ export const WEB_WORKSPACE_JA: Record<WebWorkspaceKey, string> = {
   'mail.noAliasesDesc':
     'サイト用のエイリアスを作成して登録に使うと、認証メールがリアルタイムでここに届きます。',
   'mail.createAliasBtn': 'エイリアスを作成',
-  'mail.sandboxBadge': 'サンドボックス iframe',
+  'mail.sandboxBadge': 'サンドボックスプレビュー',
   'mail.chooseAliasAria': 'エイリアスを選択',
   'mail.copyAlias': 'エイリアスをコピー',
   'mail.inboxHeading': '受信トレイ',

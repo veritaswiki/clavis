@@ -77,12 +77,12 @@ export const IdentityCard = memo(function IdentityCard({
         </div>
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-edge-subtle pt-3">
+      <div className="mt-4 grid grid-cols-2 gap-1.5 border-t border-edge-subtle pt-3 sm:flex sm:flex-wrap sm:items-center">
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          className="px-2"
+          className="justify-start px-2 sm:justify-center"
           onClick={() => onOpenMail(identity)}
         >
           <MailIcon className="h-3.5 w-3.5" />
@@ -92,7 +92,7 @@ export const IdentityCard = memo(function IdentityCard({
           type="button"
           variant="ghost"
           size="sm"
-          className="px-2"
+          className="justify-start px-2 sm:justify-center"
           onClick={() => onOpenTrace(identity)}
         >
           <SearchIcon className="h-3.5 w-3.5" />
@@ -103,7 +103,7 @@ export const IdentityCard = memo(function IdentityCard({
             type="button"
             variant="ghost"
             size="sm"
-            className="px-2"
+            className="justify-start px-2 sm:justify-center"
             onClick={() => onToggleStatus(identity)}
             disabled={busy}
           >
@@ -120,14 +120,14 @@ export const IdentityCard = memo(function IdentityCard({
             type="button"
             variant="ghost"
             size="sm"
-            className="ml-auto px-2 text-fg-subtle hover:bg-coral-500/10 hover:text-coral-300"
+            className="justify-start px-2 text-fg-subtle hover:bg-coral-500/10 hover:text-coral-300 sm:ml-auto sm:justify-center"
             onClick={() => onRequestRevoke(identity)}
           >
             <BanIcon className="h-3.5 w-3.5" />
             {t('common.revoke')}
           </Button>
         ) : (
-          <span className="ml-auto text-[10px] uppercase tracking-wide text-coral-400/75">
+          <span className="col-span-2 text-right text-[10px] uppercase tracking-wide text-coral-400/75 sm:col-span-1 sm:ml-auto">
             {t('dash.permDisabled')}
           </span>
         )}

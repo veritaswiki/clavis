@@ -28,8 +28,8 @@
   /* Semantic Foreground / Typography (WCAG AA+ on dark obsidian) */
   --color-fg-primary: #f5f7fb;
   --color-fg-secondary: #cfd6e4;
-  --color-fg-muted: #94a0b8;
-  --color-fg-subtle: #6e7a90;
+  --color-fg-muted: #a4b0c7;
+  --color-fg-subtle: #8996ae;
   --color-on-accent: #080a0f;
 
   /* Brand & Status Accents (Dark Obsidian) */
@@ -245,6 +245,9 @@
   .btn-primary-elevated {
     box-shadow: var(--shadow-primary-btn);
   }
+  .btn-primary-elevated:disabled {
+    box-shadow: none;
+  }
 
   .grain { position: relative; }
   .grain::after {
@@ -271,7 +274,7 @@
   .animate-drawer-out { animation: drawer-out var(--dur-fast) var(--ease-exit) both; }
   .animate-fade { animation: fade var(--dur-fast) var(--ease-apple) both; }
   .animate-fade-out { animation: fade-out var(--dur-fast) var(--ease-exit) both; }
-  .animate-panel-swap { animation: panelSwap 175ms var(--ease-apple) both; }
+  .animate-panel-swap { animation: panelSwap 160ms var(--ease-apple); }
   .animate-slide-in-right { animation: slideInRight 200ms var(--ease-apple) both; }
   .animate-slide-in-left { animation: slideInLeft 200ms var(--ease-apple) both; }
   .animate-pop { animation: popIn 190ms var(--ease-spring) both; }
@@ -360,7 +363,7 @@
 @keyframes drawer-out { from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } to { opacity: 0; transform: translate3d(18px, 0, 0) scale(0.98); } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
-@keyframes panelSwap { from { opacity: 0; transform: translate3d(0, 4px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
+@keyframes panelSwap { from { opacity: 0.92; transform: translate3d(0, 4px, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
 @keyframes slideInRight { from { opacity: 0; transform: translate3d(12px, 0, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
 @keyframes slideInLeft { from { opacity: 0; transform: translate3d(-12px, 0, 0); } to { opacity: 1; transform: translate3d(0, 0, 0); } }
 @keyframes popIn { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: scale(1); } }

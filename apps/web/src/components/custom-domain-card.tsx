@@ -295,15 +295,15 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
               </div>
             </div>
 
-            <form className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center" onSubmit={handleSave}>
+            <form className="mt-4 flex flex-wrap items-center gap-2 sm:flex-nowrap" onSubmit={handleSave}>
               <Input
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
                 placeholder={t('customDomain.inputPlaceholder')}
                 aria-label={t('customDomain.inputAriaLabel')}
-                className="min-w-0 flex-1 font-mono"
+                className="min-w-[180px] flex-1 font-mono sm:min-w-0"
               />
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <Button
                   type="button"
                   variant="secondary"

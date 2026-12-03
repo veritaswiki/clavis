@@ -68,14 +68,15 @@ export function SegmentedControl<T extends string>({
   fullWidth?: boolean;
   className?: string;
 }) {
-  const { containerRef, registerItem, rect } = useSlidingIndicator(value);
+  const layoutKey = options.map((opt) => `${opt.value}:${opt.label}:${opt.count ?? ''}`).join('|');
+  const { containerRef, registerItem, rect } = useSlidingIndicator(value, layoutKey);
   const itemRole = role === 'tablist' ? 'tab' : 'radio';
 
   const padClass =
     size === 'xs'
       ? 'px-2.5 py-1 text-[11px]'
       : size === 'md'
-        ? 'px-3.5 py-2 text-xs sm:px-4 sm:text-sm'
+        ? 'px-3 py-1.5 text-xs sm:px-3.5 sm:py-2 sm:text-sm'
         : 'px-2.5 py-1.5 text-xs';
 
   return (
@@ -84,7 +85,7 @@ export function SegmentedControl<T extends string>({
       role={role}
       aria-label={ariaLabel}
       className={cn(
-        'relative inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-xl border border-edge bg-surface-sunken p-1 scrollbar-thin',
+        'relative inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-xl border border-edge bg-surface-sunken p-1',
         fullWidth && 'flex w-full',
         className,
       )}

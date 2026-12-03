@@ -45,10 +45,12 @@ export function useGatewayData(
   options: { needAgents?: boolean } = {},
 ) {
   const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   const toast = useToast();
 
   const [loading, setLoading] = useState(true);
-  const [tabLoading, setTabLoading] = useState(false);
+  const [loadingTabs, setLoadingTabs] = useState<ReadonlySet<GatewayTab>>(() => new Set());
   const [refreshing, setRefreshing] = useState(false);
   const [loadedTabs, setLoadedTabs] = useState<ReadonlySet<GatewayTab>>(() => new Set());
   const loadedTabsRef = useRef<Set<GatewayTab>>(new Set());
@@ -56,6 +58,7 @@ export function useGatewayData(
   const initialTabRef = useRef<GatewayTab>(activeTab);
   const activeTabRef = useRef<GatewayTab>(activeTab);
   activeTabRef.current = activeTab;
+  const tabLoading = loadingTabs.has(activeTab);
 
   const [summary, setSummaryState] = useState<GatewaySummaryDTO | null>(null);
   const [credentials, setCredentials] = useState<ServiceCredentialDTO[]>([]);
@@ -112,19 +115,29 @@ export function useGatewayData(
     async (tab: GatewayTab) => {
       if (loadedTabsRef.current.has(tab) || inFlightTabsRef.current.has(tab)) return;
       inFlightTabsRef.current.add(tab);
-      if (activeTabRef.current === tab) setTabLoading(true);
+      setLoadingTabs((prev) => {
+        if (prev.has(tab)) return prev;
+        const next = new Set(prev);
+        next.add(tab);
+        return next;
+      });
       try {
         const patch = await fetchGatewayTabData(tab);
         applyPatch(patch);
         markTabLoaded(tab);
       } catch (err) {
-        toast.push(errorMessage(err, t('gw.errLoad')), 'error');
+        toast.push(errorMessage(err, tRef.current('gw.errLoad')), 'error');
       } finally {
         inFlightTabsRef.current.delete(tab);
-        if (activeTabRef.current === tab) setTabLoading(false);
+        setLoadingTabs((prev) => {
+          if (!prev.has(tab)) return prev;
+          const next = new Set(prev);
+          next.delete(tab);
+          return next;
+        });
       }
     },
-    [applyPatch, markTabLoaded, t, toast],
+    [applyPatch, markTabLoaded, toast],
   );
 
   // Initial mount: fetch ONLY summary + active tab (default `services` = 3 requests).
@@ -139,7 +152,7 @@ export function useGatewayData(
         markTabLoaded(mountTab);
       })
       .catch((err) => {
-        if (!cancelled) toast.push(errorMessage(err, t('gw.errLoad')), 'error');
+        if (!cancelled) toast.push(errorMessage(err, tRef.current('gw.errLoad')), 'error');
       })
       .finally(() => {
         inFlightTabsRef.current.delete(mountTab);
@@ -148,7 +161,7 @@ export function useGatewayData(
     return () => {
       cancelled = true;
     };
-  }, [applyPatch, markTabLoaded, t, toast]);
+  }, [applyPatch, markTabLoaded, toast]);
 
   // Lazily fetch tab data on first visit; cached for subsequent visits.
   useEffect(() => {
@@ -403,6 +416,7 @@ export function useGatewayData(
     loading,
     tabLoading,
     loadedTabs,
+    ensureTabLoaded,
     refreshing,
     summary,
     setSummary,

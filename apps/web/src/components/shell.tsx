@@ -24,7 +24,7 @@ import {
   VaultIcon,
   XIcon,
 } from '../components/icons';
-import { LogoMark, ThemeControl, Wordmark } from './clavis-widgets';
+import { ThemeControl, Wordmark } from './clavis-widgets';
 import { LanguageControl } from './language-control';
 import { AnimatedNumber, Button, Callout, buttonClass, cn } from './ui';
 
@@ -289,30 +289,28 @@ export function Shell({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="min-w-0">
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-edge-subtle bg-surface-topbar px-4 py-3 backdrop-blur-xl lg:hidden">
-          <Link to="/" aria-label={t('nav.overviewAria')}>
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-edge-subtle bg-surface-topbar px-4 py-3 backdrop-blur-xl lg:hidden">
+          <Link to="/" aria-label={t('nav.overviewAria')} className="shrink-0">
             <Wordmark compact />
           </Link>
-          <div className="flex items-center gap-1.5">
-            <LanguageControl compact />
-            <ThemeControl compact />
+          <div className="flex shrink-0 items-center gap-2">
             {unlocked ? (
               <button
                 type="button"
                 onClick={handleLock}
-                className="interactive-lift inline-flex h-8 items-center gap-1 rounded-full border border-mint-400/25 bg-mint-400/10 px-2.5 text-[11px] font-medium text-mint-300"
+                className="interactive-lift inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-mint-400/25 bg-mint-400/10 px-2.5 text-[11px] font-medium text-mint-300"
                 title={t('shell.clickToLock')}
               >
-                <UnlockIcon className="h-3 w-3" />
+                <UnlockIcon className="h-3 w-3 shrink-0" />
                 {t('shell.unlocked')}
               </button>
             ) : (
               <Link
                 to="/vault"
-                className="interactive-lift inline-flex h-8 items-center gap-1 rounded-full border border-edge bg-surface-subtle px-2.5 text-[11px] font-medium text-fg-secondary"
+                className="interactive-lift inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-edge bg-surface-subtle px-2.5 text-[11px] font-medium text-fg-secondary"
                 title={t('shell.openVaultToUnlock')}
               >
-                <LockIcon className="h-3 w-3" />
+                <LockIcon className="h-3 w-3 shrink-0" />
                 {t('shell.locked')}
               </Link>
             )}
@@ -320,7 +318,7 @@ export function Shell({ children }: { children: ReactNode }) {
               ref={menuButtonRef}
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="interactive-lift relative flex h-8 w-8 items-center justify-center rounded-lg border border-edge text-fg-secondary hover:border-edge-strong hover:text-fg-primary"
+              className="interactive-lift relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-edge text-fg-secondary hover:border-edge-strong hover:text-fg-primary"
               aria-label={t('nav.openNavAria')}
               aria-expanded={mobileOpen}
             >
@@ -380,7 +378,7 @@ export function Shell({ children }: { children: ReactNode }) {
               )}
             >
               <div className="mb-4 flex items-center justify-between">
-                <LogoMark />
+                <Wordmark compact />
                 <button
                   ref={drawerCloseRef}
                   type="button"

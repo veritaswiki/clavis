@@ -39,15 +39,15 @@ export function MxPendingBanner() {
   };
 
   return (
-    <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 text-xs text-amber-100">
-      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+    <div className="relative mb-5 flex flex-col gap-3 rounded-2xl border border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 text-xs text-amber-100 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex min-w-0 flex-1 items-start gap-2.5 pr-7 sm:pr-0">
         <GlobeIcon className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
         <div className="min-w-0">
           <div className="font-medium text-amber-200">{t('dash.mxPendingTitle', { domain })}</div>
           <p className="mt-0.5 leading-relaxed text-amber-200/75">{t('dash.mxPendingBody')}</p>
         </div>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
         <Button size="sm" variant="secondary" loading={checking} onClick={() => void verifyNow()}>
           {t('dash.mxVerifyBtn')}
         </Button>
@@ -58,7 +58,7 @@ export function MxPendingBanner() {
           type="button"
           onClick={() => setDismissed(true)}
           aria-label={t('common.close')}
-          className="rounded-lg p-1 text-amber-200/70 transition-colors hover:bg-surface-hover hover:text-amber-100"
+          className="absolute right-3 top-2.5 rounded-lg p-1 text-amber-200/70 transition-colors hover:bg-surface-hover hover:text-amber-100 sm:static"
         >
           <CloseIcon className="h-3.5 w-3.5" />
         </button>

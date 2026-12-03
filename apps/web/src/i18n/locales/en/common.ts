@@ -180,16 +180,16 @@ export const WEB_COMMON_EN = {
   'setup.ownerPassHint':
     'At least 12 characters. Protects the admin console, separate from your vault.',
   'setup.ownerPassPlaceholder': 'A long, unique passphrase',
-  'setup.confirmOwnerPass': 'Confirm owner passphrase',
+  'setup.confirmOwnerPass': 'Confirm admin login passphrase',
   'setup.repeatPlaceholder': 'Repeat it',
   'setup.singleOwnerNote': 'Only one owner account can ever be created on this instance.',
   'setup.domainLabel': 'Email domain',
   'setup.domainExampleHint': 'Example: example.com or mail.example.com',
-  'setup.masterPassLabel': 'Master passphrase',
+  'setup.masterPassLabel': 'Vault master passphrase',
   'setup.masterPassHint':
     'Argon2id (64 MiB) derives an AES-256-GCM key locally. Never sent to the Worker.',
   'setup.masterPassPlaceholder': 'A long, unique master passphrase',
-  'setup.confirmMasterPass': 'Confirm master passphrase',
+  'setup.confirmMasterPass': 'Confirm vault master passphrase',
   'setup.readyDescUnlocked':
     'Your vault is already unlocked for this session. Finish setup to open your console.',
   'setup.openOverviewBtn': 'Open overview',
@@ -234,7 +234,7 @@ export const WEB_COMMON_EN = {
   'setup.resumeTitle': 'Finish initial setup',
   'setup.resumeDesc': 'Complete the remaining settings to unlock your Clavis workspace.',
   'setup.prefixEmailHint': 'Full admin sign-in email will be prefix@{{domain}}.',
-  'setup.singlePassLabel': 'Master passphrase',
+  'setup.singlePassLabel': 'Admin login passphrase',
   'setup.singlePassHint':
     'At least 12 characters. Secures your console login and derives your browser-side Argon2id vault key.',
   'setup.advancedToggle': 'Advanced options (custom email, domain, or separate vault passphrase)',

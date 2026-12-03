@@ -33,6 +33,7 @@ export function GatewayPage() {
     loading,
     tabLoading,
     loadedTabs,
+    ensureTabLoaded,
     refreshing,
     summary,
     setSummary,
@@ -73,7 +74,13 @@ export function GatewayPage() {
     setCredModalOpen(true);
   };
 
-  const mcpUrl = summary?.mcpUrl ?? `${window.location.origin}/mcp`;
+  const handleTabChange = (nextTab: GatewayTab) => {
+    setTab(nextTab);
+    if (!loading) void ensureTabLoaded(nextTab);
+  };
+
+  const mcpUrl =
+    summary?.mcpUrl ?? `${typeof window !== 'undefined' ? window.location.origin : ''}/mcp`;
 
   const agentsLoaded = loadedTabs.has('agents');
   const limitsLoaded = loadedTabs.has('limits');
@@ -223,7 +230,7 @@ export function GatewayPage() {
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <button
           type="button"
-          onClick={() => setTab('services')}
+          onClick={() => handleTabChange('services')}
           className="surface-card interactive-lift rounded-2xl border p-4 text-left hover:border-edge-accent"
         >
           <div className="text-[11px] uppercase tracking-[0.14em] text-fg-subtle">
@@ -237,7 +244,7 @@ export function GatewayPage() {
 
         <button
           type="button"
-          onClick={() => setTab('agents')}
+          onClick={() => handleTabChange('agents')}
           className="surface-card interactive-lift rounded-2xl border p-4 text-left hover:border-edge-accent"
         >
           <div className="text-[11px] uppercase tracking-[0.14em] text-fg-subtle">
@@ -255,7 +262,7 @@ export function GatewayPage() {
 
         <button
           type="button"
-          onClick={() => setTab('limits')}
+          onClick={() => handleTabChange('limits')}
           className="surface-card interactive-lift rounded-2xl border p-4 text-left hover:border-edge-accent"
         >
           <div className="text-[11px] uppercase tracking-[0.14em] text-fg-subtle">
@@ -304,11 +311,10 @@ export function GatewayPage() {
       <SegmentedControl
         options={gatewayTabOptions}
         value={tab}
-        onChange={setTab}
+        onChange={handleTabChange}
         ariaLabel={t('gw.sectionsAria')}
         size="md"
-        fullWidth
-        className="w-full"
+        className="w-fit max-w-full"
       />
 
       {loading || tabLoading ? (

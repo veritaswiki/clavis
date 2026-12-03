@@ -154,15 +154,15 @@ export function MobileNotificationsCard({ onAuditChange }: { onAuditChange: () =
 
       <div className="mt-4 space-y-3">
         <Field label={t('notif.forwardLabel')} hint={t('notif.forwardHint')}>
-          <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
             <Input
               type="email"
               value={forwardDest}
               onChange={(event) => setForwardDest(event.target.value)}
               placeholder="you@icloud.com"
-              className="font-mono"
+              className="min-w-[180px] flex-1 font-mono sm:min-w-0"
             />
-            <div className="flex gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <Button
                 type="button"
                 variant={otpForward.enabled ? 'secondary' : 'primary'}

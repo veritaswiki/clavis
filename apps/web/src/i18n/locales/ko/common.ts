@@ -182,16 +182,16 @@ export const WEB_COMMON_KO: Record<WebCommonKey, string> = {
   'setup.emailHint': '이 콘솔에 로그인할 때만 사용됩니다.',
   'setup.ownerPassHint': '최소 12자 이상. 관리자 콘솔을 보호하며 금고 암호와는 별개입니다.',
   'setup.ownerPassPlaceholder': '길고 고유한 암호',
-  'setup.confirmOwnerPass': '소유자 암호 확인',
+  'setup.confirmOwnerPass': '관리자 로그인 암호 확인',
   'setup.repeatPlaceholder': '다시 입력',
   'setup.singleOwnerNote': '이 인스턴스에는 단 하나의 소유자 계정만 생성할 수 있습니다.',
   'setup.domainLabel': '이메일 도메인',
   'setup.domainExampleHint': '예: example.com 또는 mail.example.com',
-  'setup.masterPassLabel': '마스터 암호',
+  'setup.masterPassLabel': '금고 마스터 암호',
   'setup.masterPassHint':
     'Argon2id (64 MiB)로 로컬에서 AES-256-GCM 키를 유도합니다. Worker로 전송되지 않습니다.',
   'setup.masterPassPlaceholder': '길고 고유한 마스터 암호',
-  'setup.confirmMasterPass': '마스터 암호 확인',
+  'setup.confirmMasterPass': '금고 마스터 암호 확인',
   'setup.readyDescUnlocked':
     '이 세션에서 금고가 이미 잠금 해제되었습니다. 설정을 완료하고 콘솔을 여세요.',
   'setup.openOverviewBtn': '개요 열기',
@@ -235,7 +235,7 @@ export const WEB_COMMON_KO: Record<WebCommonKey, string> = {
   'setup.resumeTitle': '남은 초기 설정 완료',
   'setup.resumeDesc': '남은 도메인 또는 금고 설정을 완료해 작업 공간을 시작하세요.',
   'setup.prefixEmailHint': '전체 관리자 로그인 이메일은 접두사@{{domain}} 형식이 됩니다.',
-  'setup.singlePassLabel': '마스터 암호',
+  'setup.singlePassLabel': '관리자 로그인 암호',
   'setup.singlePassHint':
     '최소 12자 이상. 콘솔 로그인과 브라우저 내 Argon2id 금고 키 유도에 모두 사용됩니다.',
   'setup.advancedToggle': '고급 옵션 (다른 이메일, 도메인 변경 또는 별도 금고 암호)',

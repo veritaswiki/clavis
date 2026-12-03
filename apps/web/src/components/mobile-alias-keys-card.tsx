@@ -15,7 +15,7 @@ export function MobileAliasKeysCard({ onAuditChange }: { onAuditChange: () => vo
   const serverOrigin = window.location.origin;
 
   const [aliasKeys, setAliasKeys] = useState<AliasKeyDTO[]>([]);
-  const [newKeyLabel, setNewKeyLabel] = useState('Mobile Alias Client');
+  const [newKeyLabel, setNewKeyLabel] = useState('');
   const [createdKey, setCreatedKey] = useState<AliasKeyCreatedDTO | null>(null);
   const [creatingKey, setCreatingKey] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<AliasKeyDTO | null>(null);
@@ -88,12 +88,13 @@ export function MobileAliasKeysCard({ onAuditChange }: { onAuditChange: () => vo
           {t('aliasKey.descSuffix')}
         </p>
 
-        <form className="mt-4 flex flex-col gap-2 sm:flex-row" onSubmit={handleCreateAliasKey}>
+        <form className="mt-4 flex flex-wrap items-center gap-2 sm:flex-nowrap" onSubmit={handleCreateAliasKey}>
           <Input
             value={newKeyLabel}
             onChange={(event) => setNewKeyLabel(event.target.value)}
             placeholder={t('aliasKey.placeholder')}
             aria-label={t('aliasKey.labelAria')}
+            className="min-w-[180px] flex-1 sm:min-w-0"
           />
           <Button type="submit" loading={creatingKey} disabled={!newKeyLabel.trim()} className="shrink-0">
             <PlusIcon className="h-3.5 w-3.5" />

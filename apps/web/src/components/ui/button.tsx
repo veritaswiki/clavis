@@ -9,11 +9,11 @@ export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'quie
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 const buttonBase =
-  'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-[background-color,border-color,color,transform,box-shadow,opacity] duration-150 ease-[var(--ease-snappy)] active:scale-[0.985] active:duration-[90ms] disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brass-300/60 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas';
+  'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium transition-[background-color,border-color,color,transform,box-shadow,opacity] duration-150 ease-[var(--ease-snappy)] active:scale-[0.985] active:duration-[90ms] disabled:cursor-not-allowed disabled:opacity-55 disabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brass-300/60 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas';
 
 const buttonVariants: Record<ButtonVariant, string> = {
   primary:
-    'btn-primary-elevated bg-brass-300 text-on-accent hover:bg-brass-200 active:bg-brass-400',
+    'btn-primary-elevated bg-brass-300 text-on-accent hover:bg-brass-200 active:bg-brass-400 disabled:border disabled:border-edge disabled:bg-surface-subtle disabled:text-fg-muted disabled:opacity-100 disabled:shadow-none disabled:pointer-events-none',
   secondary:
     'border border-edge bg-surface-subtle text-fg-primary hover:border-edge-strong hover:bg-surface-hover',
   ghost: 'text-fg-secondary hover:bg-surface-hover hover:text-fg-primary',

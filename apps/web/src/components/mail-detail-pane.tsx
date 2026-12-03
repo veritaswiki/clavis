@@ -18,7 +18,6 @@ import {
   DownloadIcon,
   EyeIcon,
   LinkIcon,
-  MailIcon,
   PaperclipIcon,
   ShieldAlertIcon,
   ShieldIcon,
@@ -92,7 +91,7 @@ export function MailDetailPane({
       {!selected ? (
         <div className="flex h-full min-h-[480px] items-center justify-center p-6">
           <EmptyState
-            icon={<MailIcon className="h-5 w-5" />}
+            icon={<EyeIcon className="h-5 w-5" />}
             title={t('mail.selectMessageTitle')}
             description={t('mail.selectMessageDesc')}
             className="border-0 bg-transparent"

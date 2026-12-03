@@ -183,16 +183,16 @@ export const WEB_COMMON_JA: Record<WebCommonKey, string> = {
   'setup.emailHint': 'このコンソールへのサインインのみに使用します。',
   'setup.ownerPassHint': '12文字以上。管理コンソールを保護します（ボールトとは別）。',
   'setup.ownerPassPlaceholder': '長くて固有のパスフレーズ',
-  'setup.confirmOwnerPass': 'オーナーパスフレーズ（確認）',
+  'setup.confirmOwnerPass': '管理者ログインパスフレーズ（確認）',
   'setup.repeatPlaceholder': 'もう一度入力',
   'setup.singleOwnerNote': 'このインスタンスに作成できるオーナーアカウントは1つのみです。',
   'setup.domainLabel': 'メールドメイン',
   'setup.domainExampleHint': '例：example.com または mail.example.com',
-  'setup.masterPassLabel': 'マスターパスフレーズ',
+  'setup.masterPassLabel': 'ボールトマスターパスフレーズ',
   'setup.masterPassHint':
     'Argon2id (64 MiB) がローカルで AES-256-GCM 鍵を導出します。Worker には送信されません。',
   'setup.masterPassPlaceholder': '長くて固有のマスターパスフレーズ',
-  'setup.confirmMasterPass': 'マスターパスフレーズ（確認）',
+  'setup.confirmMasterPass': 'ボールトマスターパスフレーズ（確認）',
   'setup.readyDescUnlocked':
     'ボールトはこのセッションで既にロック解除されています。セットアップを完了してコンソールを開いてください。',
   'setup.openOverviewBtn': '概要を開く',
@@ -236,7 +236,7 @@ export const WEB_COMMON_JA: Record<WebCommonKey, string> = {
   'setup.resumeTitle': '残りの初期設定を完了',
   'setup.resumeDesc': '未完了のドメインまたはボールト設定を完了して Clavis を開始します。',
   'setup.prefixEmailHint': 'サインイン用メールアドレスは プレフィックス@{{domain}} になります。',
-  'setup.singlePassLabel': 'マスターパスフレーズ',
+  'setup.singlePassLabel': '管理者ログインパスフレーズ',
   'setup.singlePassHint':
     '12 文字以上。コンソールログインとブラウザ内 Argon2id ボールト鍵導出の両方に使用します。',
   'setup.advancedToggle': '詳細オプション（別メール・ドメイン変更・ボールト個別パスワード）',

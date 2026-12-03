@@ -5,6 +5,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useI18n } from '../lib/i18n';
 import { useDismissibleLayer } from '../lib/use-dismissible-layer';
 import { XIcon } from './icons';
@@ -80,7 +81,7 @@ export function Modal({
     </>
   );
 
-  return (
+  const modalTree = (
     <div
       className="fixed inset-0 z-[70] flex items-end justify-center p-0 sm:items-center sm:p-4"
       data-state={closing ? 'closing' : 'open'}
@@ -170,6 +171,10 @@ export function Modal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' && document.body
+    ? createPortal(modalTree, document.body)
+    : modalTree;
 }
 
 /**

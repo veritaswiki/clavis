@@ -92,10 +92,11 @@ export function lockBodyScroll(): () => void {
  * and computes GPU-composited translate3d + size coordinates with ResizeObserver.
  * Suppresses animation on initial mount so indicators never fly in from (0,0).
  */
-export function useSlidingIndicator(activeKey: string | null) {
+export function useSlidingIndicator(activeKey: string | null, layoutKey?: string) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef(new Map<string, HTMLElement>());
   const hasMountedRef = useRef(false);
+  const prevActiveKeyRef = useRef<string | null>(activeKey);
   const [rect, setRect] = useState<IndicatorRect>({
     x: 0,
     y: 0,
@@ -135,9 +136,11 @@ export function useSlidingIndicator(activeKey: string | null) {
       });
     };
 
-    const animate = hasMountedRef.current;
+    const activeChanged = prevActiveKeyRef.current !== activeKey;
+    const animate = hasMountedRef.current && activeChanged;
     measure(animate);
     hasMountedRef.current = true;
+    prevActiveKeyRef.current = activeKey;
 
     const container = containerRef.current;
     const activeEl = activeKey ? itemRefs.current.get(activeKey) : null;
@@ -146,7 +149,7 @@ export function useSlidingIndicator(activeKey: string | null) {
     ro.observe(container);
     if (activeEl) ro.observe(activeEl);
     return () => ro.disconnect();
-  }, [activeKey]);
+  }, [activeKey, layoutKey]);
 
   return { containerRef, registerItem, rect };
 }

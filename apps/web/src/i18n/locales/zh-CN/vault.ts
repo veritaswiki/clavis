@@ -422,7 +422,7 @@ export const WEB_VAULT_ZH_CN: Record<WebVaultKey, string> = {
   'oidc.errMissingFields': '请填写应用名称和至少一个回调地址',
   'oidc.consentBadge': 'OIDC 登录授权',
   'oidc.consentTitle': '允许登录到 {{app}}？',
-  'oidc.consentDesc': '选择要提供给该应用的 Clavis 身份；你的保险库密码永远不会被泄露。',
+  'oidc.consentDesc': '选择要提供给该应用的 Clavis 身份；你的密码库密码永远不会被泄露。',
   'oidc.consentRedirectLabel': '回调域名',
   'oidc.consentScopesLabel': '请求的权限范围',
   'oidc.consentIdentityLabel': '共享身份',

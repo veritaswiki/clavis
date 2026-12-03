@@ -185,8 +185,8 @@ export function SettingsPage() {
         }
       />
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="space-y-5">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="min-w-0 space-y-5">
           <CustomDomainCard onAuditChange={() => void loadAudit()} />
 
           <Card className="p-6">
@@ -203,15 +203,15 @@ export function SettingsPage() {
               ) : null}
             </div>
             <p className="mt-1 text-xs leading-relaxed text-fg-subtle">{t('settings.domainDesc')}</p>
-            <form className="mt-4 flex flex-col gap-2 sm:flex-row" onSubmit={saveDomain}>
+            <form className="mt-4 flex flex-wrap items-center gap-2 sm:flex-nowrap" onSubmit={saveDomain}>
               <Input
                 value={domain}
                 onChange={(event) => setDomain(event.target.value)}
                 placeholder="example.com"
                 aria-label={t('settings.domainAria')}
-                className="font-mono"
+                className="min-w-[180px] flex-1 font-mono sm:min-w-0"
               />
-              <div className="flex gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 <Button
                   type="button"
                   variant="secondary"
@@ -352,7 +352,7 @@ export function SettingsPage() {
           </Card>
         </div>
 
-        <div className="space-y-4">
+        <div className="space-y-4 xl:sticky xl:top-6 xl:self-start">
           <Card className="p-5">
             <div className="text-[10px] uppercase tracking-[0.18em] text-fg-subtle">
               {t('settings.instanceHeading')}

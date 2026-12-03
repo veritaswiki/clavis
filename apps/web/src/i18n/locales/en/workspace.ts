@@ -104,7 +104,7 @@ export const WEB_WORKSPACE_EN = {
   'mail.noAliasesDesc':
     'Create an alias for a site, then use it to sign up. Incoming verification mail will appear here in real time.',
   'mail.createAliasBtn': 'Create an alias',
-  'mail.sandboxBadge': 'Sandboxed iframe',
+  'mail.sandboxBadge': 'Sandboxed preview',
   'mail.chooseAliasAria': 'Choose alias',
   'mail.copyAlias': 'Copy alias',
   'mail.inboxHeading': 'Inbox',
