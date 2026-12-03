@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_LOCALE,
   SUPPORTED_LOCALES,
@@ -25,6 +28,7 @@ describe('extension i18n catalogs and overlay rendering', () => {
   const originalChrome = (globalThis as { chrome?: unknown }).chrome;
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     if (originalChrome === undefined) {
       delete (globalThis as { chrome?: unknown }).chrome;
     } else {
@@ -64,6 +68,47 @@ describe('extension i18n catalogs and overlay rendering', () => {
       i18n: { getUILanguage: () => 'zh_CN' },
     };
     expect(resolveExtensionLocale('auto')).toBe('zh-CN');
+
+    // Falls back to navigator.languages via @clavis/shared getBrowserLocales when chrome.i18n is absent or unsupported
+    (globalThis as { chrome?: unknown }).chrome = {
+      i18n: { getUILanguage: () => 'fr-FR' },
+    };
+    vi.stubGlobal('navigator', { languages: ['de-DE', 'es-419'], language: 'de-DE' });
+    expect(resolveExtensionLocale('auto')).toBe('es');
+
+    delete (globalThis as { chrome?: unknown }).chrome;
+    vi.stubGlobal('navigator', { languages: ['ko-KR', 'en-US'], language: 'ko-KR' });
+    expect(resolveExtensionLocale('auto')).toBe('ko');
+  });
+
+  it('has zero orphan keys in apps/extension/src/i18n/en.ts (every key is referenced in src/**)', () => {
+    const srcRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
+    const catalogFileRe = /[\\/]i18n[\\/](?:en|es|ja|ko|zh-CN)\.ts$/;
+    const sourceFiles: string[] = [];
+
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir)) {
+        const full = join(dir, entry);
+        if (statSync(full).isDirectory()) {
+          walk(full);
+        } else if (/\.(ts|tsx)$/.test(full) && !catalogFileRe.test(full)) {
+          sourceFiles.push(full);
+        }
+      }
+    };
+
+    walk(srcRoot);
+    expect(sourceFiles.length).toBeGreaterThan(15);
+
+    const corpus = sourceFiles.map((file) => readFileSync(file, 'utf8')).join('\n');
+    const enKeys = Object.keys(EXT_CATALOGS[DEFAULT_LOCALE]) as ExtensionTranslationKey[];
+    const orphanKeys = enKeys.filter(
+      (key) =>
+        !corpus.includes(`'${key}'`) &&
+        !corpus.includes(`"${key}"`) &&
+        !corpus.includes(`\`${key}\``),
+    );
+    expect(orphanKeys).toEqual([]);
   });
 
   it('renders localized overlay markup cleanly across zh-CN, ja, ko, and es', () => {

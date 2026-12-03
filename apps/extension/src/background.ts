@@ -1,3 +1,4 @@
+import { resolveSafeNextPath } from '@clavis/shared';
 import {
   REALTIME_ALARM,
   REALTIME_KEEPALIVE_MINUTES,
@@ -26,7 +27,6 @@ import {
   isTrustedExtensionUiSender,
   requireExtensionUiSender,
   requireKeyCaptureOrigin,
-  resolveSafeConsolePath,
   shouldDeliverMailToTabUrl,
 } from './lib/sender-trust';
 import {
@@ -185,7 +185,7 @@ const messageHandlers: ExtensionRequestHandlerMap = {
 
   OPEN_CONSOLE: async (message) => {
     const config = await requireConfig();
-    const path = resolveSafeConsolePath(message.path);
+    const path = resolveSafeNextPath(message.path);
     await chrome.tabs.create({ url: `${config.apiBaseUrl}${path}` });
     return { opened: true };
   },

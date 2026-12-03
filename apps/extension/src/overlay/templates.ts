@@ -2,6 +2,8 @@ import {
   DEFAULT_LOCALE,
   escapeHtml,
   isSuspiciousSender,
+  renderSharedIconSvg,
+  stripUrlSchemeAndWww,
   type IdentityDTO,
   type Locale,
   type MagicLinkDTO,
@@ -9,7 +11,7 @@ import {
   type TrustLevel,
 } from '@clavis/shared';
 import { translateExt, trustLabelExt, type ExtensionTranslationKey } from '../i18n/index';
-import { shortHost, type DetectedFields } from '../lib/dom-utils';
+import type { DetectedFields } from '../lib/dom-utils';
 
 export type OverlayPhase = 'idle' | 'loading' | 'confirm' | 'ready' | 'waiting' | 'otp' | 'error';
 
@@ -42,13 +44,16 @@ export interface OverlayRenderContext {
   locale?: Locale;
 }
 
-function shieldIcon(): string {
-  return '<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M12 3 5 6v5.5c0 4.3 2.9 7.8 7 9.5 4.1-1.7 7-5.2 7-9.5V6l-7-3Z"/></svg>';
-}
+const SHIELD_ICON_SVG = renderSharedIconSvg('shieldOutline', {
+  size: 9,
+  strokeWidth: 2.4,
+  roundCaps: false,
+});
 
-function keyIcon(): string {
-  return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4"/><path d="M10.5 12.5 20 3m-4 0h4v4M15 8l2 2"/></svg>';
-}
+const KEY_ICON_SVG = renderSharedIconSvg('key', {
+  size: 13,
+  strokeWidth: 1.8,
+});
 
 function renderMonoTemplate(
   locale: Locale,
@@ -64,14 +69,14 @@ function renderMonoTemplate(
 export function renderTrustBadge(trust: TrustLevel, locale: Locale = DEFAULT_LOCALE): string {
   const tone =
     trust === 'verified' ? 'green' : trust === 'dkim_only' ? 'amber' : trust === 'unverified' ? 'red' : '';
-  return `<span class="badge ${tone}">${shieldIcon()} ${escapeHtml(trustLabelExt(locale, trust))}</span>`;
+  return `<span class="badge ${tone}">${SHIELD_ICON_SVG} ${escapeHtml(trustLabelExt(locale, trust))}</span>`;
 }
 
 export function renderOverlayHeaderMarkup(locale: Locale = DEFAULT_LOCALE): string {
   const t = (key: ExtensionTranslationKey) => escapeHtml(translateExt(locale, key));
   return `
     <div class="brand">
-      <span class="mark">${keyIcon()}</span>
+      <span class="mark">${KEY_ICON_SVG}</span>
       <span class="brand-name">Clavis</span>
       <span class="dot" title="${t('overlay.ready')}"></span>
     </div>
@@ -89,7 +94,7 @@ function renderPasswordActions(locale: Locale): string {
       <button class="secondary" data-action="use-credential">${t('overlay.useSavedPassword')}</button>
       <button class="secondary" data-action="generate-password">${t('overlay.generateAndSave')}</button>
     </div>
-    <div class="fine">${shieldIcon()} ${t('overlay.encryptedLocally')}</div>
+    <div class="fine">${SHIELD_ICON_SVG} ${t('overlay.encryptedLocally')}</div>
   `;
 }
 
@@ -108,7 +113,7 @@ function renderLinks(links: MagicLinkDTO[], locale: Locale): string {
         )
         .join('')}
     </div>
-    <div class="fine">${shieldIcon()} ${t('overlay.linksNeverAuto')}</div>
+    <div class="fine">${SHIELD_ICON_SVG} ${t('overlay.linksNeverAuto')}</div>
   `;
 }
 
@@ -116,7 +121,7 @@ export function renderOverlayBody(ctx: OverlayRenderContext): string {
   const { state, fields, copilotMode, copiedAction } = ctx;
   const locale: Locale = ctx.locale ?? DEFAULT_LOCALE;
   const t = (key: ExtensionTranslationKey) => escapeHtml(translateExt(locale, key));
-  const host = shortHost(ctx.hostname);
+  const host = stripUrlSchemeAndWww(ctx.hostname);
   const identity = state.identity;
   const suspicious = state.message
     ? isSuspiciousSender(state.message.trust, state.message.senderAlignment)
@@ -131,7 +136,7 @@ export function renderOverlayBody(ctx: OverlayRenderContext): string {
         <div class="title">${t('overlay.continueTitle')}</div>
         <div class="sub">${sub}</div>
         <button class="primary" data-action="continue">${t('overlay.continueButton')} <span aria-hidden="true">→</span></button>
-        <div class="fine">${shieldIcon()} ${t('overlay.onlyFillsOrigin')}</div>
+        <div class="fine">${SHIELD_ICON_SVG} ${t('overlay.onlyFillsOrigin')}</div>
       `;
     }
     if (fields.otp) {
@@ -142,7 +147,7 @@ export function renderOverlayBody(ctx: OverlayRenderContext): string {
         <div class="title">${t('overlay.otpIdleTitle')}</div>
         <div class="sub">${sub}</div>
         <button class="primary" data-action="latest">${t('overlay.findLatestCode')} <span aria-hidden="true">→</span></button>
-        <div class="fine">${shieldIcon()} ${t('overlay.userConfirmedOnly')}</div>
+        <div class="fine">${SHIELD_ICON_SVG} ${t('overlay.userConfirmedOnly')}</div>
       `;
     }
     return `
@@ -181,15 +186,15 @@ export function renderOverlayBody(ctx: OverlayRenderContext): string {
         <button class="copy ${aliasCopied ? 'copied' : ''}" data-action="copy-alias">${aliasCopied ? t('common.copied') : t('common.copy')}</button>
       </div>
       <div class="row" style="margin-top:8px">
-        <span class="badge green">${shieldIcon()} ${state.created ? t('overlay.newAlias') : t('overlay.exactOrigin')}</span>
-        <span class="badge">${escapeHtml(shortHost(identity.origin))}</span>
+        <span class="badge green">${SHIELD_ICON_SVG} ${state.created ? t('overlay.newAlias') : t('overlay.exactOrigin')}</span>
+        <span class="badge">${escapeHtml(stripUrlSchemeAndWww(identity.origin))}</span>
         <span class="badge amber"><span class="dots"><span></span><span></span><span></span></span> ${t('overlay.listening')}</span>
         ${copilotMode ? `<span class="badge">${t('overlay.copilotBadge')}</span>` : ''}
       </div>
       ${fields.secret && !copilotMode ? renderPasswordActions(locale) : ''}
       ${
         copilotMode
-          ? `<div class="fine">${shieldIcon()} ${t('overlay.copilotFine')}</div>`
+          ? `<div class="fine">${SHIELD_ICON_SVG} ${t('overlay.copilotFine')}</div>`
           : ''
       }
       ${state.note ? `<div class="info">${escapeHtml(state.note)}</div>` : ''}
@@ -219,7 +224,7 @@ export function renderOverlayBody(ctx: OverlayRenderContext): string {
     const otpCopied = copiedAction === 'copy-otp';
     return `
       <div class="title">${message.otp ? t('overlay.otpReceivedTitle') : t('overlay.mailReceivedTitle')}</div>
-      <div class="sub">${escapeHtml(message.from.name || message.from.address)} · ${escapeHtml(shortHost(message.from.address.split('@')[1] ?? ''))}</div>
+      <div class="sub">${escapeHtml(message.from.name || message.from.address)} · ${escapeHtml(stripUrlSchemeAndWww(message.from.address.split('@')[1] ?? ''))}</div>
       <div class="row" style="margin-top:8px">
         ${renderTrustBadge(message.trust, locale)}
         <span class="badge">SPF ${escapeHtml(auth.spf)}</span>

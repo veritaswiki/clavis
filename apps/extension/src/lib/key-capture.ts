@@ -2,30 +2,21 @@ import {
   detectApiKeyCandidates,
   escapeHtml,
   isAllowedKeyCaptureOrigin,
+  prefersReducedMotion,
   type AgentConnectionDTO,
   type CredentialOwnerMode,
   type DetectedApiKey,
-  type Locale,
-  type TranslationParams,
 } from '@clavis/shared';
-import {
-  resolveExtensionLocale,
-  translateExt,
-  type ExtensionTranslationKey,
-} from '../i18n/index';
 import { mountApprovalToastCard } from './approval-toast';
-import { prefersReducedMotion } from './dom-utils';
+import { createContentSession, type ContentSession } from './content-session';
 import { CAPTURE_CSS } from './key-capture-styles';
-import type {
-  ApprovalPush,
-  ApprovalResolvedPush,
-  StatusPush,
-} from './messages';
+import type { ApprovalPush } from './messages';
 import { sendSafe } from './messages-client';
 
 const CAPTURE_HOST_ID = 'clavis-key-capture-root';
 
 export class ClavisKeyCapture {
+  private readonly session: ContentSession;
   private host: HTMLDivElement | null = null;
   private cardEl: HTMLDivElement | null = null;
   private dismissedFingerprints = new Set<string>();
@@ -41,38 +32,35 @@ export class ClavisKeyCapture {
   private hideTimer: number | null = null;
   private autoHideTimer: number | null = null;
   private openFrame = 0;
-  private paired: boolean | null = null;
-  private locale: Locale = resolveExtensionLocale('auto');
 
-  private readonly t = (key: ExtensionTranslationKey, params?: TranslationParams): string =>
-    translateExt(this.locale, key, params);
+  constructor(session: ContentSession = createContentSession()) {
+    this.session = session;
+  }
 
   start(): void {
-    // 1. Always listen for real-time biometric approval pushes & resolutions from background
-    chrome.runtime.onMessage.addListener((message: unknown) => {
-      const msg = message as ApprovalPush | ApprovalResolvedPush | StatusPush | undefined;
-      if (msg?.type === 'CLAVIS_STATUS' && msg.status) {
-        this.paired = msg.status.paired;
-        if (msg.status.localePreference) {
-          this.locale = resolveExtensionLocale(msg.status.localePreference);
-        }
-        if (!this.paired && this.activeCandidate) this.hide();
-        else if (this.activeCandidate || this.activeApproval) this.render();
-        return;
+    // 1. Always listen for status/locale updates and real-time biometric approval pushes
+    this.session.subscribeStatus(({ status, localeChanged, source }) => {
+      if (status.paired === false && this.activeCandidate) {
+        this.hide();
+      } else if (
+        (this.activeCandidate || this.activeApproval) &&
+        (source === 'push' || localeChanged)
+      ) {
+        this.render();
       }
-      if (msg?.type === 'CLAVIS_APPROVAL' && msg.event) {
+    });
+
+    this.session.subscribePush((msg) => {
+      if (msg.type === 'CLAVIS_APPROVAL' && msg.event) {
         this.activeApproval = msg.event;
         this.activeCandidate = null;
-        void sendSafe({ type: 'GET_STATUS' }).then((res) => {
-          if (res.ok && res.data.localePreference) {
-            this.locale = resolveExtensionLocale(res.data.localePreference);
-          }
-          if (this.activeApproval) this.render();
-        });
+        if (!this.session.getStatus()?.localePreference) {
+          void this.session.loadStatus();
+        }
         this.render();
         return;
       }
-      if (msg?.type === 'CLAVIS_APPROVAL_RESOLVED' && msg.event) {
+      if (msg.type === 'CLAVIS_APPROVAL_RESOLVED' && msg.event) {
         if (this.activeApproval?.approvalId === msg.event.approvalId) {
           this.hide();
         }
@@ -104,13 +92,10 @@ export class ClavisKeyCapture {
   }
 
   private async ensurePaired(): Promise<boolean> {
-    if (this.paired !== null) return this.paired;
-    const res = await sendSafe({ type: 'GET_STATUS' });
-    this.paired = res.ok ? res.data.paired : false;
-    if (res.ok && res.data.localePreference) {
-      this.locale = resolveExtensionLocale(res.data.localePreference);
-    }
-    return this.paired;
+    const current = this.session.getStatus();
+    if (typeof current?.paired === 'boolean') return current.paired;
+    const loaded = await this.session.loadStatus();
+    return Boolean(loaded?.paired);
   }
 
   private async scanRevealedNodes(): Promise<void> {
@@ -250,7 +235,7 @@ export class ClavisKeyCapture {
     const card = this.ensureCard();
 
     if (this.activeApproval) {
-      mountApprovalToastCard(card, this.activeApproval, this.t, () => this.hide());
+      mountApprovalToastCard(card, this.activeApproval, this.session.t, () => this.hide());
       return;
     }
 
@@ -265,38 +250,38 @@ export class ClavisKeyCapture {
       )
       .join('');
 
-    card.setAttribute('aria-label', this.t('capture.ariaLabel'));
+    card.setAttribute('aria-label', this.session.t('capture.ariaLabel'));
     card.innerHTML = `
       <div class="head">
-        <span class="badge">${escapeHtml(this.t('capture.badge'))}</span>
-        <button class="close" data-action="close" aria-label="${escapeHtml(this.t('common.dismiss'))}">&times;</button>
+        <span class="badge">${escapeHtml(this.session.t('capture.badge'))}</span>
+        <button class="close" data-action="close" aria-label="${escapeHtml(this.session.t('common.dismiss'))}">&times;</button>
       </div>
-      <div class="title">${escapeHtml(this.t('capture.title', { provider: c.provider }))}</div>
+      <div class="title">${escapeHtml(this.session.t('capture.title', { provider: c.provider }))}</div>
       <p class="sub">
-        ${escapeHtml(this.t('capture.sub'))}
+        ${escapeHtml(this.session.t('capture.sub'))}
         <span class="fp">${escapeHtml(fp)}</span>
       </p>
 
       <div class="field">
-        <label>${escapeHtml(this.t('capture.label'))}</label>
+        <label>${escapeHtml(this.session.t('capture.label'))}</label>
         <input type="text" data-field="label" value="${escapeHtml(this.label)}" />
       </div>
 
       <div class="field">
-        <label>${escapeHtml(this.t('capture.ownership'))}</label>
+        <label>${escapeHtml(this.session.t('capture.ownership'))}</label>
         <div class="seg">
-          <button type="button" data-owner="shared" class="${this.ownerMode === 'shared' ? 'active' : ''}">${escapeHtml(this.t('capture.ownerShared'))}</button>
-          <button type="button" data-owner="human" class="${this.ownerMode === 'human' ? 'active' : ''}">${escapeHtml(this.t('capture.ownerHuman'))}</button>
-          <button type="button" data-owner="agent" class="${this.ownerMode === 'agent' ? 'active' : ''}">${escapeHtml(this.t('capture.ownerAgent'))}</button>
+          <button type="button" data-owner="shared" class="${this.ownerMode === 'shared' ? 'active' : ''}">${escapeHtml(this.session.t('capture.ownerShared'))}</button>
+          <button type="button" data-owner="human" class="${this.ownerMode === 'human' ? 'active' : ''}">${escapeHtml(this.session.t('capture.ownerHuman'))}</button>
+          <button type="button" data-owner="agent" class="${this.ownerMode === 'agent' ? 'active' : ''}">${escapeHtml(this.session.t('capture.ownerAgent'))}</button>
         </div>
       </div>
 
       ${
         this.ownerMode === 'agent'
           ? `<div class="field">
-              <label>${escapeHtml(this.t('capture.assignClient'))}</label>
+              <label>${escapeHtml(this.session.t('capture.assignClient'))}</label>
               <select data-field="agent">
-                <option value="">${escapeHtml(this.t('capture.anyAuthorizedAi'))}</option>
+                <option value="">${escapeHtml(this.session.t('capture.anyAuthorizedAi'))}</option>
                 ${agentOptions}
               </select>
             </div>`
@@ -305,9 +290,9 @@ export class ClavisKeyCapture {
 
       <div class="actions">
         <button class="btn btn-primary" data-action="save" ${this.saving ? 'disabled' : ''}>
-          ${escapeHtml(this.saving ? this.t('capture.encrypting') : this.t('capture.save'))}
+          ${escapeHtml(this.saving ? this.session.t('capture.encrypting') : this.session.t('capture.save'))}
         </button>
-        <button class="btn btn-secondary" data-action="close">${escapeHtml(this.t('common.dismiss'))}</button>
+        <button class="btn btn-secondary" data-action="close">${escapeHtml(this.session.t('common.dismiss'))}</button>
       </div>
 
       ${
@@ -375,7 +360,7 @@ export class ClavisKeyCapture {
     if (res.ok) {
       this.statusMsg = {
         ok: true,
-        text: this.t('capture.savedOk'),
+        text: this.session.t('capture.savedOk'),
       };
       this.render();
       if (this.autoHideTimer !== null) window.clearTimeout(this.autoHideTimer);

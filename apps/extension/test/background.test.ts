@@ -4,13 +4,13 @@ import {
   createVaultCheck,
   createVaultKdf,
   deriveVaultKey,
+  resolveSafeNextPath,
   type IdentityDTO,
   type MailSummaryDTO,
   type RealtimeEvent,
 } from '@clavis/shared';
 import { ExtensionApiError } from '../src/lib/api';
 import type { ExtensionRequest } from '../src/lib/messages';
-import { resolveSafeConsolePath } from '../src/lib/sender-trust';
 import {
   getConfig,
   getLatestMail,
@@ -558,10 +558,10 @@ describe('extension background security and UX hardening (P0-4)', () => {
       handleMessage({ type: 'PING' } as unknown as ExtensionRequest, popupSender),
     ).rejects.toThrow('Unknown extension request');
 
-    expect(resolveSafeConsolePath('/gateway?tab=approvals#top')).toBe('/gateway?tab=approvals#top');
-    expect(resolveSafeConsolePath('//evil.example/steal')).toBe('/');
-    expect(resolveSafeConsolePath('/\\evil.example/steal')).toBe('/');
-    expect(resolveSafeConsolePath('/mail\r\nLocation: https://evil.example')).toBe('/');
+    expect(resolveSafeNextPath('/gateway?tab=approvals#top')).toBe('/gateway?tab=approvals#top');
+    expect(resolveSafeNextPath('//evil.example/steal')).toBe('/');
+    expect(resolveSafeNextPath('/\\evil.example/steal')).toBe('/');
+    expect(resolveSafeNextPath('/mail\r\nLocation: https://evil.example')).toBe('/');
 
     await handleMessage({ type: 'OPEN_CONSOLE', path: '/\\evil.example' }, popupSender);
     expect(mock.tabsCreate).toHaveBeenLastCalledWith({ url: `${TEST_CONFIG.apiBaseUrl}/` });

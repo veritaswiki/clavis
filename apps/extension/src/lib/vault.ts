@@ -2,6 +2,7 @@ import {
   DEFAULT_VAULT_AUTO_LOCK_MINUTES,
   base64ToBytes,
   bytesToBase64,
+  createKeyedAsyncQueue,
   decryptVaultItemWithFallback,
   exportVaultKey,
   generatePassword,
@@ -106,7 +107,7 @@ export async function touchVault(): Promise<void> {
   }
 }
 
-const syncQueues = new Map<string, Promise<VaultItemDTO[]>>();
+const enqueueVaultSync = createKeyedAsyncQueue<string>();
 
 /**
  * Serialized per-identity delta catch-up (F6):
@@ -114,38 +115,27 @@ const syncQueues = new Map<string, Promise<VaultItemDTO[]>>();
  * - Overlapping sync calls are queued per identity so stale responses can never overwrite
  *   newer cursor/cache state.
  */
-export async function syncVaultDelta(
+export function syncVaultDelta(
   config: ClavisConfig,
   identityId: string,
 ): Promise<VaultItemDTO[]> {
-  const previous = syncQueues.get(identityId) ?? Promise.resolve([]);
-  const next = previous
-    .catch(() => [] as VaultItemDTO[])
-    .then(async () => {
-      const existing = await getVaultCache(identityId);
-      const since = existing?.revision ?? 0;
-      try {
-        const delta = await extensionApi.vaultDelta(config, identityId, since);
-        const merged = reconcileVaultDelta(existing?.items ?? [], since, delta, (item) => item);
-        await setVaultCache(identityId, {
-          revision: merged.revision,
-          items: merged.items,
-          updatedAt: Date.now(),
-        });
-        return merged.items;
-      } catch (error) {
-        if (existing) return existing.items;
-        throw error;
-      }
-    });
-  syncQueues.set(identityId, next);
-  try {
-    return await next;
-  } finally {
-    if (syncQueues.get(identityId) === next) {
-      syncQueues.delete(identityId);
+  return enqueueVaultSync(identityId, async () => {
+    const existing = await getVaultCache(identityId);
+    const since = existing?.revision ?? 0;
+    try {
+      const delta = await extensionApi.vaultDelta(config, identityId, since);
+      const merged = reconcileVaultDelta(existing?.items ?? [], since, delta, (item) => item);
+      await setVaultCache(identityId, {
+        revision: merged.revision,
+        items: merged.items,
+        updatedAt: Date.now(),
+      });
+      return merged.items;
+    } catch (error) {
+      if (existing) return existing.items;
+      throw error;
     }
-  }
+  });
 }
 
 export async function syncAllCachedVaults(config: ClavisConfig): Promise<void> {

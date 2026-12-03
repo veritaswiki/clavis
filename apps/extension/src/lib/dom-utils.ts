@@ -5,14 +5,6 @@ export interface DetectedFields {
   anchor: HTMLInputElement | null;
 }
 
-export function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
-}
-
 export function isVisible(element: Element): boolean {
   if (!(element instanceof HTMLElement)) return false;
   if (element.hidden || element.getAttribute('aria-hidden') === 'true') return false;
@@ -62,23 +54,4 @@ export function fillInput(input: HTMLInputElement, value: string): void {
   input.dispatchEvent(new Event('input', { bubbles: true }));
   input.dispatchEvent(new Event('change', { bubbles: true }));
   input.blur();
-}
-
-export async function copyToClipboard(value: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(value);
-  } catch {
-    const textarea = document.createElement('textarea');
-    textarea.value = value;
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.documentElement.appendChild(textarea);
-    textarea.select();
-    document.execCommand('copy');
-    textarea.remove();
-  }
-}
-
-export function shortHost(value: string): string {
-  return value.replace(/^https?:\/\//, '').replace(/^www\./, '');
 }

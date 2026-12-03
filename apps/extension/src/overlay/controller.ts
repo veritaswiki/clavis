@@ -1,12 +1,7 @@
-import type { Locale, MailSummaryDTO } from '@clavis/shared';
-import { resolveExtensionLocale, translateExt, type ExtensionTranslationKey } from '../i18n/index';
-import {
-  findFields,
-  prefersReducedMotion,
-  type DetectedFields,
-} from '../lib/dom-utils';
-import type { ExtensionStatus } from '../lib/messages';
-import { send } from '../lib/messages-client';
+import { prefersReducedMotion, type Locale, type MailSummaryDTO } from '@clavis/shared';
+import type { ExtensionTranslationKey } from '../i18n/index';
+import { createContentSession, type ContentSession } from '../lib/content-session';
+import { findFields, type DetectedFields } from '../lib/dom-utils';
 import { createOverlayFieldActions, type OverlayFieldActions } from './field-actions';
 import {
   attachOverlayDrag,
@@ -33,11 +28,11 @@ export class ClavisOverlay {
   private readonly cardEl: HTMLDivElement;
   private readonly headEl: HTMLDivElement;
   private readonly bodyEl: HTMLDivElement;
+  private readonly session: ContentSession;
   private readonly actions: OverlayFieldActions;
   private fields: DetectedFields;
   private state: OverlayState = { ...INITIAL_OVERLAY_STATE };
   private lastRenderedPhase: OverlayPhase | null = null;
-  private locale: Locale = resolveExtensionLocale('auto');
   private renderedHeaderLocale: Locale | null = null;
   private copilotMode = false;
   private collapsed = false;
@@ -55,7 +50,8 @@ export class ClavisOverlay {
   private waitTimer: number | undefined;
   private observer: MutationObserver | null = null;
 
-  constructor() {
+  constructor(session: ContentSession = createContentSession()) {
+    this.session = session;
     this.host = document.createElement('div');
     this.host.id = OVERLAY_HOST_ID;
     this.host.style.cssText = [
@@ -162,81 +158,69 @@ export class ClavisOverlay {
     });
     this.observer.observe(document.documentElement, { childList: true, subtree: true });
 
-    chrome.runtime.onMessage.addListener((message: unknown) => {
-      if (!message || typeof message !== 'object') return;
-      const typed = message as { type?: string; event?: unknown; status?: unknown };
-      if (typed.type === 'CLAVIS_MAIL') {
-        const event = typed.event as {
-          type?: string;
-          identityId?: string;
-          message?: MailSummaryDTO;
-        };
-        if (
-          event?.type === 'mail.received' &&
-          event.identityId === this.state.identity?.id &&
-          event.message
-        ) {
-          this.actions.applyIncomingMail(event.message);
-        }
+    this.session.subscribePush((message) => {
+      if (message.type !== 'CLAVIS_MAIL') return;
+      const event = message.event as {
+        type?: string;
+        identityId?: string;
+        message?: MailSummaryDTO;
+      };
+      if (
+        event?.type === 'mail.received' &&
+        event.identityId === this.state.identity?.id &&
+        event.message
+      ) {
+        this.actions.applyIncomingMail(event.message);
       }
-      if (typed.type === 'CLAVIS_STATUS') {
-        const status = typed.status as Partial<ExtensionStatus> | undefined;
-        let localeChanged = false;
-        if (status?.localePreference) {
-          const nextLocale = resolveExtensionLocale(status.localePreference);
-          if (nextLocale !== this.locale) {
-            this.locale = nextLocale;
-            localeChanged = true;
-          }
-        }
-        if (typeof status?.copilotMode === 'boolean') {
-          this.copilotMode = status.copilotMode;
-          if (this.copilotMode && !this.hasNonPasswordAnchor()) {
-            this.host.style.display = 'none';
-          } else if (this.host.style.display !== 'none') {
-            this.render();
-          }
-        } else if (localeChanged && this.host.style.display !== 'none') {
+    });
+
+    this.session.subscribeStatus(({ status, localeChanged, source }) => {
+      if (this.suppressed || source !== 'push') return;
+      if (typeof status.copilotMode === 'boolean') {
+        this.copilotMode = status.copilotMode;
+        if (this.copilotMode && !this.hasNonPasswordAnchor()) {
+          this.host.style.display = 'none';
+        } else if (this.host.style.display !== 'none') {
           this.render();
         }
-        if (
-          status &&
-          status.vaultUnlocked === false &&
-          !this.copilotMode &&
-          this.state.phase === 'ready'
-        ) {
-          this.state.note = this.t('overlay.noteVaultLocked');
-          this.render();
-        }
+      } else if (localeChanged && this.host.style.display !== 'none') {
+        this.render();
+      }
+      if (
+        status.vaultUnlocked === false &&
+        !this.copilotMode &&
+        this.state.phase === 'ready'
+      ) {
+        this.state.note = this.t('overlay.noteVaultLocked');
+        this.render();
       }
     });
   }
 
   private t(key: ExtensionTranslationKey): string {
-    return translateExt(this.locale, key);
+    return this.session.t(key);
   }
 
   start(): void {
     document.documentElement.appendChild(this.host);
-    void send({ type: 'GET_STATUS' })
-      .then((status) => {
-        this.copilotMode = Boolean(status.copilotMode);
-        if (status.localePreference) this.locale = resolveExtensionLocale(status.localePreference);
-        if (status.apiBaseUrl && status.apiBaseUrl === window.location.origin) {
-          this.suppressed = true;
-          this.host.style.display = 'none';
-          this.observer?.disconnect();
-          return;
-        }
-        if (this.shouldShowForFields(this.fields)) {
-          this.show();
-        } else {
-          this.host.style.display = 'none';
-        }
-      })
-      .catch(() => {
+    void this.session.loadStatus().then((status) => {
+      if (!status) {
         if (this.fields.anchor) this.show();
-      });
+        return;
+      }
+      this.copilotMode = Boolean(status.copilotMode);
+      if (status.apiBaseUrl && status.apiBaseUrl === window.location.origin) {
+        this.suppressed = true;
+        this.host.style.display = 'none';
+        this.observer?.disconnect();
+        return;
+      }
+      if (this.shouldShowForFields(this.fields)) {
+        this.show();
+      } else {
+        this.host.style.display = 'none';
+      }
+    });
   }
 
   private hasNonPasswordAnchor(fields: DetectedFields = this.fields): boolean {
@@ -396,7 +380,7 @@ export class ClavisOverlay {
       hostname: window.location.hostname,
       copilotMode: this.copilotMode,
       copiedAction: this.copiedAction,
-      locale: this.locale,
+      locale: this.session.getLocale(),
     });
 
     // Preserve active focus inside the card body across state updates without recreating the card shell.
@@ -424,11 +408,12 @@ export class ClavisOverlay {
   }
 
   private renderHeader(): void {
+    const locale = this.session.getLocale();
     this.cardEl.dataset.collapsed = this.collapsed ? 'true' : 'false';
     const existingToggle = this.headEl.querySelector('[data-action="toggle-collapse"]');
-    if (!existingToggle || this.renderedHeaderLocale !== this.locale) {
-      this.headEl.innerHTML = renderOverlayHeaderMarkup(this.locale);
-      this.renderedHeaderLocale = this.locale;
+    if (!existingToggle || this.renderedHeaderLocale !== locale) {
+      this.headEl.innerHTML = renderOverlayHeaderMarkup(locale);
+      this.renderedHeaderLocale = locale;
     }
     const toggle = this.headEl.querySelector('[data-action="toggle-collapse"]');
     if (toggle) {

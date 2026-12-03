@@ -1,14 +1,42 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import type { IdentityDTO, MailSummaryDTO } from '@clavis/shared';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  ICON_VIEWBOX,
+  SHARED_ICON_PATHS,
+  renderSharedIconSvg,
+  type IdentityDTO,
+  type MailSummaryDTO,
+} from '@clavis/shared';
+import {
+  CheckIcon,
+  ChromeIcon,
+  CopyIcon,
+  ExternalIcon,
+  GlobeIcon,
+  KeyIcon,
+  LockIcon,
+  RefreshIcon,
+  SettingsIcon,
+  ShieldIcon,
+  UnlockIcon,
+  VaultIcon,
+} from '../src/components/Icons';
 import { normalizeApiBase } from '../src/lib/api';
 import { renderApprovalToastMarkup } from '../src/lib/approval-toast';
+import { createContentSession } from '../src/lib/content-session';
 import { CAPTURE_CSS } from '../src/lib/key-capture-styles';
 import type { ExtensionRequest, ExtensionStatus, OpenTabResult } from '../src/lib/messages';
 import { errorCode, send, sendSafe } from '../src/lib/messages-client';
 import { SHADOW_TOKENS_CSS } from '../src/lib/shadow-tokens';
 import { detectDeviceLabel } from '../src/lib/use-extension-session';
 import { computeOverlayPosition } from '../src/overlay/position';
-import { INITIAL_OVERLAY_STATE, renderOverlayBody } from '../src/overlay/templates';
+import {
+  INITIAL_OVERLAY_STATE,
+  renderOverlayBody,
+  renderOverlayHeaderMarkup,
+  renderTrustBadge,
+} from '../src/overlay/templates';
 
 describe('extension core modules', () => {
   const originalChrome = (globalThis as { chrome?: unknown }).chrome;
@@ -308,5 +336,142 @@ describe('extension core modules', () => {
       top: 12,
       clampedUserPosition: { left: 444, top: 12 },
     });
+  });
+
+  it('renders all 12 React icons and overlay template SVGs from canonical @clavis/shared geometry', () => {
+    const iconPairs = [
+      [KeyIcon, SHARED_ICON_PATHS.key],
+      [LockIcon, SHARED_ICON_PATHS.lock],
+      [UnlockIcon, SHARED_ICON_PATHS.unlock],
+      [ShieldIcon, SHARED_ICON_PATHS.shield],
+      [ChromeIcon, SHARED_ICON_PATHS.chrome],
+      [CopyIcon, SHARED_ICON_PATHS.copy],
+      [CheckIcon, SHARED_ICON_PATHS.check],
+      [ExternalIcon, SHARED_ICON_PATHS.arrowUpRight],
+      [RefreshIcon, SHARED_ICON_PATHS.refresh],
+      [SettingsIcon, SHARED_ICON_PATHS.settings],
+      [GlobeIcon, SHARED_ICON_PATHS.globe],
+      [VaultIcon, SHARED_ICON_PATHS.vault],
+    ] as const;
+
+    for (const [Component, defs] of iconPairs) {
+      const html = renderToStaticMarkup(createElement(Component, { width: 16, height: 16 }));
+      expect(html).toContain(`viewBox="${ICON_VIEWBOX}"`);
+      expect(html).toContain('aria-hidden="true"');
+      for (const def of defs) {
+        if (def.tag === 'path') {
+          expect(html).toContain(`d="${def.d}"`);
+        } else if (def.tag === 'circle') {
+          expect(html).toContain(`cx="${def.cx}"`);
+        } else {
+          expect(html).toContain(`width="${def.width}"`);
+        }
+      }
+    }
+
+    const header = renderOverlayHeaderMarkup('en');
+    expect(header).toContain(renderSharedIconSvg('key', { size: 13, strokeWidth: 1.8 }));
+
+    const badge = renderTrustBadge('verified', 'en');
+    expect(badge).toContain(
+      renderSharedIconSvg('shieldOutline', { size: 9, strokeWidth: 2.4, roundCaps: false }),
+    );
+  });
+
+  it('deduplicates content-script GET_STATUS, live-syncs CLAVIS_STATUS pushes, and preserves newer pushes over in-flight bootstrap', async () => {
+    const runtimeListeners = new Set<(message: unknown) => void>();
+    let resolveInitialStatus!: (value: unknown) => void;
+    let sendCount = 0;
+
+    const baseStatus: ExtensionStatus = {
+      paired: true,
+      ownerEmail: 'owner@example.com',
+      apiBaseUrl: 'https://clavis.example',
+      label: 'Chrome on Linux',
+      vaultUnlocked: true,
+      copilotMode: false,
+      localePreference: 'ja',
+      realtimeConnected: true,
+      lastError: null,
+    };
+
+    (globalThis as { chrome?: unknown }).chrome = {
+      runtime: {
+        sendMessage: vi.fn((req: ExtensionRequest) => {
+          sendCount += 1;
+          if (req.type === 'GET_STATUS') {
+            return new Promise((resolve) => {
+              resolveInitialStatus = resolve;
+            });
+          }
+          return Promise.resolve({ ok: true, data: {} });
+        }),
+        onMessage: {
+          addListener: vi.fn((fn: (message: unknown) => void) => {
+            runtimeListeners.add(fn);
+          }),
+          removeListener: vi.fn((fn: (message: unknown) => void) => {
+            runtimeListeners.delete(fn);
+          }),
+        },
+      },
+    };
+
+    const session = createContentSession();
+    const statusUpdates: Array<{ source: string; locale: string; localeChanged: boolean }> = [];
+    const pushedTypes: string[] = [];
+
+    const unsubStatus = session.subscribeStatus((u) => {
+      statusUpdates.push({ source: u.source, locale: u.locale, localeChanged: u.localeChanged });
+    });
+    const unsubPush = session.subscribePush((msg) => {
+      pushedTypes.push(msg.type);
+    });
+    expect(runtimeListeners.size).toBe(1);
+
+    // Concurrent loadStatus calls collapse into a single GET_STATUS IPC.
+    const p1 = session.loadStatus();
+    const p2 = session.loadStatus();
+    expect(sendCount).toBe(1);
+
+    // A newer CLAVIS_STATUS push arrives while GET_STATUS is still in flight.
+    for (const listener of runtimeListeners) {
+      listener({
+        type: 'CLAVIS_STATUS',
+        status: { ...baseStatus, copilotMode: true, localePreference: 'ko' },
+      });
+    }
+    expect(session.getLocale()).toBe('ko');
+
+    // Now the older GET_STATUS resolves; newer push fields must not be clobbered.
+    resolveInitialStatus({ ok: true, data: baseStatus });
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1?.copilotMode).toBe(true);
+    expect(r2?.localePreference).toBe('ko');
+    expect(session.getLocale()).toBe('ko');
+    expect(session.t('overlay.ready')).toBe('준비됨');
+
+    // Subsequent loadStatus hits cache with zero extra IPC.
+    const cached = await session.loadStatus();
+    expect(cached?.paired).toBe(true);
+    expect(sendCount).toBe(1);
+
+    // Non-status pushes are forwarded and unrelated messages are ignored cleanly.
+    for (const listener of runtimeListeners) {
+      listener({ type: 'UNRELATED_MSG' });
+      listener({
+        type: 'CLAVIS_APPROVAL_RESOLVED',
+        event: { type: 'gateway.approval_resolved', approvalId: 'apr-1', status: 'approved' },
+      });
+    }
+    expect(pushedTypes).toEqual(['CLAVIS_STATUS', 'CLAVIS_APPROVAL_RESOLVED']);
+    expect(statusUpdates[0]).toEqual({ source: 'push', locale: 'ko', localeChanged: true });
+
+    // Unsubscribing all listeners detaches the single runtime listener.
+    unsubStatus();
+    expect(runtimeListeners.size).toBe(1);
+    unsubPush();
+    expect(runtimeListeners.size).toBe(0);
+    session.dispose();
   });
 });

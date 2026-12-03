@@ -1,6 +1,7 @@
 import {
-  createTranslator,
+  getBrowserLocales,
   resolveLocale,
+  translateCatalog,
   type Locale,
   type LocalePreference,
   type TranslationParams,
@@ -22,25 +23,12 @@ export const EXT_CATALOGS: Readonly<Record<Locale, Readonly<Record<ExtensionTran
   es: EXT_ES,
 };
 
-export function detectExtensionBrowserLocales(): string[] {
-  const candidates: string[] = [];
-  if (typeof chrome !== 'undefined' && typeof chrome.i18n?.getUILanguage === 'function') {
-    const uiLang = chrome.i18n.getUILanguage();
-    if (uiLang) candidates.push(uiLang);
-  }
-  if (typeof navigator !== 'undefined') {
-    if (Array.isArray(navigator.languages)) {
-      candidates.push(...navigator.languages);
-    }
-    if (navigator.language) {
-      candidates.push(navigator.language);
-    }
-  }
-  return candidates;
-}
-
 export function resolveExtensionLocale(preference: LocalePreference = 'auto'): Locale {
-  return resolveLocale(preference, detectExtensionBrowserLocales());
+  const uiLanguage =
+    typeof chrome !== 'undefined' && typeof chrome.i18n?.getUILanguage === 'function'
+      ? chrome.i18n.getUILanguage()
+      : undefined;
+  return resolveLocale(preference, getBrowserLocales([uiLanguage]));
 }
 
 export function translateExt(
@@ -48,7 +36,7 @@ export function translateExt(
   key: ExtensionTranslationKey,
   params?: TranslationParams,
 ): string {
-  return createTranslator(EXT_CATALOGS, locale)(key, params);
+  return translateCatalog(EXT_CATALOGS, locale, key, params);
 }
 
 export function trustLabelExt(locale: Locale, trust: TrustLevel): string {

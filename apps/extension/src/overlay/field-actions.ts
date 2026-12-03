@@ -1,10 +1,11 @@
 import {
+  copyToClipboard,
   decideAutofill,
   type IdentityDTO,
   type MailSummaryDTO,
 } from '@clavis/shared';
 import type { ExtensionTranslationKey } from '../i18n/index';
-import { copyToClipboard, fillInput, type DetectedFields } from '../lib/dom-utils';
+import { fillInput, type DetectedFields } from '../lib/dom-utils';
 import { errorCode, errorMessage, send } from '../lib/messages-client';
 import { INITIAL_OVERLAY_STATE, type OverlayState } from './templates';
 

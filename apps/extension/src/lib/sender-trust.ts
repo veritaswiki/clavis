@@ -3,7 +3,6 @@ import { ExtensionApiError } from './api';
 import type { IdentityMailTarget } from './storage';
 
 const HTTP_URL_RE = /^https?:\/\//i;
-const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 
 export function isHttpUrl(rawUrl: string): boolean {
   return HTTP_URL_RE.test(rawUrl);
@@ -79,19 +78,6 @@ export function requireKeyCaptureOrigin(
       'origin_not_allowed',
       'API key capture is only allowed from trusted HTTPS developer portals',
     );
-  }
-}
-
-export function resolveSafeConsolePath(rawPath?: string): string {
-  if (!rawPath || !rawPath.startsWith('/')) return '/';
-  if (rawPath.startsWith('//') || rawPath.startsWith('/\\')) return '/';
-  if (CONTROL_CHAR_RE.test(rawPath)) return '/';
-  try {
-    const parsed = new URL(rawPath, 'https://clavis.invalid');
-    if (parsed.origin !== 'https://clavis.invalid') return '/';
-    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-  } catch {
-    return '/';
   }
 }
 
