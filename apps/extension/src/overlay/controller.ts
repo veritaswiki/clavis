@@ -1,19 +1,13 @@
-import {
-  decideAutofill,
-  type IdentityDTO,
-  type Locale,
-  type MailSummaryDTO,
-} from '@clavis/shared';
+import type { Locale, MailSummaryDTO } from '@clavis/shared';
 import { resolveExtensionLocale, translateExt, type ExtensionTranslationKey } from '../i18n/index';
 import {
-  copyToClipboard,
-  fillInput,
   findFields,
   prefersReducedMotion,
   type DetectedFields,
 } from '../lib/dom-utils';
-import type { ContinueResult, CredentialResult, ExtensionStatus } from '../lib/messages';
-import { errorCode, errorMessage, send } from '../lib/messages-client';
+import type { ExtensionStatus } from '../lib/messages';
+import { send } from '../lib/messages-client';
+import { createOverlayFieldActions, type OverlayFieldActions } from './field-actions';
 import {
   attachOverlayDrag,
   collectProtectedRects,
@@ -39,6 +33,7 @@ export class ClavisOverlay {
   private readonly cardEl: HTMLDivElement;
   private readonly headEl: HTMLDivElement;
   private readonly bodyEl: HTMLDivElement;
+  private readonly actions: OverlayFieldActions;
   private fields: DetectedFields;
   private state: OverlayState = { ...INITIAL_OVERLAY_STATE };
   private lastRenderedPhase: OverlayPhase | null = null;
@@ -92,6 +87,31 @@ export class ClavisOverlay {
     this.renderHeader();
     this.fields = findFields();
 
+    this.actions = createOverlayFieldActions({
+      getState: () => this.state,
+      setState: (next) => {
+        this.state = next;
+      },
+      getFields: () => this.fields,
+      getOrigin: () => window.location.origin,
+      t: (key) => this.t(key),
+      render: () => this.render(),
+      show: () => this.show(),
+      dismiss: () => this.dismiss(),
+      toggleCollapse: () => this.toggleCollapse(),
+      flashCopied: (actionKey) => this.flashCopied(actionKey),
+      scheduleWaitReminder: (callback, delayMs) => {
+        if (this.waitTimer) window.clearTimeout(this.waitTimer);
+        this.waitTimer = window.setTimeout(callback, delayMs);
+      },
+      clearWaitReminder: () => {
+        if (this.waitTimer) {
+          window.clearTimeout(this.waitTimer);
+          this.waitTimer = undefined;
+        }
+      },
+    });
+
     this.shadow.addEventListener('click', (event) => {
       if (!event.isTrusted) return;
       const target = (event.target as Element | null)?.closest('[data-action]');
@@ -100,7 +120,7 @@ export class ClavisOverlay {
       event.stopPropagation();
       const action = target.getAttribute('data-action');
       const url = target.getAttribute('data-url');
-      if (action) void this.onAction(action, url);
+      if (action) void this.actions.handleAction(action, url);
     });
 
     this.shadow.addEventListener('keydown', (event: Event) => {
@@ -156,7 +176,7 @@ export class ClavisOverlay {
           event.identityId === this.state.identity?.id &&
           event.message
         ) {
-          this.handleMail(event.message);
+          this.actions.applyIncomingMail(event.message);
         }
       }
       if (typed.type === 'CLAVIS_STATUS') {
@@ -198,7 +218,7 @@ export class ClavisOverlay {
 
   start(): void {
     document.documentElement.appendChild(this.host);
-    void send<ExtensionStatus>({ type: 'GET_STATUS' })
+    void send({ type: 'GET_STATUS' })
       .then((status) => {
         this.copilotMode = Boolean(status.copilotMode);
         if (status.localePreference) this.locale = resolveExtensionLocale(status.localePreference);
@@ -241,10 +261,24 @@ export class ClavisOverlay {
     this.show();
   };
 
+  private toggleCollapse(): void {
+    this.collapsed = !this.collapsed;
+    this.autoCollapsed = false;
+    this.userExpanded = !this.collapsed;
+    this.renderHeader();
+    this.schedulePosition();
+  }
+
   private show(): void {
     this.dismissed = false;
-    if (this.closeTimer) { window.clearTimeout(this.closeTimer); this.closeTimer = undefined; }
-    if (this.openFrame) { window.cancelAnimationFrame(this.openFrame); this.openFrame = 0; }
+    if (this.closeTimer) {
+      window.clearTimeout(this.closeTimer);
+      this.closeTimer = undefined;
+    }
+    if (this.openFrame) {
+      window.cancelAnimationFrame(this.openFrame);
+      this.openFrame = 0;
+    }
     const wasHidden = this.host.style.display === 'none';
     this.host.style.display = 'block';
     this.render();
@@ -261,13 +295,19 @@ export class ClavisOverlay {
 
   private dismiss(): void {
     this.dismissed = true;
-    if (this.openFrame) { window.cancelAnimationFrame(this.openFrame); this.openFrame = 0; }
+    if (this.openFrame) {
+      window.cancelAnimationFrame(this.openFrame);
+      this.openFrame = 0;
+    }
     if (this.copiedTimer) {
       window.clearTimeout(this.copiedTimer);
       this.copiedTimer = undefined;
       this.copiedAction = null;
     }
-    if (this.closeTimer) { window.clearTimeout(this.closeTimer); this.closeTimer = undefined; }
+    if (this.closeTimer) {
+      window.clearTimeout(this.closeTimer);
+      this.closeTimer = undefined;
+    }
     if (prefersReducedMotion() || this.host.style.display === 'none') {
       this.cardEl.dataset.state = 'hidden';
       this.host.style.display = 'none';
@@ -347,249 +387,6 @@ export class ClavisOverlay {
       this.copiedTimer = undefined;
       this.render();
     }, 1500);
-  }
-
-  private async onAction(action: string, url: string | null): Promise<void> {
-    switch (action) {
-      case 'close':
-        this.dismiss();
-        return;
-      case 'toggle-collapse':
-        this.collapsed = !this.collapsed;
-        this.autoCollapsed = false;
-        this.userExpanded = !this.collapsed;
-        this.renderHeader();
-        this.schedulePosition();
-        return;
-      case 'open-console':
-        await send({ type: 'OPEN_CONSOLE', path: '/mail' }).catch(() => undefined);
-        return;
-      case 'retry':
-        this.state = { ...INITIAL_OVERLAY_STATE };
-        this.show();
-        return;
-      case 'continue':
-        await this.continueFlow();
-        return;
-      case 'confirm':
-        if (this.state.identity) {
-          this.fillEmail(this.state.identity.alias);
-          this.state.phase = 'ready';
-          this.state.reason = null;
-          this.state.note = this.t('overlay.noteAliasConfirmed');
-          this.render();
-          await this.watch(this.state.identity, true);
-        }
-        return;
-      case 'copy-alias':
-        if (this.state.identity) {
-          await copyToClipboard(this.state.identity.alias);
-          this.flashCopied('copy-alias');
-        }
-        return;
-      case 'use-credential':
-        await this.runVaultPasswordAction('fill');
-        return;
-      case 'generate-password':
-        await this.runVaultPasswordAction('generate');
-        return;
-      case 'fill-otp':
-        this.fillOtp();
-        return;
-      case 'copy-otp':
-        if (this.state.message?.otp) {
-          await copyToClipboard(this.state.message.otp.code);
-          this.flashCopied('copy-otp');
-        }
-        return;
-      case 'open-link':
-        if (url) {
-          await send({ type: 'OPEN_URL', url }).catch((error) => {
-            this.state.note = errorMessage(error, this.t('overlay.noteCouldNotOpenLink'));
-            this.render();
-          });
-        }
-        return;
-      case 'latest':
-        await this.latestFlow();
-    }
-  }
-
-  private async continueFlow(): Promise<void> {
-    this.state.phase = 'loading';
-    this.state.reason = null;
-    this.state.note = null;
-    this.render();
-    try {
-      const result = await send<ContinueResult>({
-        type: 'CONTINUE',
-        origin: window.location.origin,
-      });
-      const decision = decideAutofill({
-        match: result.match,
-        identity: { origin: result.identity.origin, status: result.identity.status },
-        pageOrigin: window.location.origin,
-      });
-      this.state.identity = result.identity;
-      this.state.match = result.match;
-      this.state.created = result.created;
-
-      if (decision.action === 'confirm') {
-        this.state.phase = 'confirm';
-        this.state.reason = decision.reason;
-        this.render();
-        return;
-      }
-      if (decision.action !== 'fill') {
-        this.state.phase = 'error';
-        this.state.reason = decision.reason;
-        this.render();
-        return;
-      }
-      this.fillEmail(result.identity.alias);
-      this.state.phase = 'ready';
-      this.state.note = result.created ? this.t('overlay.noteNewAliasCreated') : null;
-      this.render();
-      await this.watch(result.identity, true);
-    } catch (error) {
-      this.state.phase = 'error';
-      this.state.reason = errorMessage(error, this.t('common.genericError'));
-      this.render();
-    }
-  }
-
-  private async latestFlow(): Promise<void> {
-    this.state.phase = 'loading';
-    this.render();
-    try {
-      const lookup = await send<{ match: string; identity: IdentityDTO | null }>({
-        type: 'LOOKUP',
-        origin: window.location.origin,
-      });
-      if (!lookup.identity || lookup.match !== 'exact') {
-        this.state.phase = 'error';
-        this.state.reason = this.t('overlay.noteNoExactAlias');
-        this.render();
-        return;
-      }
-      this.state.identity = lookup.identity;
-      this.state.match = 'exact';
-      const result = await send<{ latest: MailSummaryDTO | null }>({
-        type: 'GET_LATEST_OTP',
-        identityId: lookup.identity.id,
-      });
-      if (result.latest) this.handleMail(result.latest);
-      else {
-        this.state.phase = 'waiting';
-        this.state.note = this.t('overlay.noteNoMailYet');
-        this.render();
-      }
-    } catch (error) {
-      this.state.phase = 'error';
-      this.state.reason = errorMessage(error, this.t('common.genericError'));
-      this.render();
-    }
-  }
-
-  private async watch(identity: IdentityDTO, keepReady = false): Promise<void> {
-    if (!keepReady) {
-      this.state.phase = 'waiting';
-      this.render();
-    }
-    if (this.waitTimer) window.clearTimeout(this.waitTimer);
-    this.waitTimer = window.setTimeout(() => {
-      if (this.state.phase === 'waiting') {
-        this.state.note = this.t('overlay.noteStillWaiting');
-        this.render();
-      }
-    }, 180_000);
-    try {
-      const result = await send<{ latest: MailSummaryDTO | null }>({
-        type: 'WATCH_IDENTITY',
-        origin: window.location.origin,
-        identityId: identity.id,
-      });
-      if (result.latest) this.handleMail(result.latest);
-    } catch (error) {
-      this.state.note = errorMessage(error, this.t('common.genericError'));
-      this.render();
-    }
-  }
-
-  private handleMail(message: MailSummaryDTO): void {
-    this.state.message = message;
-    this.state.phase = message.otp || message.linkCount > 0 ? 'otp' : 'waiting';
-    if (this.waitTimer) window.clearTimeout(this.waitTimer);
-    this.render();
-    if (message.otp && this.fields.otp) {
-      this.state.note = this.t('overlay.noteCodeReceived');
-      this.render();
-    }
-  }
-
-  private setNote(note: string): void {
-    this.state.note = note;
-    this.render();
-  }
-
-  private async runVaultPasswordAction(mode: 'fill' | 'generate'): Promise<void> {
-    if (!this.state.identity) return;
-    this.setNote(
-      this.t(mode === 'fill' ? 'overlay.noteCheckingVault' : 'overlay.noteGeneratingPassword'),
-    );
-    try {
-      const password =
-        mode === 'fill'
-          ? (
-              await send<CredentialResult | null>({
-                type: 'FILL_CREDENTIAL',
-                origin: window.location.origin,
-                identityId: this.state.identity.id,
-              })
-            )?.password
-          : (
-              await send<{ password: string }>({
-                type: 'GENERATE_PASSWORD',
-                origin: window.location.origin,
-                identityId: this.state.identity.id,
-              })
-            ).password;
-      if (!password) {
-        this.setNote(this.t('overlay.noteNoSavedCred'));
-        return;
-      }
-      if (!this.fields.secret) {
-        this.setNote(this.t('overlay.noteNoPasswordField'));
-        return;
-      }
-      fillInput(this.fields.secret, password);
-      this.setNote(
-        this.t(mode === 'fill' ? 'overlay.notePasswordFilled' : 'overlay.notePasswordGenerated'),
-      );
-    } catch (error) {
-      if (errorCode(error) === 'vault_locked') {
-        this.setNote(
-          this.t(mode === 'fill' ? 'overlay.noteUnlockFirst' : 'overlay.noteUnlockToSave'),
-        );
-      } else {
-        this.setNote(errorMessage(error, this.t('common.genericError')));
-      }
-    }
-  }
-
-  private fillEmail(value: string): void {
-    if (this.fields.email) fillInput(this.fields.email, value);
-  }
-
-  private fillOtp(): void {
-    const code = this.state.message?.otp?.code;
-    if (!code) return;
-    if (!this.fields.otp) {
-      this.setNote(this.t('overlay.noteNoOtpField'));
-      return;
-    }
-    fillInput(this.fields.otp, code);
-    this.setNote(this.t('overlay.noteCodeFilled'));
   }
 
   private render(): void {

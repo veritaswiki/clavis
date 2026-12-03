@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { CLAVIS_VERSION, type IdentityDTO, type MailSummaryDTO } from '@clavis/shared';
+import type { IdentityDTO, MailSummaryDTO } from '@clavis/shared';
 import { normalizeApiBase } from '../src/lib/api';
+import { renderApprovalToastMarkup } from '../src/lib/approval-toast';
+import { CAPTURE_CSS } from '../src/lib/key-capture-styles';
+import type { ExtensionRequest, ExtensionStatus, OpenTabResult } from '../src/lib/messages';
 import { errorCode, send, sendSafe } from '../src/lib/messages-client';
 import { SHADOW_TOKENS_CSS } from '../src/lib/shadow-tokens';
 import { detectDeviceLabel } from '../src/lib/use-extension-session';
@@ -49,11 +52,24 @@ describe('extension core modules', () => {
     expect(detectDeviceLabel('')).toBe('Chrome');
   });
 
-  it('routes SW messages cleanly through send, sendSafe, and errorCode', async () => {
+  it('routes typed SW RPC messages cleanly through send, sendSafe, and errorCode without dead PING', async () => {
+    const sampleStatus: ExtensionStatus = {
+      paired: true,
+      ownerEmail: 'owner@example.com',
+      apiBaseUrl: 'https://clavis.example',
+      label: 'Chrome on Linux',
+      vaultUnlocked: true,
+      copilotMode: false,
+      localePreference: 'auto',
+      realtimeConnected: true,
+      lastError: null,
+    };
+
     (globalThis as { chrome?: unknown }).chrome = {
       runtime: {
-        sendMessage: async (req: { type: string }) => {
-          if (req.type === 'PING') return { ok: true, data: { pong: CLAVIS_VERSION } };
+        sendMessage: async (req: ExtensionRequest) => {
+          if (req.type === 'GET_STATUS') return { ok: true, data: sampleStatus };
+          if (req.type === 'OPEN_CONSOLE') return { ok: true, data: { opened: true } };
           if (req.type === 'LOCK') {
             return { ok: false, error: { code: 'vault_locked', message: 'Vault is locked' } };
           }
@@ -62,8 +78,21 @@ describe('extension core modules', () => {
       },
     };
 
-    const okRes = await send<{ pong: string }>({ type: 'PING' });
-    expect(okRes.pong).toBe(CLAVIS_VERSION);
+    // Compile-time inference check: no explicit generic needed on send/sendSafe.
+    const statusRes: ExtensionStatus = await send({ type: 'GET_STATUS' });
+    expect(statusRes.paired).toBe(true);
+    expect(statusRes.ownerEmail).toBe('owner@example.com');
+
+    const safeOpen = await sendSafe({ type: 'OPEN_CONSOLE', path: '/gateway' });
+    expect(safeOpen.ok).toBe(true);
+    if (safeOpen.ok) {
+      const opened: OpenTabResult = safeOpen.data;
+      expect(opened.opened).toBe(true);
+    }
+
+    // @ts-expect-error PING has been removed from ExtensionRequestMap.
+    const deadPingCheck: ExtensionRequest = { type: 'PING' };
+    expect(deadPingCheck).toBeDefined();
 
     await expect(send({ type: 'LOCK' })).rejects.toThrow('Vault is locked');
     try {
@@ -78,7 +107,7 @@ describe('extension core modules', () => {
       error: { code: 'vault_locked', message: 'Vault is locked' },
     });
 
-    const safeNoReply = await sendSafe({ type: 'GET_STATUS' });
+    const safeNoReply = await sendSafe({ type: 'UNPAIR' });
     expect(safeNoReply.ok).toBe(false);
     if (!safeNoReply.ok) {
       expect(safeNoReply.error.code).toBe('runtime_error');
@@ -91,6 +120,26 @@ describe('extension core modules', () => {
     expect(SHADOW_TOKENS_CSS).toContain('@media (prefers-color-scheme: light)');
     expect(SHADOW_TOKENS_CSS).toContain('@media (prefers-reduced-motion: reduce)');
     expect(SHADOW_TOKENS_CSS).not.toContain('--kc-');
+    expect(CAPTURE_CSS).toContain('--clv-surface');
+    expect(CAPTURE_CSS).not.toContain('--kc-');
+  });
+
+  it('escapes approval toast markup cleanly in extracted approval-toast helper', () => {
+    const html = renderApprovalToastMarkup(
+      {
+        type: 'gateway.approval_requested',
+        approvalId: 'apr-1',
+        agentName: '<script>evil</script>',
+        service: 'openai',
+        scopeSummary: 'POST /v1/chat <b>now</b>',
+        expiresAt: '2026-12-04T00:00:00.000Z',
+      },
+      (key, params) => `${key}:${JSON.stringify(params ?? {})}`,
+    );
+    expect(html).toContain('&lt;script&gt;evil&lt;/script&gt;');
+    expect(html).toContain('&lt;b&gt;now&lt;/b&gt;');
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('data-action="open-approval"');
   });
 
   it('escapes untrusted HTML and surfaces sender-mismatch phishing warnings in overlay templates', () => {

@@ -6,6 +6,7 @@ import type {
   IdentityDTO,
   IdentityLookupDTO,
   LocalePreference,
+  MailSummaryDTO,
   RealtimeEvent,
   ServiceCredentialDTO,
 } from '@clavis/shared';
@@ -23,30 +24,12 @@ export interface CaptureKeyPayload {
   secretValue: string;
 }
 
-export type ExtensionRequest =
-  | { type: 'PAIR'; apiBaseUrl: string; code: string; label: string }
-  | { type: 'GET_STATUS' }
-  | { type: 'LOOKUP'; origin: string }
-  | { type: 'CONTINUE'; origin: string; label?: string }
-  | { type: 'FILL_CREDENTIAL'; origin: string; identityId: string }
-  | { type: 'GENERATE_PASSWORD'; origin: string; identityId: string }
-  | { type: 'WATCH_IDENTITY'; origin: string; identityId: string }
-  | { type: 'GET_LATEST_OTP'; identityId: string }
-  | { type: 'OPEN_URL'; url: string }
-  | { type: 'OPEN_CONSOLE'; path?: string }
-  | { type: 'UNLOCK'; passphrase: string }
-  | { type: 'LOCK' }
-  | { type: 'SET_COPILOT_MODE'; enabled: boolean }
-  | { type: 'SET_LOCALE'; locale: LocalePreference }
-  | { type: 'GATEWAY_LIST_AGENTS' }
-  | { type: 'GATEWAY_CAPTURE_KEY'; payload: CaptureKeyPayload }
-  | { type: 'GATEWAY_LIST_APPROVALS' }
-  | { type: 'UNPAIR' }
-  | { type: 'PING' };
-
 export type GatewayAgentsResult = { items: AgentConnectionDTO[] };
 export type GatewayCaptureResult = ServiceCredentialDTO;
 export type GatewayApprovalsResult = { items: ApprovalRequestDTO[] };
+export type GeneratePasswordResult = { password: string };
+export type LatestMailResult = { latest: MailSummaryDTO | null };
+export type OpenTabResult = { opened: true };
 
 export interface ExtensionStatus {
   paired: boolean;
@@ -71,6 +54,93 @@ export interface CredentialResult {
   password: string;
 }
 
+export interface ExtensionRequestMap {
+  PAIR: {
+    request: { type: 'PAIR'; apiBaseUrl: string; code: string; label: string };
+    response: ExtensionStatus;
+  };
+  GET_STATUS: {
+    request: { type: 'GET_STATUS' };
+    response: ExtensionStatus;
+  };
+  LOOKUP: {
+    request: { type: 'LOOKUP'; origin: string };
+    response: IdentityLookupDTO;
+  };
+  CONTINUE: {
+    request: { type: 'CONTINUE'; origin: string; label?: string };
+    response: ContinueResult;
+  };
+  FILL_CREDENTIAL: {
+    request: { type: 'FILL_CREDENTIAL'; origin: string; identityId: string };
+    response: CredentialResult | null;
+  };
+  GENERATE_PASSWORD: {
+    request: { type: 'GENERATE_PASSWORD'; origin: string; identityId: string };
+    response: GeneratePasswordResult;
+  };
+  WATCH_IDENTITY: {
+    request: { type: 'WATCH_IDENTITY'; origin: string; identityId: string };
+    response: LatestMailResult;
+  };
+  GET_LATEST_OTP: {
+    request: { type: 'GET_LATEST_OTP'; identityId: string };
+    response: LatestMailResult;
+  };
+  OPEN_URL: {
+    request: { type: 'OPEN_URL'; url: string };
+    response: OpenTabResult;
+  };
+  OPEN_CONSOLE: {
+    request: { type: 'OPEN_CONSOLE'; path?: string };
+    response: OpenTabResult;
+  };
+  UNLOCK: {
+    request: { type: 'UNLOCK'; passphrase: string };
+    response: ExtensionStatus;
+  };
+  LOCK: {
+    request: { type: 'LOCK' };
+    response: ExtensionStatus;
+  };
+  SET_COPILOT_MODE: {
+    request: { type: 'SET_COPILOT_MODE'; enabled: boolean };
+    response: ExtensionStatus;
+  };
+  SET_LOCALE: {
+    request: { type: 'SET_LOCALE'; locale: LocalePreference };
+    response: ExtensionStatus;
+  };
+  GATEWAY_LIST_AGENTS: {
+    request: { type: 'GATEWAY_LIST_AGENTS' };
+    response: GatewayAgentsResult;
+  };
+  GATEWAY_CAPTURE_KEY: {
+    request: { type: 'GATEWAY_CAPTURE_KEY'; payload: CaptureKeyPayload };
+    response: GatewayCaptureResult;
+  };
+  GATEWAY_LIST_APPROVALS: {
+    request: { type: 'GATEWAY_LIST_APPROVALS' };
+    response: GatewayApprovalsResult;
+  };
+  UNPAIR: {
+    request: { type: 'UNPAIR' };
+    response: ExtensionStatus;
+  };
+}
+
+export type ExtensionRequestType = keyof ExtensionRequestMap;
+export type ExtensionRequest<K extends ExtensionRequestType = ExtensionRequestType> =
+  ExtensionRequestMap[K]['request'];
+export type ExtensionResult<K extends ExtensionRequestType = ExtensionRequestType> =
+  ExtensionRequestMap[K]['response'];
+export type ExtensionRequestHandlerMap = {
+  [K in ExtensionRequestType]: (
+    message: ExtensionRequestMap[K]['request'],
+    sender: chrome.runtime.MessageSender,
+  ) => Promise<ExtensionRequestMap[K]['response']>;
+};
+
 export type ExtensionResponse<T> =
   | { ok: true; data: T }
   | { ok: false; error: { code: string; message: string } };
@@ -94,3 +164,9 @@ export interface ApprovalResolvedPush {
   type: 'CLAVIS_APPROVAL_RESOLVED';
   event: Extract<RealtimeEvent, { type: 'gateway.approval_resolved' }>;
 }
+
+export type ExtensionPushMessage =
+  | MailPush
+  | StatusPush
+  | ApprovalPush
+  | ApprovalResolvedPush;

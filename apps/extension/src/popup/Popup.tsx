@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { CLAVIS_VERSION, type ApprovalRequestDTO, type IdentityLookupDTO } from '@clavis/shared';
 import { statusLabelExt } from '../i18n/index';
 import { copyToClipboard } from '../lib/dom-utils';
-import type { ExtensionStatus, GatewayApprovalsResult } from '../lib/messages';
+import type { ExtensionStatus } from '../lib/messages';
 import { send } from '../lib/messages-client';
 import { useExtensionSession } from '../lib/use-extension-session';
 import {
@@ -32,7 +32,7 @@ export function Popup() {
 
   const onRefreshExtra = useCallback(async (next: ExtensionStatus) => {
     if (next.paired) {
-      send<GatewayApprovalsResult>({ type: 'GATEWAY_LIST_APPROVALS' })
+      send({ type: 'GATEWAY_LIST_APPROVALS' })
         .then((res) => setPendingApprovals(res.items ?? []))
         .catch(() => setPendingApprovals([]));
     } else {
@@ -52,7 +52,7 @@ export function Popup() {
       );
       if (next.paired) {
         try {
-          const result = await send<IdentityLookupDTO>({
+          const result = await send({
             type: 'LOOKUP',
             origin: parsedTab.origin,
           });

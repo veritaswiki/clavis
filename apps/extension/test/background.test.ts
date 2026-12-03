@@ -9,6 +9,8 @@ import {
   type RealtimeEvent,
 } from '@clavis/shared';
 import { ExtensionApiError } from '../src/lib/api';
+import type { ExtensionRequest } from '../src/lib/messages';
+import { resolveSafeConsolePath } from '../src/lib/sender-trust';
 import {
   getConfig,
   getLatestMail,
@@ -16,10 +18,13 @@ import {
   type ClavisConfig,
 } from '../src/lib/storage';
 import {
+  broadcastStatus,
   handleMessage,
   handleTabRemoved,
   handleTabUpdated,
   isTrustedExtensionUiSender,
+  onApprovalRequested,
+  onApprovalResolved,
   onMailReceived,
   resetBackgroundStateForTest,
   shouldDeliverMailToTabUrl,
@@ -28,6 +33,8 @@ import {
 interface MockChromeEnv {
   setBadgeText: ReturnType<typeof vi.fn>;
   setBadgeBackgroundColor: ReturnType<typeof vi.fn>;
+  runtimeSendMessage: ReturnType<typeof vi.fn>;
+  tabsCreate: ReturnType<typeof vi.fn>;
   tabsQuery: ReturnType<typeof vi.fn>;
   tabsSendMessage: ReturnType<typeof vi.fn>;
   tabsList: Array<{ id: number; url?: string }>;
@@ -138,6 +145,8 @@ function installChromeMock(): MockChromeEnv {
 
   const setBadgeText = vi.fn(async () => undefined);
   const setBadgeBackgroundColor = vi.fn(async () => undefined);
+  const runtimeSendMessage = vi.fn(async () => undefined);
+  const tabsCreate = vi.fn(async () => undefined);
   const tabsQuery = vi.fn(async () => tabsList);
   const tabsSendMessage = vi.fn(async () => undefined);
 
@@ -145,6 +154,7 @@ function installChromeMock(): MockChromeEnv {
     runtime: {
       id: EXT_ID,
       getURL: (path: string) => `${EXT_ORIGIN}/${path.replace(/^\//, '')}`,
+      sendMessage: runtimeSendMessage,
       onMessage: { addListener: vi.fn() },
       onInstalled: { addListener: vi.fn() },
       onStartup: { addListener: vi.fn() },
@@ -165,7 +175,7 @@ function installChromeMock(): MockChromeEnv {
     tabs: {
       query: tabsQuery,
       sendMessage: tabsSendMessage,
-      create: vi.fn(async () => undefined),
+      create: tabsCreate,
       onUpdated: { addListener: vi.fn() },
       onRemoved: { addListener: vi.fn() },
     },
@@ -174,6 +184,8 @@ function installChromeMock(): MockChromeEnv {
   return {
     setBadgeText,
     setBadgeBackgroundColor,
+    runtimeSendMessage,
+    tabsCreate,
     tabsQuery,
     tabsSendMessage,
     tabsList,
@@ -306,11 +318,13 @@ describe('extension background security and UX hardening (P0-4)', () => {
     await expect(handleMessage({ type: 'GATEWAY_LIST_APPROVALS' }, popupSender)).resolves.toEqual({
       items: [],
     });
-    await expect(handleMessage({ type: 'UNLOCK', passphrase: 'vault-passphrase-123' }, popupSender)).resolves.toEqual({
-      unlocked: true,
+    await expect(handleMessage({ type: 'UNLOCK', passphrase: 'vault-passphrase-123' }, popupSender)).resolves.toMatchObject({
+      paired: true,
+      vaultUnlocked: true,
     });
-    await expect(handleMessage({ type: 'LOCK' }, popupSender)).resolves.toEqual({
-      unlocked: false,
+    await expect(handleMessage({ type: 'LOCK' }, popupSender)).resolves.toMatchObject({
+      paired: true,
+      vaultUnlocked: false,
     });
 
     // Own options page hosted in a browser tab (Chrome options_page / Firefox open_in_tab) is also allowed
@@ -349,7 +363,14 @@ describe('extension background security and UX hardening (P0-4)', () => {
 
     const popupSender: chrome.runtime.MessageSender = { id: EXT_ID, url: `${EXT_ORIGIN}/popup.html` };
     const result = await handleMessage({ type: 'UNPAIR' }, popupSender);
-    expect(result).toEqual({ ok: true });
+    expect(result).toMatchObject({
+      paired: false,
+      ownerEmail: null,
+      apiBaseUrl: null,
+      label: null,
+      vaultUnlocked: false,
+      realtimeConnected: false,
+    });
     expect(events).toEqual([`fetch:POST:${API_PREFIX}/auth/logout`]);
     expect(await getConfig()).toBeNull();
   });
@@ -365,7 +386,10 @@ describe('extension background security and UX hardening (P0-4)', () => {
     );
 
     const popupSender: chrome.runtime.MessageSender = { id: EXT_ID, url: `${EXT_ORIGIN}/popup.html` };
-    await expect(handleMessage({ type: 'UNPAIR' }, popupSender)).resolves.toEqual({ ok: true });
+    await expect(handleMessage({ type: 'UNPAIR' }, popupSender)).resolves.toMatchObject({
+      paired: false,
+      vaultUnlocked: false,
+    });
     expect(await getConfig()).toBeNull();
 
     // 2. Hanging server request aborted by short timeout
@@ -386,7 +410,10 @@ describe('extension background security and UX hardening (P0-4)', () => {
 
     const pendingUnpair = handleMessage({ type: 'UNPAIR' }, popupSender);
     await vi.advanceTimersByTimeAsync(3100);
-    await expect(pendingUnpair).resolves.toEqual({ ok: true });
+    await expect(pendingUnpair).resolves.toMatchObject({
+      paired: false,
+      vaultUnlocked: false,
+    });
     expect(aborted).toBe(true);
     expect(await getConfig()).toBeNull();
   });
@@ -521,5 +548,173 @@ describe('extension background security and UX hardening (P0-4)', () => {
     expect(shouldDeliverMailToTabUrl(undefined, target)).toBe(false);
     expect(shouldDeliverMailToTabUrl('https://github.com', null)).toBe(false);
     expect(new ExtensionApiError(403, 'forbidden_sender', 'denied').code).toBe('forbidden_sender');
+  });
+
+  it('rejects dead PING requests and hardens OPEN_CONSOLE against open-redirect paths', async () => {
+    await setConfig(TEST_CONFIG);
+    const popupSender: chrome.runtime.MessageSender = { id: EXT_ID, url: `${EXT_ORIGIN}/popup.html` };
+
+    await expect(
+      handleMessage({ type: 'PING' } as unknown as ExtensionRequest, popupSender),
+    ).rejects.toThrow('Unknown extension request');
+
+    expect(resolveSafeConsolePath('/gateway?tab=approvals#top')).toBe('/gateway?tab=approvals#top');
+    expect(resolveSafeConsolePath('//evil.example/steal')).toBe('/');
+    expect(resolveSafeConsolePath('/\\evil.example/steal')).toBe('/');
+    expect(resolveSafeConsolePath('/mail\r\nLocation: https://evil.example')).toBe('/');
+
+    await handleMessage({ type: 'OPEN_CONSOLE', path: '/\\evil.example' }, popupSender);
+    expect(mock.tabsCreate).toHaveBeenLastCalledWith({ url: `${TEST_CONFIG.apiBaseUrl}/` });
+  });
+
+  it('persists pendingApprovalIds across MV3 SW restarts in chrome.storage.session so ! badge is not cleared early', async () => {
+    const approvalA: Extract<RealtimeEvent, { type: 'gateway.approval_requested' }> = {
+      type: 'gateway.approval_requested',
+      approvalId: 'apr-a',
+      agentName: 'CodeBot',
+      service: 'openai',
+      scopeSummary: 'POST /v1/responses',
+      expiresAt: '2026-12-04T00:10:00.000Z',
+    };
+    const approvalB: Extract<RealtimeEvent, { type: 'gateway.approval_requested' }> = {
+      ...approvalA,
+      approvalId: 'apr-b',
+      service: 'stripe',
+    };
+
+    await onApprovalRequested(approvalA);
+    await onApprovalRequested(approvalB);
+    expect(mock.setBadgeText).toHaveBeenLastCalledWith({ text: '!' });
+    expect(mock.sessionStore.get('clavis:pending-approvals')).toEqual(['apr-a', 'apr-b']);
+
+    // Simulate MV3 service worker suspension & cold restart (in-memory state cleared, storage.session preserved)
+    resetBackgroundStateForTest();
+    mock.setBadgeText.mockClear();
+
+    await onApprovalResolved({
+      type: 'gateway.approval_resolved',
+      approvalId: 'apr-a',
+      status: 'approved',
+    });
+    expect(mock.setBadgeText).not.toHaveBeenCalled();
+    expect(mock.sessionStore.get('clavis:pending-approvals')).toEqual(['apr-b']);
+
+    // Second restart before final approval resolves
+    resetBackgroundStateForTest();
+    await onApprovalResolved({
+      type: 'gateway.approval_resolved',
+      approvalId: 'apr-b',
+      status: 'refused',
+    });
+    expect(mock.setBadgeText).toHaveBeenCalledWith({ text: '' });
+    expect(mock.sessionStore.has('clavis:pending-approvals')).toBe(false);
+  });
+
+  it('persists observed tabUrls across MV3 SW restarts in chrome.storage.session for CLAVIS_MAIL matching', async () => {
+    await setConfig(TEST_CONFIG);
+    const mailEvent = makeMailEvent();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(typeof input === 'string' ? input : input.toString());
+        if (url.pathname === `${API_PREFIX}/identities/${GITHUB_IDENTITY.id}`) {
+          return Response.json(GITHUB_IDENTITY);
+        }
+        return new Response('not found', { status: 404 });
+      }),
+    );
+
+    await handleMessage(
+      { type: 'GET_STATUS' },
+      { id: EXT_ID, url: 'https://github.com/login', tab: { id: 42 } as chrome.tabs.Tab },
+    );
+    await handleTabUpdated(43, { url: 'https://unrelated.example/' });
+
+    expect(mock.sessionStore.get('clavis:tab-urls')).toEqual({
+      '42': 'https://github.com/login',
+      '43': 'https://unrelated.example/',
+    });
+
+    // Simulate MV3 service worker suspension & cold restart
+    resetBackgroundStateForTest();
+    mock.tabsList.push({ id: 42 }, { id: 43 });
+
+    await onMailReceived(mailEvent);
+    expect(mock.tabsSendMessage.mock.calls.map((call) => call[0])).toEqual([42]);
+  });
+
+  it('falls back gracefully to in-memory tracking when chrome.storage.session is unavailable', async () => {
+    await setConfig(TEST_CONFIG);
+    // Simulate older host or minimal test env without chrome.storage.session
+    const chromeObj = (globalThis as unknown as { chrome: { storage: { session?: unknown } } }).chrome;
+    chromeObj.storage.session = undefined;
+
+    await onApprovalRequested({
+      type: 'gateway.approval_requested',
+      approvalId: 'apr-fallback-1',
+      agentName: 'CodeBot',
+      service: 'openai',
+      scopeSummary: 'POST /v1/responses',
+      expiresAt: '2026-12-04T00:10:00.000Z',
+    });
+    await onApprovalRequested({
+      type: 'gateway.approval_requested',
+      approvalId: 'apr-fallback-2',
+      agentName: 'CodeBot',
+      service: 'stripe',
+      scopeSummary: 'POST /v1/charges',
+      expiresAt: '2026-12-04T00:10:00.000Z',
+    });
+    mock.setBadgeText.mockClear();
+
+    await onApprovalResolved({
+      type: 'gateway.approval_resolved',
+      approvalId: 'apr-fallback-1',
+      status: 'approved',
+    });
+    expect(mock.setBadgeText).not.toHaveBeenCalled();
+
+    await onApprovalResolved({
+      type: 'gateway.approval_resolved',
+      approvalId: 'apr-fallback-2',
+      status: 'approved',
+    });
+    expect(mock.setBadgeText).toHaveBeenCalledWith({ text: '' });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(typeof input === 'string' ? input : input.toString());
+        if (url.pathname === `${API_PREFIX}/identities/${GITHUB_IDENTITY.id}`) {
+          return Response.json(GITHUB_IDENTITY);
+        }
+        return new Response('not found', { status: 404 });
+      }),
+    );
+    await handleTabUpdated(55, { url: 'https://github.com/settings' });
+    mock.tabsList.push({ id: 55 });
+
+    await onMailReceived(makeMailEvent());
+    expect(mock.tabsSendMessage.mock.calls.map((call) => call[0])).toEqual([55]);
+  });
+
+  it('broadcasts CLAVIS_STATUS to both extension views and content tabs, ignoring missing runtime receivers', async () => {
+    await setConfig(TEST_CONFIG);
+    mock.tabsList.push({ id: 7, url: 'https://github.com/login' });
+    mock.runtimeSendMessage.mockRejectedValueOnce(
+      new Error('Could not establish connection. Receiving end does not exist.'),
+    );
+
+    const snapshot = await broadcastStatus();
+    expect(snapshot.paired).toBe(true);
+    expect(mock.runtimeSendMessage).toHaveBeenCalledWith({
+      type: 'CLAVIS_STATUS',
+      status: snapshot,
+    });
+    expect(mock.tabsSendMessage).toHaveBeenCalledWith(7, {
+      type: 'CLAVIS_STATUS',
+      status: snapshot,
+    });
   });
 });

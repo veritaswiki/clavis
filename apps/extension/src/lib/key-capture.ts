@@ -13,113 +13,17 @@ import {
   translateExt,
   type ExtensionTranslationKey,
 } from '../i18n/index';
+import { mountApprovalToastCard } from './approval-toast';
 import { prefersReducedMotion } from './dom-utils';
+import { CAPTURE_CSS } from './key-capture-styles';
 import type {
   ApprovalPush,
   ApprovalResolvedPush,
-  ExtensionStatus,
-  GatewayAgentsResult,
   StatusPush,
 } from './messages';
 import { sendSafe } from './messages-client';
-import { SHADOW_TOKENS_CSS } from './shadow-tokens';
 
 const CAPTURE_HOST_ID = 'clavis-key-capture-root';
-
-const CAPTURE_CSS = `
-${SHADOW_TOKENS_CSS}
-:host {
-  position: fixed;
-  top: 16px;
-  right: 16px;
-  z-index: 2147483646;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
-}
-.card {
-  width: 344px;
-  max-width: calc(100vw - 32px);
-  border-radius: 16px;
-  border: 1px solid var(--clv-border);
-  background: var(--clv-surface);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  color: var(--clv-text);
-  box-shadow: var(--clv-shadow);
-  padding: 14px;
-  opacity: 0;
-  transform: translate3d(0, -8px, 0) scale(0.98);
-  transition: opacity 210ms var(--clv-ease-apple), transform 210ms var(--clv-ease-apple);
-}
-.card[data-state="open"] {
-  opacity: 1;
-  transform: translate3d(0, 0, 0) scale(1);
-}
-.card[data-state="closing"] {
-  opacity: 0;
-  transform: translate3d(0, -6px, 0) scale(0.98);
-  pointer-events: none;
-  transition: opacity 150ms var(--clv-ease-exit), transform 150ms var(--clv-ease-exit);
-}
-.head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.badge {
-  display: inline-flex; align-items: center; gap: 6px;
-  font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
-  color: var(--clv-accent);
-}
-.close {
-  border: 0; background: transparent; color: var(--clv-muted); cursor: pointer;
-  width: 24px; height: 24px; border-radius: 6px; font-size: 15px; line-height: 1;
-  transition: background-color 140ms ease, color 140ms ease, transform 90ms ease;
-}
-.close:hover { background: var(--clv-surface-hover); color: var(--clv-title); }
-.close:active { transform: scale(0.9); }
-.close:focus-visible, .seg button:focus-visible, .btn:focus-visible {
-  outline: 2px solid var(--clv-accent); outline-offset: 2px;
-}
-.title { margin: 8px 0 4px; font-size: 14px; font-weight: 600; color: var(--clv-title); }
-.sub { margin: 0 0 10px; font-size: 12px; color: var(--clv-muted); line-height: 1.45; }
-.fp {
-  display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px; color: var(--clv-accent-text); background: var(--clv-accent-bg);
-  border: 1px solid var(--clv-accent-border); border-radius: 6px; padding: 2px 7px;
-}
-.field { margin-top: 9px; }
-.field label { display: block; font-size: 11px; color: var(--clv-muted); margin-bottom: 4px; }
-.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
-.seg button {
-  border: 1px solid var(--clv-border); background: var(--clv-surface-sub);
-  color: var(--clv-muted); border-radius: 8px; padding: 6px 4px; font-size: 11px; font-weight: 500;
-  cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 90ms ease;
-}
-.seg button:active { transform: scale(0.97); }
-.seg button.active {
-  border-color: var(--clv-accent-border); background: var(--clv-accent-bg); color: var(--clv-accent-text);
-}
-select, input[type="text"] {
-  width: 100%; height: 32px; border-radius: 8px;
-  border: 1px solid var(--clv-border); background: var(--clv-input-bg);
-  color: var(--clv-title); padding: 0 9px; font-size: 12px; outline: none;
-  transition: border-color 140ms ease;
-}
-select:focus, input[type="text"]:focus { border-color: var(--clv-accent-border); }
-.actions { display: flex; gap: 8px; margin-top: 12px; }
-.btn {
-  flex: 1; height: 34px; border-radius: 9px; border: 0; font-size: 12px; font-weight: 600;
-  cursor: pointer; transition: transform 90ms var(--clv-ease-snappy), background-color 140ms ease, opacity 140ms ease;
-}
-.btn:active:not(:disabled) { transform: scale(0.975); }
-.btn-primary { background: var(--clv-accent); color: var(--clv-accent-ink); }
-.btn-primary:hover:not(:disabled) { background: var(--clv-accent-hover); }
-.btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
-.btn-secondary {
-  flex: 0 0 auto; padding: 0 12px;
-  border: 1px solid var(--clv-border); background: var(--clv-surface-sub); color: var(--clv-text);
-}
-.btn-secondary:hover { background: var(--clv-surface-hover); }
-.msg { margin-top: 8px; font-size: 11.5px; line-height: 1.4; }
-.msg-ok { color: var(--clv-green-text); }
-.msg-err { color: var(--clv-red-text); }
-`;
 
 export class ClavisKeyCapture {
   private host: HTMLDivElement | null = null;
@@ -140,9 +44,8 @@ export class ClavisKeyCapture {
   private paired: boolean | null = null;
   private locale: Locale = resolveExtensionLocale('auto');
 
-  private t(key: ExtensionTranslationKey, params?: TranslationParams): string {
-    return translateExt(this.locale, key, params);
-  }
+  private readonly t = (key: ExtensionTranslationKey, params?: TranslationParams): string =>
+    translateExt(this.locale, key, params);
 
   start(): void {
     // 1. Always listen for real-time biometric approval pushes & resolutions from background
@@ -160,7 +63,7 @@ export class ClavisKeyCapture {
       if (msg?.type === 'CLAVIS_APPROVAL' && msg.event) {
         this.activeApproval = msg.event;
         this.activeCandidate = null;
-        void sendSafe<ExtensionStatus>({ type: 'GET_STATUS' }).then((res) => {
+        void sendSafe({ type: 'GET_STATUS' }).then((res) => {
           if (res.ok && res.data.localePreference) {
             this.locale = resolveExtensionLocale(res.data.localePreference);
           }
@@ -202,7 +105,7 @@ export class ClavisKeyCapture {
 
   private async ensurePaired(): Promise<boolean> {
     if (this.paired !== null) return this.paired;
-    const res = await sendSafe<ExtensionStatus>({ type: 'GET_STATUS' });
+    const res = await sendSafe({ type: 'GET_STATUS' });
     this.paired = res.ok ? res.data.paired : false;
     if (res.ok && res.data.localePreference) {
       this.locale = resolveExtensionLocale(res.data.localePreference);
@@ -245,7 +148,7 @@ export class ClavisKeyCapture {
   }
 
   private async loadAgents(): Promise<void> {
-    const res = await sendSafe<GatewayAgentsResult>({ type: 'GATEWAY_LIST_AGENTS' });
+    const res = await sendSafe({ type: 'GATEWAY_LIST_AGENTS' });
     if (res.ok) {
       this.agents = res.data.items.filter((a) => a.status !== 'killed' && a.status !== 'expired');
       if (this.activeCandidate && this.ownerMode === 'agent') this.render();
@@ -347,31 +250,7 @@ export class ClavisKeyCapture {
     const card = this.ensureCard();
 
     if (this.activeApproval) {
-      const ev = this.activeApproval;
-      card.setAttribute('aria-label', this.t('approval.ariaLabel'));
-      card.innerHTML = `
-        <div class="head">
-          <span class="badge">${escapeHtml(this.t('approval.badge'))}</span>
-          <button class="close" data-action="close" aria-label="${escapeHtml(this.t('common.dismiss'))}">&times;</button>
-        </div>
-        <div class="title">${escapeHtml(this.t('approval.title', { agent: ev.agentName, service: ev.service }))}</div>
-        <p class="sub">${escapeHtml(ev.scopeSummary)}</p>
-        <div class="actions">
-          <button class="btn btn-primary" data-action="open-approval">${escapeHtml(this.t('approval.reviewApprove'))}</button>
-          <button class="btn btn-secondary" data-action="close">${escapeHtml(this.t('common.later'))}</button>
-        </div>
-      `;
-      card.querySelectorAll('[data-action="close"]').forEach((el) =>
-        el.addEventListener('click', (e) => {
-          if (!e.isTrusted) return;
-          this.hide();
-        }),
-      );
-      card.querySelector('[data-action="open-approval"]')?.addEventListener('click', (e) => {
-        if (!e.isTrusted) return;
-        void sendSafe({ type: 'OPEN_CONSOLE', path: '/gateway' });
-        this.hide();
-      });
+      mountApprovalToastCard(card, this.activeApproval, this.t, () => this.hide());
       return;
     }
 
