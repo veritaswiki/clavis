@@ -6,6 +6,7 @@ import {
   randomBytes,
   timingSafeEqualBytes,
   utf8,
+  zeroize,
 } from './encoding';
 import {
   BW_CIPHER_TYPE_LOGIN,
@@ -75,39 +76,39 @@ export async function deriveBwMasterKey(
   config: BwKdfConfig,
 ): Promise<Uint8Array<ArrayBuffer>> {
   const normalizedEmail = email.trim().toLowerCase();
-  if (config.kdf === BW_KDF_ARGON2ID) {
-    const memory = config.kdfMemory ?? 64;
-    const parallelism = config.kdfParallelism ?? 4;
-    const saltBuf = await crypto.subtle.digest('SHA-256', utf8(normalizedEmail));
-    const derived = await argon2idAsync(utf8(masterPassword), new Uint8Array(saltBuf), {
-      t: config.kdfIterations,
-      m: memory * 1024,
-      p: parallelism,
-      dkLen: 32,
-    });
-    const out = toArrayBufferView(derived);
-    derived.fill(0);
-    return out;
-  }
+  const pwBytes = utf8(masterPassword);
+  let derived: Uint8Array | null = null;
+  try {
+    if (config.kdf === BW_KDF_ARGON2ID) {
+      const memory = config.kdfMemory ?? 64;
+      const parallelism = config.kdfParallelism ?? 4;
+      const saltBuf = await crypto.subtle.digest('SHA-256', utf8(normalizedEmail));
+      derived = await argon2idAsync(pwBytes, new Uint8Array(saltBuf), {
+        t: config.kdfIterations,
+        m: memory * 1024,
+        p: parallelism,
+        dkLen: 32,
+      });
+      return toArrayBufferView(derived);
+    }
 
-  const pwKey = await crypto.subtle.importKey(
-    'raw',
-    utf8(masterPassword),
-    { name: 'PBKDF2' },
-    false,
-    ['deriveBits'],
-  );
-  const bits = await crypto.subtle.deriveBits(
-    {
-      name: 'PBKDF2',
-      hash: 'SHA-256',
-      salt: utf8(normalizedEmail),
-      iterations: config.kdfIterations,
-    },
-    pwKey,
-    256,
-  );
-  return new Uint8Array(bits);
+    const pwKey = await crypto.subtle.importKey('raw', pwBytes, { name: 'PBKDF2' }, false, [
+      'deriveBits',
+    ]);
+    const bits = await crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        hash: 'SHA-256',
+        salt: utf8(normalizedEmail),
+        iterations: config.kdfIterations,
+      },
+      pwKey,
+      256,
+    );
+    return new Uint8Array(bits);
+  } finally {
+    zeroize(pwBytes, derived);
+  }
 }
 
 /** Derive the client authentication hash sent to `/identity/connect/token`. */
@@ -115,44 +116,52 @@ export async function deriveBwMasterPasswordHash(
   masterKeyBytes: Uint8Array,
   masterPassword: string,
 ): Promise<string> {
-  const mkAsKey = await crypto.subtle.importKey(
-    'raw',
-    toArrayBufferView(masterKeyBytes),
-    { name: 'PBKDF2' },
-    false,
-    ['deriveBits'],
-  );
-  const authHashBits = await crypto.subtle.deriveBits(
-    {
-      name: 'PBKDF2',
-      hash: 'SHA-256',
-      salt: utf8(masterPassword),
-      iterations: 1,
-    },
-    mkAsKey,
-    256,
-  );
-  return bytesToBase64(new Uint8Array(authHashBits));
+  const mkCopy = toArrayBufferView(masterKeyBytes);
+  const pwSalt = utf8(masterPassword);
+  let authHashBits: ArrayBuffer | null = null;
+  try {
+    const mkAsKey = await crypto.subtle.importKey('raw', mkCopy, { name: 'PBKDF2' }, false, [
+      'deriveBits',
+    ]);
+    authHashBits = await crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        hash: 'SHA-256',
+        salt: pwSalt,
+        iterations: 1,
+      },
+      mkAsKey,
+      256,
+    );
+    return bytesToBase64(new Uint8Array(authHashBits));
+  } finally {
+    zeroize(mkCopy, pwSalt, authHashBits);
+  }
 }
 
 /** Stretch a 32-byte Master Key via HKDF-Expand into 32B enc + 32B mac keys. */
 export async function stretchBwMasterKey(
   masterKeyBytes: Uint8Array,
 ): Promise<{ encKeyBytes: Uint8Array<ArrayBuffer>; macKeyBytes: Uint8Array<ArrayBuffer> }> {
-  const prk = await crypto.subtle.importKey(
-    'raw',
-    toArrayBufferView(masterKeyBytes),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const encKeyBytes = new Uint8Array(
-    await crypto.subtle.sign('HMAC', prk, concatBytes(utf8('enc'), new Uint8Array([1]))),
-  );
-  const macKeyBytes = new Uint8Array(
-    await crypto.subtle.sign('HMAC', prk, concatBytes(utf8('mac'), new Uint8Array([1]))),
-  );
-  return { encKeyBytes, macKeyBytes };
+  const mkCopy = toArrayBufferView(masterKeyBytes);
+  try {
+    const prk = await crypto.subtle.importKey(
+      'raw',
+      mkCopy,
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+    const encKeyBytes = new Uint8Array(
+      await crypto.subtle.sign('HMAC', prk, concatBytes(utf8('enc'), new Uint8Array([1]))),
+    );
+    const macKeyBytes = new Uint8Array(
+      await crypto.subtle.sign('HMAC', prk, concatBytes(utf8('mac'), new Uint8Array([1]))),
+    );
+    return { encKeyBytes, macKeyBytes };
+  } finally {
+    zeroize(mkCopy);
+  }
 }
 
 /** Encrypt bytes into an EncType-2 (`2.<iv>|<ct>|<mac>`) CipherString. */
@@ -162,30 +171,29 @@ export async function encryptBwCipherBytes(
   macKeyBytes: Uint8Array,
 ): Promise<string> {
   const iv = randomBytes(16);
-  const aesKey = await crypto.subtle.importKey(
-    'raw',
-    toArrayBufferView(encKeyBytes),
-    { name: 'AES-CBC' },
-    false,
-    ['encrypt'],
-  );
-  const ctBuf = await crypto.subtle.encrypt(
-    { name: 'AES-CBC', iv },
-    aesKey,
-    toArrayBufferView(plaintext),
-  );
-  const ctBytes = new Uint8Array(ctBuf);
-  const hmacKey = await crypto.subtle.importKey(
-    'raw',
-    toArrayBufferView(macKeyBytes),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const macBytes = new Uint8Array(
-    await crypto.subtle.sign('HMAC', hmacKey, concatBytes(iv, ctBytes)),
-  );
-  return `2.${bytesToBase64(iv)}|${bytesToBase64(ctBytes)}|${bytesToBase64(macBytes)}`;
+  const encCopy = toArrayBufferView(encKeyBytes);
+  const macCopy = toArrayBufferView(macKeyBytes);
+  const plainCopy = toArrayBufferView(plaintext);
+  try {
+    const aesKey = await crypto.subtle.importKey('raw', encCopy, { name: 'AES-CBC' }, false, [
+      'encrypt',
+    ]);
+    const ctBuf = await crypto.subtle.encrypt({ name: 'AES-CBC', iv }, aesKey, plainCopy);
+    const ctBytes = new Uint8Array(ctBuf);
+    const hmacKey = await crypto.subtle.importKey(
+      'raw',
+      macCopy,
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+    const macBytes = new Uint8Array(
+      await crypto.subtle.sign('HMAC', hmacKey, concatBytes(iv, ctBytes)),
+    );
+    return `2.${bytesToBase64(iv)}|${bytesToBase64(ctBytes)}|${bytesToBase64(macBytes)}`;
+  } finally {
+    zeroize(encCopy, macCopy, plainCopy);
+  }
 }
 
 /** Authenticate (HMAC-SHA256) and decrypt an EncType-2 CipherString. */
@@ -205,38 +213,45 @@ export async function decryptBwCipherBytes(
   if (iv.length !== 16 || mac.length !== 32) {
     throw new Error('Invalid IV or MAC length in CipherString');
   }
-  const hmacKey = await crypto.subtle.importKey(
-    'raw',
-    toArrayBufferView(macKeyBytes),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const expectedMac = new Uint8Array(
-    await crypto.subtle.sign('HMAC', hmacKey, concatBytes(iv, ct)),
-  );
-  if (!timingSafeEqualBytes(mac, expectedMac)) {
-    throw new Error('CipherString MAC verification failed (wrong password or altered ciphertext)');
+  const encCopy = toArrayBufferView(encKeyBytes);
+  const macCopy = toArrayBufferView(macKeyBytes);
+  try {
+    const hmacKey = await crypto.subtle.importKey(
+      'raw',
+      macCopy,
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+    const expectedMac = new Uint8Array(
+      await crypto.subtle.sign('HMAC', hmacKey, concatBytes(iv, ct)),
+    );
+    if (!timingSafeEqualBytes(mac, expectedMac)) {
+      throw new Error('CipherString MAC verification failed (wrong password or altered ciphertext)');
+    }
+    const aesKey = await crypto.subtle.importKey('raw', encCopy, { name: 'AES-CBC' }, false, [
+      'decrypt',
+    ]);
+    const plainBuf = await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, aesKey, ct);
+    return new Uint8Array(plainBuf);
+  } finally {
+    zeroize(encCopy, macCopy);
   }
-  const aesKey = await crypto.subtle.importKey(
-    'raw',
-    toArrayBufferView(encKeyBytes),
-    { name: 'AES-CBC' },
-    false,
-    ['decrypt'],
-  );
-  const plainBuf = await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, aesKey, ct);
-  return new Uint8Array(plainBuf);
 }
 
 /** Encrypt a UTF-8 string using a 64-byte vault symmetric key (32B enc + 32B mac). */
 export async function encryptBwString(plaintext: string, symmetricKey64: Uint8Array): Promise<string> {
   if (symmetricKey64.length !== 64) throw new Error('Vault symmetric key must be 64 bytes');
-  return encryptBwCipherBytes(
-    utf8(plaintext),
-    symmetricKey64.subarray(0, 32),
-    symmetricKey64.subarray(32, 64),
-  );
+  const plainBytes = utf8(plaintext);
+  try {
+    return await encryptBwCipherBytes(
+      plainBytes,
+      symmetricKey64.subarray(0, 32),
+      symmetricKey64.subarray(32, 64),
+    );
+  } finally {
+    zeroize(plainBytes);
+  }
 }
 
 /** Decrypt an EncType-2 CipherString to UTF-8 using a 64-byte vault symmetric key. */
@@ -247,7 +262,11 @@ export async function decryptBwString(cipherString: string, symmetricKey64: Uint
     symmetricKey64.subarray(0, 32),
     symmetricKey64.subarray(32, 64),
   );
-  return new TextDecoder().decode(bytes);
+  try {
+    return new TextDecoder().decode(bytes);
+  } finally {
+    zeroize(bytes);
+  }
 }
 
 /** Generate initial mobile sync credentials and a fresh 64-byte vault symmetric key. */
@@ -261,11 +280,19 @@ export async function createBwInitialKeyMaterial(
   symmetricKey: Uint8Array<ArrayBuffer>;
 }> {
   const masterKey = await deriveBwMasterKey(email, masterPassword, config);
-  const masterPasswordHash = await deriveBwMasterPasswordHash(masterKey, masterPassword);
-  const { encKeyBytes, macKeyBytes } = await stretchBwMasterKey(masterKey);
-  const symmetricKey = randomBytes(64);
-  const encryptedSymmetricKey = await encryptBwCipherBytes(symmetricKey, encKeyBytes, macKeyBytes);
-  return { masterPasswordHash, encryptedSymmetricKey, symmetricKey };
+  let encKeyBytes: Uint8Array<ArrayBuffer> | null = null;
+  let macKeyBytes: Uint8Array<ArrayBuffer> | null = null;
+  try {
+    const masterPasswordHash = await deriveBwMasterPasswordHash(masterKey, masterPassword);
+    const stretched = await stretchBwMasterKey(masterKey);
+    encKeyBytes = stretched.encKeyBytes;
+    macKeyBytes = stretched.macKeyBytes;
+    const symmetricKey = randomBytes(64);
+    const encryptedSymmetricKey = await encryptBwCipherBytes(symmetricKey, encKeyBytes, macKeyBytes);
+    return { masterPasswordHash, encryptedSymmetricKey, symmetricKey };
+  } finally {
+    zeroize(masterKey, encKeyBytes, macKeyBytes);
+  }
 }
 
 /**
@@ -292,33 +319,43 @@ export async function rewrapBwKeyMaterial(input: {
     input.currentPassword,
     input.currentKdf,
   );
-  const currentMasterPasswordHash = await deriveBwMasterPasswordHash(
-    currentMasterKey,
-    input.currentPassword,
-  );
-  const currentStretched = await stretchBwMasterKey(currentMasterKey);
-  const symmetricKey = await decryptBwCipherBytes(
-    input.currentEncryptedKey,
-    currentStretched.encKeyBytes,
-    currentStretched.macKeyBytes,
-  );
-  if (symmetricKey.length !== 64) {
-    throw new Error('Unwrapped symmetric key has invalid length');
+  let currentEnc: Uint8Array<ArrayBuffer> | null = null;
+  let currentMac: Uint8Array<ArrayBuffer> | null = null;
+  let newMasterKey: Uint8Array<ArrayBuffer> | null = null;
+  let newEnc: Uint8Array<ArrayBuffer> | null = null;
+  let newMac: Uint8Array<ArrayBuffer> | null = null;
+  try {
+    const currentMasterPasswordHash = await deriveBwMasterPasswordHash(
+      currentMasterKey,
+      input.currentPassword,
+    );
+    const currentStretched = await stretchBwMasterKey(currentMasterKey);
+    currentEnc = currentStretched.encKeyBytes;
+    currentMac = currentStretched.macKeyBytes;
+    const symmetricKey = await decryptBwCipherBytes(
+      input.currentEncryptedKey,
+      currentEnc,
+      currentMac,
+    );
+    if (symmetricKey.length !== 64) {
+      zeroize(symmetricKey);
+      throw new Error('Unwrapped symmetric key has invalid length');
+    }
+    newMasterKey = await deriveBwMasterKey(input.newEmail, input.newPassword, input.newKdf);
+    const newMasterPasswordHash = await deriveBwMasterPasswordHash(newMasterKey, input.newPassword);
+    const newStretched = await stretchBwMasterKey(newMasterKey);
+    newEnc = newStretched.encKeyBytes;
+    newMac = newStretched.macKeyBytes;
+    const newEncryptedSymmetricKey = await encryptBwCipherBytes(symmetricKey, newEnc, newMac);
+    return {
+      currentMasterPasswordHash,
+      newMasterPasswordHash,
+      newEncryptedSymmetricKey,
+      symmetricKey,
+    };
+  } finally {
+    zeroize(currentMasterKey, currentEnc, currentMac, newMasterKey, newEnc, newMac);
   }
-  const newMasterKey = await deriveBwMasterKey(input.newEmail, input.newPassword, input.newKdf);
-  const newMasterPasswordHash = await deriveBwMasterPasswordHash(newMasterKey, input.newPassword);
-  const newStretched = await stretchBwMasterKey(newMasterKey);
-  const newEncryptedSymmetricKey = await encryptBwCipherBytes(
-    symmetricKey,
-    newStretched.encKeyBytes,
-    newStretched.macKeyBytes,
-  );
-  return {
-    currentMasterPasswordHash,
-    newMasterPasswordHash,
-    newEncryptedSymmetricKey,
-    symmetricKey,
-  };
 }
 
 /** Unwrap the 64-byte vault symmetric key locally from an account's encrypted key. */
@@ -329,13 +366,22 @@ export async function unwrapBwSymmetricKey(
   encryptedSymmetricKey: string,
 ): Promise<{ symmetricKey: Uint8Array<ArrayBuffer>; masterPasswordHash: string }> {
   const masterKey = await deriveBwMasterKey(email, masterPassword, kdf);
-  const masterPasswordHash = await deriveBwMasterPasswordHash(masterKey, masterPassword);
-  const { encKeyBytes, macKeyBytes } = await stretchBwMasterKey(masterKey);
-  const symmetricKey = await decryptBwCipherBytes(encryptedSymmetricKey, encKeyBytes, macKeyBytes);
-  if (symmetricKey.length !== 64) {
-    throw new Error('Unwrapped symmetric key has invalid length');
+  let encKeyBytes: Uint8Array<ArrayBuffer> | null = null;
+  let macKeyBytes: Uint8Array<ArrayBuffer> | null = null;
+  try {
+    const masterPasswordHash = await deriveBwMasterPasswordHash(masterKey, masterPassword);
+    const stretched = await stretchBwMasterKey(masterKey);
+    encKeyBytes = stretched.encKeyBytes;
+    macKeyBytes = stretched.macKeyBytes;
+    const symmetricKey = await decryptBwCipherBytes(encryptedSymmetricKey, encKeyBytes, macKeyBytes);
+    if (symmetricKey.length !== 64) {
+      zeroize(symmetricKey);
+      throw new Error('Unwrapped symmetric key has invalid length');
+    }
+    return { symmetricKey, masterPasswordHash };
+  } finally {
+    zeroize(masterKey, encKeyBytes, macKeyBytes);
   }
-  return { symmetricKey, masterPasswordHash };
 }
 
 /** Encrypt a Clavis VaultItemPlaintext into a Bitwarden-compatible Type-1 Login cipher payload. */

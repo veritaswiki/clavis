@@ -14,4 +14,5 @@ export * from './parser';
 export * from './vault';
 export * from './bitwarden';
 export * from './vault-client';
+export * from './audit-chain';
 export * from './gateway/index';

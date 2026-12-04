@@ -6,7 +6,9 @@
  */
 
 export const SESSION_COOKIE = 'clavis_session';
+export const HOST_SESSION_COOKIE = '__Host-clavis_session';
 export const SESSION_TTL_SECONDS = 8 * 60 * 60;
+export const SESSION_IDLE_TTL_SECONDS = 7200;
 export const EXTENSION_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
 export const PAIRING_TTL_SECONDS = 10 * 60;
 export const REALTIME_TICKET_TTL_SECONDS = 60;

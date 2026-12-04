@@ -19,6 +19,10 @@ export const API_PATHS = {
   gatewayLease: `${API_PREFIX}/gateway/lease`,
   gatewayApprovalStatus: (approvalId: string): string =>
     `${API_PREFIX}/gateway/approvals/${encodeURIComponent(approvalId)}/status`,
+  securityPosture: `${API_PREFIX}/security/posture`,
+  auditVerify: `${API_PREFIX}/audit/verify`,
+  authSessions: `${API_PREFIX}/auth/sessions`,
+  authRevokeOtherSessions: `${API_PREFIX}/auth/sessions/revoke-others`,
   mcp: '/mcp',
 } as const;
 
@@ -71,3 +75,4 @@ export * from './mail-types';
 export * from './vault-types';
 export * from './domain-types';
 export * from './oidc-types';
+export * from './security-types';

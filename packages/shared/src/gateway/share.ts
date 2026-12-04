@@ -5,6 +5,7 @@ import {
   bytesToBase64Url,
   randomBytes,
   utf8,
+  zeroize,
 } from '../encoding';
 
 /**
@@ -21,17 +22,22 @@ export async function encryptSymmetricShare(
 ): Promise<{ envelope: string; fragmentKey: string; cryptoVersion: 'clv1:share-aes256gcm' }> {
   const rawKey = randomBytes(32);
   const iv = randomBytes(12);
-  const key = await crypto.subtle.importKey('raw', rawKey, { name: 'AES-GCM' }, false, ['encrypt']);
-  const ct = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: utf8(`clv1:share:${aadLabel}`) },
-    key,
-    utf8(plaintext),
-  );
-  return {
-    cryptoVersion: 'clv1:share-aes256gcm',
-    envelope: `clv1:share-aes256gcm:${bytesToBase64(iv)}.${bytesToBase64(new Uint8Array(ct))}`,
-    fragmentKey: bytesToBase64Url(rawKey),
-  };
+  const plainBytes = utf8(plaintext);
+  try {
+    const key = await crypto.subtle.importKey('raw', rawKey, { name: 'AES-GCM' }, false, ['encrypt']);
+    const ct = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: utf8(`clv1:share:${aadLabel}`) },
+      key,
+      plainBytes,
+    );
+    return {
+      cryptoVersion: 'clv1:share-aes256gcm',
+      envelope: `clv1:share-aes256gcm:${bytesToBase64(iv)}.${bytesToBase64(new Uint8Array(ct))}`,
+      fragmentKey: bytesToBase64Url(rawKey),
+    };
+  } finally {
+    zeroize(rawKey, plainBytes);
+  }
 }
 
 export async function decryptSymmetricShare(
@@ -51,19 +57,19 @@ export async function decryptSymmetricShare(
   if (dot <= 0 || dot === body.length - 1) throw new Error('Malformed share envelope');
   const iv = base64ToBytes(body.slice(0, dot));
   const ct = base64ToBytes(body.slice(dot + 1));
-  const key = await crypto.subtle.importKey(
-    'raw',
-    base64UrlToBytes(fragmentKey.trim()),
-    { name: 'AES-GCM' },
-    false,
-    ['decrypt'],
-  );
-  const plain = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv, additionalData: utf8(`clv1:share:${aadLabel}`) },
-    key,
-    ct,
-  );
-  return new TextDecoder().decode(plain);
+  const rawKey = base64UrlToBytes(fragmentKey.trim());
+  let plain: ArrayBuffer | null = null;
+  try {
+    const key = await crypto.subtle.importKey('raw', rawKey, { name: 'AES-GCM' }, false, ['decrypt']);
+    plain = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv, additionalData: utf8(`clv1:share:${aadLabel}`) },
+      key,
+      ct,
+    );
+    return new TextDecoder().decode(plain);
+  } finally {
+    zeroize(rawKey, plain);
+  }
 }
 
 export async function generateShareRecipientKeypair(): Promise<{
@@ -97,39 +103,46 @@ export async function encryptPublicKeyShare(
     false,
     [],
   );
-  const sharedBits = await crypto.subtle.deriveBits(
-    { name: 'ECDH', public: recipientKey } as unknown as Parameters<SubtleCrypto['deriveBits']>[0],
-    ephemeral.privateKey,
-    256,
-  );
-  const hkdfKey = await crypto.subtle.importKey('raw', sharedBits, 'HKDF', false, ['deriveKey']);
-  const iv = randomBytes(12);
-  const aesKey = await crypto.subtle.deriveKey(
-    {
-      name: 'HKDF',
-      hash: 'SHA-256',
-      salt: iv,
-      info: utf8(`clv1:ecdh-p256-aes256gcm:${aadLabel}`),
-    },
-    hkdfKey,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt'],
-  );
-  const ct = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: utf8(`clv1:ecdh-share:${aadLabel}`) },
-    aesKey,
-    utf8(plaintext),
-  );
-  const senderPublicKeyJwk = (await crypto.subtle.exportKey(
-    'jwk',
-    ephemeral.publicKey,
-  )) as JsonWebKey;
-  return {
-    cryptoVersion: 'clv1:ecdh-p256-aes256gcm',
-    envelope: `clv1:ecdh-p256-aes256gcm:${bytesToBase64(iv)}.${bytesToBase64(new Uint8Array(ct))}`,
-    senderPublicKeyJwk,
-  };
+  let sharedBits: ArrayBuffer | null = null;
+  let plainBytes: Uint8Array<ArrayBuffer> | null = null;
+  try {
+    sharedBits = await crypto.subtle.deriveBits(
+      { name: 'ECDH', public: recipientKey } as unknown as Parameters<SubtleCrypto['deriveBits']>[0],
+      ephemeral.privateKey,
+      256,
+    );
+    const hkdfKey = await crypto.subtle.importKey('raw', sharedBits, 'HKDF', false, ['deriveKey']);
+    const iv = randomBytes(12);
+    const aesKey = await crypto.subtle.deriveKey(
+      {
+        name: 'HKDF',
+        hash: 'SHA-256',
+        salt: iv,
+        info: utf8(`clv1:ecdh-p256-aes256gcm:${aadLabel}`),
+      },
+      hkdfKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt'],
+    );
+    plainBytes = utf8(plaintext);
+    const ct = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: utf8(`clv1:ecdh-share:${aadLabel}`) },
+      aesKey,
+      plainBytes,
+    );
+    const senderPublicKeyJwk = (await crypto.subtle.exportKey(
+      'jwk',
+      ephemeral.publicKey,
+    )) as JsonWebKey;
+    return {
+      cryptoVersion: 'clv1:ecdh-p256-aes256gcm',
+      envelope: `clv1:ecdh-p256-aes256gcm:${bytesToBase64(iv)}.${bytesToBase64(new Uint8Array(ct))}`,
+      senderPublicKeyJwk,
+    };
+  } finally {
+    zeroize(sharedBits, plainBytes);
+  }
 }
 
 export async function decryptPublicKeyShare(
@@ -163,28 +176,34 @@ export async function decryptPublicKeyShare(
     false,
     ['deriveBits'],
   );
-  const sharedBits = await crypto.subtle.deriveBits(
-    { name: 'ECDH', public: senderKey } as unknown as Parameters<SubtleCrypto['deriveBits']>[0],
-    privateKey,
-    256,
-  );
-  const hkdfKey = await crypto.subtle.importKey('raw', sharedBits, 'HKDF', false, ['deriveKey']);
-  const aesKey = await crypto.subtle.deriveKey(
-    {
-      name: 'HKDF',
-      hash: 'SHA-256',
-      salt: iv,
-      info: utf8(`clv1:ecdh-p256-aes256gcm:${aadLabel}`),
-    },
-    hkdfKey,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['decrypt'],
-  );
-  const plain = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv, additionalData: utf8(`clv1:ecdh-share:${aadLabel}`) },
-    aesKey,
-    ct,
-  );
-  return new TextDecoder().decode(plain);
+  let sharedBits: ArrayBuffer | null = null;
+  let plain: ArrayBuffer | null = null;
+  try {
+    sharedBits = await crypto.subtle.deriveBits(
+      { name: 'ECDH', public: senderKey } as unknown as Parameters<SubtleCrypto['deriveBits']>[0],
+      privateKey,
+      256,
+    );
+    const hkdfKey = await crypto.subtle.importKey('raw', sharedBits, 'HKDF', false, ['deriveKey']);
+    const aesKey = await crypto.subtle.deriveKey(
+      {
+        name: 'HKDF',
+        hash: 'SHA-256',
+        salt: iv,
+        info: utf8(`clv1:ecdh-p256-aes256gcm:${aadLabel}`),
+      },
+      hkdfKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['decrypt'],
+    );
+    plain = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv, additionalData: utf8(`clv1:ecdh-share:${aadLabel}`) },
+      aesKey,
+      ct,
+    );
+    return new TextDecoder().decode(plain);
+  } finally {
+    zeroize(sharedBits, plain);
+  }
 }

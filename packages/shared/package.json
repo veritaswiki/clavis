@@ -20,7 +20,9 @@
     "./auth-results": "./src/auth-results.ts",
     "./format": "./src/format.ts",
     "./types": "./src/types.ts",
-    "./vault": "./src/vault.ts"
+    "./vault": "./src/vault.ts",
+    "./pq": "./src/pq.ts",
+    "./audit-chain": "./src/audit-chain.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -29,6 +31,7 @@
   },
   "dependencies": {
     "@noble/hashes": "^2.4.0",
+    "@noble/post-quantum": "0.7.1",
     "tldts": "7.6.4"
   },
   "devDependencies": {

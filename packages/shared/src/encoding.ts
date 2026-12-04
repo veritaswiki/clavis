@@ -77,3 +77,15 @@ export function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
   }
   return diff === 0;
 }
+
+/** Overwrite sensitive raw key, seed, or plaintext byte buffers with zeros. */
+export function zeroize(...buffers: Array<Uint8Array | ArrayBuffer | null | undefined>): void {
+  for (const buf of buffers) {
+    if (!buf) continue;
+    if (buf instanceof Uint8Array) {
+      buf.fill(0);
+    } else if (buf instanceof ArrayBuffer) {
+      new Uint8Array(buf).fill(0);
+    }
+  }
+}

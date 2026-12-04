@@ -5,7 +5,16 @@ import {
   randomBytes,
   timingSafeEqual,
   utf8,
+  zeroize,
 } from './encoding';
+import {
+  VaultError,
+  generatePassword,
+  passwordStrength,
+  validateVaultItemPlaintext,
+  type PasswordStrength,
+} from './vault-password';
+export { VaultError, generatePassword, passwordStrength, type PasswordStrength };
 import {
   MAX_VAULT_BLOB_BYTES,
   type CryptoVersion,
@@ -42,15 +51,6 @@ export const MAX_ARGON2_MEMORY_MIB = 1024;
 export const DEFAULT_ARGON2_PARALLELISM = 4;
 export const MIN_ARGON2_PARALLELISM = 1;
 export const MAX_ARGON2_PARALLELISM = 16;
-
-export class VaultError extends Error {
-  readonly code: string;
-  constructor(code: string, message: string) {
-    super(message);
-    this.name = 'VaultError';
-    this.code = code;
-  }
-}
 
 export function vaultItemAad(identityId: string, itemId: string): string {
   if (!identityId || !itemId) throw new VaultError('invalid_binding', 'Vault item binding is incomplete');
@@ -187,19 +187,22 @@ export async function deriveVaultKey(
     throw new VaultError('invalid_kdf', 'Vault salt has an invalid length');
   }
 
-  if (kdf.name === 'Argon2id') {
-    const memory = kdf.memory ?? DEFAULT_ARGON2_MEMORY_MIB;
-    const parallelism = kdf.parallelism ?? DEFAULT_ARGON2_PARALLELISM;
-    assertArgon2Params(kdf.iterations, memory, parallelism);
-    const derived = await argon2idAsync(utf8(password), salt, {
-      t: kdf.iterations,
-      m: memory * 1024,
-      p: parallelism,
-      dkLen: 32,
-    });
-    const rawCopy = new Uint8Array(derived);
-    derived.fill(0);
-    try {
+  const passwordBytes = utf8(password);
+  let derived: Uint8Array | null = null;
+  let rawCopy: Uint8Array<ArrayBuffer> | null = null;
+  try {
+    if (kdf.name === 'Argon2id') {
+      const memory = kdf.memory ?? DEFAULT_ARGON2_MEMORY_MIB;
+      const parallelism = kdf.parallelism ?? DEFAULT_ARGON2_PARALLELISM;
+      assertArgon2Params(kdf.iterations, memory, parallelism);
+      derived = await argon2idAsync(passwordBytes, salt, {
+        t: kdf.iterations,
+        m: memory * 1024,
+        p: parallelism,
+        dkLen: 32,
+      });
+      rawCopy = new Uint8Array(new ArrayBuffer(derived.length));
+      rawCopy.set(derived);
       return await crypto.subtle.importKey(
         'raw',
         rawCopy,
@@ -207,45 +210,53 @@ export async function deriveVaultKey(
         options.extractable ?? false,
         ['encrypt', 'decrypt'],
       );
-    } finally {
-      rawCopy.fill(0);
     }
-  }
 
-  if (kdf.name !== 'PBKDF2-SHA256') {
-    throw new VaultError('unsupported_kdf', `Unsupported key derivation function: ${String(kdf.name)}`);
-  }
-  assertIterations(kdf.iterations);
+    if (kdf.name !== 'PBKDF2-SHA256') {
+      throw new VaultError('unsupported_kdf', `Unsupported key derivation function: ${String(kdf.name)}`);
+    }
+    assertIterations(kdf.iterations);
 
-  const material = await crypto.subtle.importKey('raw', utf8(password), 'PBKDF2', false, [
-    'deriveKey',
-  ]);
-  return crypto.subtle.deriveKey(
-    {
-      name: 'PBKDF2',
-      hash: 'SHA-256',
-      salt,
-      iterations: kdf.iterations,
-    },
-    material,
-    { name: 'AES-GCM', length: 256 },
-    options.extractable ?? false,
-    ['encrypt', 'decrypt'],
-  );
+    const material = await crypto.subtle.importKey('raw', passwordBytes, 'PBKDF2', false, [
+      'deriveKey',
+    ]);
+    return await crypto.subtle.deriveKey(
+      {
+        name: 'PBKDF2',
+        hash: 'SHA-256',
+        salt,
+        iterations: kdf.iterations,
+      },
+      material,
+      { name: 'AES-GCM', length: 256 },
+      options.extractable ?? false,
+      ['encrypt', 'decrypt'],
+    );
+  } finally {
+    zeroize(passwordBytes, derived, rawCopy);
+  }
 }
 
 export async function exportVaultKey(key: CryptoKey): Promise<string> {
   const raw = (await crypto.subtle.exportKey('raw', key)) as ArrayBuffer;
-  return bytesToBase64(new Uint8Array(raw));
+  try {
+    return bytesToBase64(new Uint8Array(raw));
+  } finally {
+    zeroize(raw);
+  }
 }
 
 export async function importVaultKey(rawBase64: string): Promise<CryptoKey> {
   const raw = base64ToBytes(rawBase64);
-  if (raw.length !== 32) throw new VaultError('invalid_key', 'Vault key must be 32 bytes');
-  return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM', length: 256 }, false, [
-    'encrypt',
-    'decrypt',
-  ]);
+  try {
+    if (raw.length !== 32) throw new VaultError('invalid_key', 'Vault key must be 32 bytes');
+    return await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM', length: 256 }, false, [
+      'encrypt',
+      'decrypt',
+    ]);
+  } finally {
+    zeroize(raw);
+  }
 }
 
 export async function encryptVaultItem(
@@ -254,11 +265,16 @@ export async function encryptVaultItem(
   aad: string,
   options: { aadVersion?: 1 | 2 } = {},
 ): Promise<VaultBlobDTO> {
-  const validated = validatePlaintext(plaintext);
-  return encryptAesGcmBlob(key, utf8(JSON.stringify(validated)), aad, {
-    aadVersion: options.aadVersion,
-    withEnvelope: true,
-  });
+  const validated = validateVaultItemPlaintext(plaintext);
+  const plainBytes = utf8(JSON.stringify(validated));
+  try {
+    return await encryptAesGcmBlob(key, plainBytes, aad, {
+      aadVersion: options.aadVersion,
+      withEnvelope: true,
+    });
+  } finally {
+    zeroize(plainBytes);
+  }
 }
 
 export async function decryptVaultItem(
@@ -274,11 +290,15 @@ export async function decryptVaultItem(
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(new TextDecoder().decode(plaintext));
-  } catch {
-    throw new VaultError('invalid_plaintext', 'Decrypted vault item is not valid JSON');
+    try {
+      parsed = JSON.parse(new TextDecoder().decode(plaintext));
+    } catch {
+      throw new VaultError('invalid_plaintext', 'Decrypted vault item is not valid JSON');
+    }
+  } finally {
+    zeroize(plaintext);
   }
-  return validatePlaintext(parsed);
+  return validateVaultItemPlaintext(parsed);
 }
 
 /**
@@ -291,10 +311,16 @@ export async function wrapRawSecret(
   rawSecret: Uint8Array,
   aad: string,
 ): Promise<VaultBlobDTO> {
-  return encryptAesGcmBlob(key, new Uint8Array(rawSecret), aad, {
-    aadVersion: 2,
-    withEnvelope: true,
-  });
+  const copy = new Uint8Array(new ArrayBuffer(rawSecret.length));
+  copy.set(rawSecret);
+  try {
+    return await encryptAesGcmBlob(key, copy, aad, {
+      aadVersion: 2,
+      withEnvelope: true,
+    });
+  } finally {
+    zeroize(copy);
+  }
 }
 
 export async function unwrapRawSecret(
@@ -315,56 +341,18 @@ export async function createVaultCheck(key: CryptoKey): Promise<VaultBlobDTO> {
 }
 
 export async function verifyVaultCheck(key: CryptoKey, blob: VaultBlobDTO): Promise<boolean> {
+  let plain: ArrayBuffer | null = null;
   try {
-    const plain = await decryptAesGcmBlob(key, blob, VAULT_CHECK_AAD, {
+    plain = await decryptAesGcmBlob(key, blob, VAULT_CHECK_AAD, {
       checkEnvelope: false,
       decryptError: 'Vault check failed',
     });
     return timingSafeEqual(new TextDecoder().decode(plain), VAULT_CHECK_PLAINTEXT);
   } catch {
     return false;
+  } finally {
+    zeroize(plain);
   }
-}
-
-export interface PasswordStrength {
-  score: 0 | 1 | 2 | 3 | 4;
-  label: string;
-  entropyBits: number;
-}
-
-export function generatePassword(length = 20): string {
-  if (!Number.isInteger(length) || length < 12 || length > 128) {
-    throw new VaultError('invalid_length', 'Password length must be between 12 and 128');
-  }
-  const sets = [
-    'abcdefghijkmnopqrstuvwxyz',
-    'ABCDEFGHJKLMNPQRSTUVWXYZ',
-    '23456789',
-    '!@#$%^&*()-_=+[]{};:,.?',
-  ];
-  const all = sets.join('');
-  const chars: string[] = sets.map((set) => set[randomInt(set.length)]);
-  while (chars.length < length) chars.push(all[randomInt(all.length)]);
-  for (let i = chars.length - 1; i > 0; i -= 1) {
-    const j = randomInt(i + 1);
-    const tmp = chars[i];
-    chars[i] = chars[j];
-    chars[j] = tmp;
-  }
-  return chars.join('');
-}
-
-export function passwordStrength(password: string): PasswordStrength {
-  let pool = 0;
-  if (/[a-z]/.test(password)) pool += 26;
-  if (/[A-Z]/.test(password)) pool += 26;
-  if (/\d/.test(password)) pool += 10;
-  if (/[^A-Za-z0-9]/.test(password)) pool += 32;
-  const entropyBits = password.length > 0 && pool > 0 ? Math.round(password.length * Math.log2(pool)) : 0;
-  const score: PasswordStrength['score'] =
-    entropyBits >= 100 ? 4 : entropyBits >= 75 ? 3 : entropyBits >= 55 ? 2 : entropyBits >= 35 ? 1 : 0;
-  const labels = ['Very weak', 'Weak', 'Fair', 'Strong', 'Excellent'] as const;
-  return { score, label: labels[score], entropyBits };
 }
 
 /**
@@ -511,42 +499,5 @@ async function decryptAesGcmBlob(
     );
   } catch {
     throw new VaultError('decrypt_failed', options.decryptError);
-  }
-}
-
-function validatePlaintext(value: unknown): VaultItemPlaintext {
-  if (!value || typeof value !== 'object') {
-    throw new VaultError('invalid_plaintext', 'Vault item must be an object');
-  }
-  const item = value as Record<string, unknown>;
-  const required = ['label', 'username', 'password'] as const;
-  for (const field of required) {
-    if (typeof item[field] !== 'string' || (item[field] as string).length > 4096) {
-      throw new VaultError('invalid_plaintext', `Vault item field "${field}" is invalid`);
-    }
-  }
-  const optional = ['url', 'notes', 'totp'] as const;
-  for (const field of optional) {
-    if (item[field] !== undefined && (typeof item[field] !== 'string' || (item[field] as string).length > 8192)) {
-      throw new VaultError('invalid_plaintext', `Vault item field "${field}" is invalid`);
-    }
-  }
-  return {
-    label: item.label as string,
-    username: item.username as string,
-    password: item.password as string,
-    ...(typeof item.url === 'string' ? { url: item.url } : {}),
-    ...(typeof item.notes === 'string' ? { notes: item.notes } : {}),
-    ...(typeof item.totp === 'string' ? { totp: item.totp } : {}),
-  };
-}
-
-function randomInt(maxExclusive: number): number {
-  if (maxExclusive <= 0) return 0;
-  const limit = 256 - (256 % maxExclusive);
-  const buffer = new Uint8Array(1);
-  for (;;) {
-    crypto.getRandomValues(buffer);
-    if (buffer[0] < limit) return buffer[0] % maxExclusive;
   }
 }
