@@ -1,6 +1,6 @@
 {
   "name": "clavis",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "private": true,
   "description": "Self-hosted, zero-knowledge email identity, password vault, and AI key-custody gateway on Cloudflare.",
   "homepage": "https://clavis.wiki",

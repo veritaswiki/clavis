@@ -4,6 +4,20 @@ All notable changes to Clavis are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Clavis adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.5] - 2026-12-04
+
+### Security
+- **Edge Security Headers for Workers Static Assets (`apps/web/public/_headers`):** Added Cloudflare Workers Static Assets `_headers` so SPA HTML documents (`/`, `/setup`, `/login`, `/settings`, etc.) served directly at the edge enforce the full bank-grade header suite (`Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Permissions-Policy`), blocking injected third-party beacons.
+
+### Fixed
+- **Cloudflare Workers PBKDF2 Hard-Cap Compatibility (`apps/worker/src/lib/owner-auth.ts`):** Capped server-side owner auth `PBKDF2-SHA256` at `100,000` iterations (`OWNER_PBKDF2_ITERATIONS` / `MAX_OWNER_PBKDF2_ITERATIONS`) to comply with Cloudflare Workers production BoringSSL WebCrypto limits (preventing `NotSupportedError` / HTTP 500 on `POST /api/v1/setup`), while preserving 12–200 char passphrases, persistent SQLite exponential backoff lockout, and client-side 64 MiB Argon2id vault KDF.
+- **Cloudflare 1-Click Connect Token Template & Permissions (`packages/shared/src/domain.ts`):** Switched the pre-filled token creation link to the Account API Token endpoint (`https://dash.cloudflare.com/?to=/:account/api-tokens`) with all 7 canonical 32-char hex permission group IDs (including `Email Routing Rules Write` and `Email Sending Write`) so catch-all routing and outbound mail configure reliably on first click.
+- **Duplicate Subdomain Prevention & Active Worker Auto-Detection (`packages/shared/src/domain.ts`, `apps/worker/src/lib/cloudflare-connect.ts`, `apps/web/src/components/cloudflare-connect-card.tsx`, `scripts/deploy/`):** Added `suggestSubdomainPrefixForZone` so domains beginning with `clavis` (such as `clavis.wiki`) suggest `app.*` instead of `clavis.clavis.*`; auto-matched active custom-domain zones, prefixes, and target Workers via `/workers/domains`; and skipped redundant Email Routing enable requests when already `ready`.
+- **Accurate `domainMxOk` Persistence Across Connect & Setup (`apps/worker/src/routes/cloudflare-connect.ts`, `apps/worker/src/routes/setup.ts`):** Added DoH MX verification when Email Routing setup is skipped during connect, preserved verified `domainMxOk` state on `POST /api/v1/setup`, and added a bounded 2-second MX check before falling back to `waitUntil` so the dashboard no longer flashes false MX warnings after onboarding.
+- **Vault Delta Sync Revision Rollback (`HTTP 409 revision_conflict`) (`apps/web/src/pages/use-vault-page.ts`, `apps/web/src/lib/vault-sync.ts`):** Coalesced overlapping vault sync calls and maintained an atomic per-identity cache inside the keyed async queue so deleting an item immediately after editing never collides with a stale pre-queue snapshot.
+- **Unknown `/api/*` Routing (`apps/worker/src/app.ts`):** Ensured unmatched `/api` and `/api/*` requests return `404` JSON instead of falling through to the SPA `index.html`.
+- **Mobile Dashboard Domain Card Typography (`apps/web/src/pages/dashboard.tsx`):** Adjusted mobile monospace sizing (`text-sm leading-7 sm:text-lg`) and added a full-domain tooltip on the Overview `DOMAIN` card to avoid truncating short domains at `390px`.
+
 ## [0.2.4] - 2026-12-04
 
 ### Added

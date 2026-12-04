@@ -9,7 +9,7 @@
 import type { IdentityDTO } from './identity-types';
 import type { MailSummaryDTO } from './mail-types';
 
-export const CLAVIS_VERSION = '0.2.4';
+export const CLAVIS_VERSION = '0.2.5';
 
 export const API_PREFIX = '/api/v1';
 export const API_PATHS = {

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Clavis",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "One-tap sign-in with your own domain, plus a zero-knowledge password vault. Self-hosted on Cloudflare.",
   "homepage_url": "https://clavis.wiki",
   "minimum_chrome_version": "120",
