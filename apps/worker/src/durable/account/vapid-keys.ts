@@ -1,6 +1,6 @@
 import { bytesToBase64Url, utf8 } from '@clavis/shared';
 import { internalJson } from '../../lib/do';
-import { EnvelopeWrapManager, MANAGED_PREFIX, WRAPPED_PREFIX } from '../../lib/kek-wrap';
+import { EnvelopeWrapManager, isWrappedEnvelope } from '../../lib/kek-wrap';
 import { getVapidConfig, resolveVapidSubject, type VapidConfig } from '../../lib/webpush';
 import { getMeta, setMeta, type AccountStore } from './types';
 
@@ -33,7 +33,7 @@ function vapidPrivateAad(publicKey: string): Uint8Array<ArrayBuffer> {
 }
 
 function isWrappedVapidPrivateKey(value: string): boolean {
-  return value.startsWith(WRAPPED_PREFIX) || value.startsWith(MANAGED_PREFIX);
+  return isWrappedEnvelope(value);
 }
 
 async function loadOrUpgradeStoredVapid(

@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
-import { deleteCookie, setCookie } from 'hono/cookie';
-import { SESSION_COOKIE, type ApiErrorBody } from '@clavis/shared';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { HOST_SESSION_COOKIE, SESSION_COOKIE, type ApiErrorBody } from '@clavis/shared';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -32,18 +32,58 @@ export function forbidden(c: Context, message = 'Not allowed') {
   return apiError(c, 403, 'forbidden', message);
 }
 
+export function isHttpsRequest(c: Context): boolean {
+  return new URL(c.req.url).protocol === 'https:';
+}
+
+export function getSessionCookie(c: Context): string | null {
+  return getCookie(c, HOST_SESSION_COOKIE) ?? getCookie(c, SESSION_COOKIE) ?? null;
+}
+
 export function setSessionCookie(c: Context, token: string, maxAge: number): void {
+  if (isHttpsRequest(c)) {
+    // `__Host-` prefix enforces Secure + Path=/ + no Domain attribute (RFC 6265bis).
+    setCookie(c, HOST_SESSION_COOKIE, token, {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'Strict',
+      path: '/',
+      maxAge,
+    });
+    deleteCookie(c, SESSION_COOKIE, {
+      path: '/',
+      httpOnly: true,
+      secure: true,
+      sameSite: 'Strict',
+    });
+    return;
+  }
   setCookie(c, SESSION_COOKIE, token, {
     httpOnly: true,
-    secure: true,
-    sameSite: 'Lax',
+    secure: false,
+    sameSite: 'Strict',
     path: '/',
     maxAge,
   });
 }
 
 export function clearSessionCookie(c: Context): void {
-  deleteCookie(c, SESSION_COOKIE, { path: '/', secure: true, sameSite: 'Lax' });
+  if (isHttpsRequest(c)) {
+    deleteCookie(c, HOST_SESSION_COOKIE, {
+      path: '/',
+      httpOnly: true,
+      secure: true,
+      sameSite: 'Strict',
+    });
+    deleteCookie(c, SESSION_COOKIE, {
+      path: '/',
+      httpOnly: true,
+      secure: true,
+      sameSite: 'Strict',
+    });
+    return;
+  }
+  deleteCookie(c, SESSION_COOKIE, { path: '/', httpOnly: true, sameSite: 'Strict' });
 }
 
 export function extractBearerToken(authorization: string | null | undefined): string | null {

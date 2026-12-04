@@ -12,7 +12,11 @@ import { SecretBox } from '../src/durable/gateway/secret-box';
 import type { Env } from '../src/env';
 import { doPost } from '../src/lib/do';
 import { DoSql } from '../src/lib/do-sql';
-import { EnvelopeWrapManager, MANAGED_PREFIX, WRAPPED_PREFIX } from '../src/lib/kek-wrap';
+import {
+  EnvelopeWrapManager,
+  MANAGED_PREFIX,
+  WRAPPED_V2_PREFIX,
+} from '../src/lib/kek-wrap';
 import { bwAttachmentR2Key, mailR2Keys } from '../src/lib/r2-keys';
 import { DEFAULT_VAPID_SUBJECT, resolveVapidSubject } from '../src/lib/webpush';
 import {
@@ -81,7 +85,7 @@ describe('worker core architecture refactor invariants', () => {
         },
       );
       expect(new TextDecoder().decode(unwrappedAndUpgraded)).toBe('0123456789abcdef0123456789abcdef');
-      expect(upgradedValue.startsWith(WRAPPED_PREFIX)).toBe(true);
+      expect(upgradedValue.startsWith(WRAPPED_V2_PREFIX)).toBe(true);
       expect(sql.getMeta('gateway_meta', 'gateway_wrap_key_v1')).toBeNull();
       expect(txSpy).toHaveBeenCalledTimes(2);
 

@@ -2,6 +2,9 @@ import { DurableObject } from 'cloudflare:workers';
 import type { Env } from '../env';
 import { internalError, internalJson } from '../lib/do';
 import { DoSql, SlidingWindowRateLimiter } from '../lib/do-sql';
+import { isWrappedEnvelope } from '../lib/kek-wrap';
+import { getAccountAuditChainedCount, verifyAccountAuditResponse } from './account/audit-ledger';
+import { ensureHybridAuditPublicKey, signAuditCheckpointResponse } from './account/audit-signing';
 import {
   changeOwnerPassword,
   checkLoginRateLimit,
@@ -23,12 +26,16 @@ import {
   addAudit,
   consumePairing,
   consumeRealtimeTicket,
+  countActiveSessions,
   createPairing,
   createRealtimeTicket,
+  listActiveSessions,
   listAudit,
   listExtensionTokens,
   revokeExtensionToken,
+  revokeOtherSessions,
   revokeSession,
+  revokeSessionById,
   validateSession,
 } from './account/sessions-pairing';
 import {
@@ -74,7 +81,8 @@ import {
   listOidcClients,
 } from './account/oidc-clients';
 import { migrateAccountSchema } from './account/schema';
-import type { AccountState, AccountStore, SessionValidation } from './account/types';
+import type { AccountState, AccountStore, SessionValidation, VaultKeyRow } from './account/types';
+import { getMeta } from './account/types';
 import { getVapidInternalResponse, getVapidPublicResponse } from './account/vapid-keys';
 
 export type { AccountState, SessionValidation };
@@ -144,11 +152,20 @@ export class AccountDO extends DurableObject<Env> {
     if (method === 'POST' && path === '/owner/change-password') {
       return changeOwnerPassword(s, await request.json());
     }
+    if (method === 'GET' && path === '/sessions') {
+      return internalJson(listActiveSessions(s, url.searchParams.get('currentSessionId')));
+    }
     if (method === 'POST' && path === '/sessions/validate') {
       return validateSession(s, await request.json());
     }
     if (method === 'POST' && path === '/sessions/revoke') {
       return revokeSession(s, await request.json());
+    }
+    if (method === 'POST' && path === '/sessions/revoke-by-id') {
+      return revokeSessionById(s, await request.json());
+    }
+    if (method === 'POST' && path === '/sessions/revoke-others') {
+      return revokeOtherSessions(s, await request.json());
     }
     if (method === 'GET' && path === '/tokens') return internalJson(listExtensionTokens(s));
     if (method === 'POST' && path === '/tokens/revoke') {
@@ -189,6 +206,43 @@ export class AccountDO extends DurableObject<Env> {
     if (method === 'POST' && path === '/setup/complete') return completeSetup(s);
     if (method === 'GET' && path === '/audit') return internalJson(listAudit(s, url));
     if (method === 'POST' && path === '/audit') return addAudit(s, await request.json());
+    if (method === 'GET' && path === '/audit/verify') return verifyAccountAuditResponse(s);
+    if (method === 'POST' && path === '/audit/sign-checkpoint') {
+      return signAuditCheckpointResponse(s, await request.json());
+    }
+    if (method === 'GET' && path === '/security/summary') {
+      const activeSessions = countActiveSessions(s);
+      const accountChainedEntries = getAccountAuditChainedCount(s);
+      const storedVapidPrivate = getMeta(s, 'vapid_private_key_v1');
+      const vapidEncrypted = Boolean(s.env.VAPID_PRIVATE_KEY) || !storedVapidPrivate || isWrappedEnvelope(storedVapidPrivate);
+      let hybridSigningReady = false;
+      let signatureKeyId: string | null = null;
+      try {
+        const pub = await ensureHybridAuditPublicKey(s);
+        hybridSigningReady = true;
+        signatureKeyId = pub.keyId;
+      } catch {
+        hybridSigningReady = false;
+      }
+      const vk = s.db.one<VaultKeyRow>('SELECT * FROM vault_key WHERE id = 1');
+      let vaultKdf: string | null = null;
+      if (vk) {
+        try {
+          const parsed = JSON.parse(vk.kdf_json) as { name?: string };
+          vaultKdf = typeof parsed.name === 'string' ? parsed.name : null;
+        } catch {
+          vaultKdf = null;
+        }
+      }
+      return internalJson({
+        activeSessions,
+        accountChainedEntries,
+        hybridSigningReady,
+        signatureKeyId,
+        vapidEncrypted,
+        vaultKdf,
+      });
+    }
     if (method === 'POST' && path === '/realtime/ticket') return createRealtimeTicket(s);
     if (method === 'POST' && path === '/realtime/consume') {
       return consumeRealtimeTicket(s, await request.json());

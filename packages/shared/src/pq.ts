@@ -139,8 +139,8 @@ export async function generatePqHybridShareKeypair(): Promise<PqHybridKemKeypair
     true,
     ['deriveBits'],
   )) as CryptoKeyPair;
-  const ecSpki = new Uint8Array(await crypto.subtle.exportKey('spki', ecPair.publicKey));
-  const ecPkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', ecPair.privateKey));
+  const ecSpki = new Uint8Array((await crypto.subtle.exportKey('spki', ecPair.publicKey)) as ArrayBuffer);
+  const ecPkcs8 = new Uint8Array((await crypto.subtle.exportKey('pkcs8', ecPair.privateKey)) as ArrayBuffer);
   const mlKem = ml_kem768.keygen();
   try {
     const ecSpkiB64u = bytesToBase64Url(ecSpki);
@@ -200,7 +200,7 @@ export async function encryptPqHybridShare(
   let ssPq: Uint8Array | null = null;
   let plainBytes: Uint8Array<ArrayBuffer> | null = null;
   try {
-    const epkSpki = new Uint8Array(await crypto.subtle.exportKey('spki', ephemeral.publicKey));
+    const epkSpki = new Uint8Array((await crypto.subtle.exportKey('spki', ephemeral.publicKey)) as ArrayBuffer);
     const derivedBits = await crypto.subtle.deriveBits(
       { name: 'ECDH', public: recipientEcKey } as unknown as Parameters<SubtleCrypto['deriveBits']>[0],
       ephemeral.privateKey,
@@ -387,8 +387,8 @@ export async function generateHybridAuditSigningKeypair(): Promise<HybridAuditSi
     true,
     ['sign', 'verify'],
   )) as CryptoKeyPair;
-  const ecdsaSpki = new Uint8Array(await crypto.subtle.exportKey('spki', ecdsaPair.publicKey));
-  const ecdsaPkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', ecdsaPair.privateKey));
+  const ecdsaSpki = new Uint8Array((await crypto.subtle.exportKey('spki', ecdsaPair.publicKey)) as ArrayBuffer);
+  const ecdsaPkcs8 = new Uint8Array((await crypto.subtle.exportKey('pkcs8', ecdsaPair.privateKey)) as ArrayBuffer);
   const mlDsa = ml_dsa65.keygen();
   try {
     const pubHash = new Uint8Array(

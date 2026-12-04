@@ -7,7 +7,12 @@ import type { Env } from '../../env';
 import { internalError, internalJson } from '../../lib/do';
 import type { DoSql } from '../../lib/do-sql';
 import { clampInt, futureIso, nowIso, randomToken } from '../../lib/ids';
-import { verifyPasskeyDeleteProof, type OwnerAuthProof } from '../../lib/owner-auth-proof';
+import type { TransactionStorage } from '../../lib/kek-wrap';
+import {
+  consumeGatewayAuthProofJti,
+  verifyPasskeyDeleteProof,
+  type OwnerAuthProof,
+} from '../../lib/owner-auth-proof';
 import {
   toApprovalDto,
   toTrustWindowDto,
@@ -41,6 +46,7 @@ export class ApprovalService {
   constructor(
     private readonly sql: DoSql,
     private readonly env: Env,
+    private readonly storage?: TransactionStorage,
   ) {}
 
   private async verifyAndAdvancePasskey(input: {
@@ -297,7 +303,10 @@ export class ApprovalService {
     const now = nowIso();
     let authorized = false;
     if (input.ownerAuthProof !== undefined) {
-      authorized = await verifyPasskeyDeleteProof(this.env, id, input.ownerAuthProof);
+      authorized = await verifyPasskeyDeleteProof(this.env, id, input.ownerAuthProof, Date.now(), {
+        consumeJti: (jti, expiresAt) =>
+          consumeGatewayAuthProofJti(this.sql, this.storage, jti, expiresAt),
+      });
     }
     if (!authorized && input.assertion && input.challengeId) {
       this.sql.exec('DELETE FROM webauthn_challenges WHERE expires_at <= ?', now);

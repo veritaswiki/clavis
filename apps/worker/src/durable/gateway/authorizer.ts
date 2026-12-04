@@ -72,8 +72,8 @@ export class CustodyAuthorizer {
     if (!cred) {
       return internalError(404, 'credential_not_found', 'Service credential not found');
     }
-    const refuseOwner = (reason: string, actionSummary: string): Response => {
-      const auditId = this.quotas.insertAudit({
+    const refuseOwner = async (reason: string, actionSummary: string): Promise<Response> => {
+      const auditId = await this.quotas.insertAudit({
         outcome: 'refused',
         refusalReason: reason,
         agentId: 'owner-console',
@@ -130,7 +130,7 @@ export class CustodyAuthorizer {
     let serviceName = input.service ?? 'unknown';
     let validatedTargetHost: string | null = input.targetHost ?? null;
 
-    const refuse = (
+    const refuse = async (
       reason: string,
       status = 403,
       opts: {
@@ -138,8 +138,8 @@ export class CustodyAuthorizer {
         httpMethod?: string | null;
         stoppedForToday?: boolean;
       } = {},
-    ): Response => {
-      const auditId = this.quotas.insertAudit({
+    ): Promise<Response> => {
+      const auditId = await this.quotas.insertAudit({
         outcome: 'refused',
         refusalReason: reason,
         agentId: principal.id,
@@ -164,7 +164,7 @@ export class CustodyAuthorizer {
       });
     };
 
-    const refusePolicy = (failure: PolicyRefusal): Response =>
+    const refusePolicy = (failure: PolicyRefusal): Promise<Response> =>
       refuse(failure.reason, failure.status ?? 403, {
         credentialId: failure.credentialId,
         httpMethod: failure.httpMethod,
@@ -344,7 +344,7 @@ export class CustodyAuthorizer {
     return null;
   }
 
-  private requestOrDeduplicateApproval(params: {
+  private async requestOrDeduplicateApproval(params: {
     input: AuthorizeInput;
     cred: CredentialRow | null;
     serviceName: string;
@@ -353,8 +353,8 @@ export class CustodyAuthorizer {
     validatedTargetHost: string | null;
     reason: string;
     now: string;
-    refuse: (reason: string, status?: number) => Response;
-  }): Response {
+    refuse: (reason: string, status?: number) => Promise<Response>;
+  }): Promise<Response> {
     const { input, cred, serviceName, quotaCredKey, scopeDigest, validatedTargetHost, reason, now } =
       params;
     const { principal, toolName } = input;
@@ -407,7 +407,7 @@ export class CustodyAuthorizer {
         authorized: false,
         outcome: 'pending_approval',
         status: 202,
-        auditId: insertPendingAudit(),
+        auditId: await insertPendingAudit(),
         approval: toApprovalDto(existingPending),
         refusalReason: reason,
         deduplicated: true,
@@ -452,7 +452,7 @@ export class CustodyAuthorizer {
       authorized: false,
       outcome: 'pending_approval',
       status: 202,
-      auditId: insertPendingAudit(),
+      auditId: await insertPendingAudit(),
       approval,
       refusalReason: reason,
     });

@@ -10,9 +10,9 @@ import {
 import { internalError, internalJson } from '../../lib/do';
 import { futureIso, normalizeEmail, nowIso, randomToken, sha256Hex } from '../../lib/ids';
 import { validatePushEndpoint } from '../../lib/webpush';
+import { recordAudit } from './audit-ledger';
 import {
   getMeta,
-  recordAudit,
   sanitizeLabel,
   setMeta,
   type AccountStore,
@@ -62,7 +62,7 @@ export async function createAliasKey(
     now,
     expiresAt,
   );
-  recordAudit(store, 'auth.alias_key_created', 'owner', { id, label, scope: 'alias_gen' }, null);
+  await recordAudit(store, 'auth.alias_key_created', 'owner', { id, label, scope: 'alias_gen' }, null);
   return internalJson(
     {
       id,
@@ -98,11 +98,11 @@ export async function validateAliasKey(
   return internalJson({ valid: true, id: row.id, label: row.label, scope: 'alias_gen' });
 }
 
-export function revokeAliasKey(store: AccountStore, body: { id?: string }): Response {
+export async function revokeAliasKey(store: AccountStore, body: { id?: string }): Promise<Response> {
   const id = typeof body.id === 'string' ? body.id : '';
   if (!id) return internalError(400, 'invalid_request', 'Alias key id is required');
   store.db.exec('UPDATE alias_keys SET revoked_at = ? WHERE id = ?', nowIso(), id);
-  recordAudit(store, 'auth.alias_key_revoked', 'owner', { id }, null);
+  await recordAudit(store, 'auth.alias_key_revoked', 'owner', { id }, null);
   return internalJson({ ok: true });
 }
 
@@ -115,10 +115,10 @@ export function getOtpForwarding(store: AccountStore): OtpForwardingSettingsDTO 
   };
 }
 
-export function setOtpForwarding(
+export async function setOtpForwarding(
   store: AccountStore,
   body: { enabled?: boolean; destination?: string | null },
-): Response {
+): Promise<Response> {
   const enabled = Boolean(body.enabled);
   const rawDest = typeof body.destination === 'string' ? body.destination.trim() : '';
   const destination = rawDest ? normalizeEmail(rawDest) : null;
@@ -138,7 +138,7 @@ export function setOtpForwarding(
   } else {
     store.db.exec("DELETE FROM meta WHERE key = 'otp_forward_destination'");
   }
-  recordAudit(
+  await recordAudit(
     store,
     'settings.otp_forwarding_updated',
     'owner',
@@ -304,10 +304,10 @@ export function getCustomDomainState(store: AccountStore): {
   };
 }
 
-export function setCustomDomainState(
+export async function setCustomDomainState(
   store: AccountStore,
   body: { customDomain?: string | null; envDomain?: string | null; ip?: string | null },
-): Response {
+): Promise<Response> {
   const raw = typeof body.customDomain === 'string' ? body.customDomain.trim() : '';
   const ip = typeof body.ip === 'string' ? body.ip : null;
 
@@ -320,7 +320,7 @@ export function setCustomDomainState(
     } else {
       store.db.exec("DELETE FROM meta WHERE key = 'custom_domain_cleared_env'");
     }
-    recordAudit(
+    await recordAudit(
       store,
       'settings.custom_domain_cleared',
       'owner',
@@ -337,7 +337,7 @@ export function setCustomDomainState(
 
   setMeta(store, 'custom_domain', parsed.value.hostname);
   store.db.exec("DELETE FROM meta WHERE key = 'custom_domain_cleared_env'");
-  recordAudit(
+  await recordAudit(
     store,
     'settings.custom_domain_updated',
     'owner',
@@ -362,10 +362,10 @@ export function getMailRetention(store: AccountStore): MailRetentionSettingsDTO 
   };
 }
 
-export function setMailRetention(
+export async function setMailRetention(
   store: AccountStore,
   body: { retentionDays?: number; ip?: string | null },
-): Response {
+): Promise<Response> {
   const days = body.retentionDays;
   if (typeof days !== 'number' || !Number.isInteger(days) || days < 0 || days > 3650) {
     return internalError(
@@ -375,7 +375,7 @@ export function setMailRetention(
     );
   }
   setMeta(store, 'mail_retention_days', String(days));
-  recordAudit(
+  await recordAudit(
     store,
     'settings.mail_retention_updated',
     'owner',

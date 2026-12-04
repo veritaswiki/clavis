@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from '../env';
-import { internalError } from '../lib/do';
+import { internalError, internalJson } from '../lib/do';
 import { DoSql } from '../lib/do-sql';
 import { safeJsonRequest } from '../lib/http';
 import { GatewayAccessStore } from './gateway/agents-access';
@@ -44,7 +44,7 @@ export class GatewayDO extends DurableObject<Env> {
     this.credentials = new GatewayCredentialStore(this.sql, this.secrets);
     this.access = new GatewayAccessStore(this.sql);
     this.authorizer = new CustodyAuthorizer(this.sql, this.secrets, this.quotas);
-    this.approvals = new ApprovalService(this.sql, env);
+    this.approvals = new ApprovalService(this.sql, env, ctx.storage);
     this.shares = new SecretShareStore(this.sql);
     this.drafts = new MailDraftStore(this.sql);
   }
@@ -153,9 +153,19 @@ export class GatewayDO extends DurableObject<Env> {
         http_status INTEGER,
         cost_estimate_usd REAL NOT NULL DEFAULT 0,
         latency_ms INTEGER NOT NULL DEFAULT 0,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        seq INTEGER,
+        prev_hash TEXT,
+        entry_hash TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_gw_audit_created ON custody_audit(created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS consumed_auth_proofs (
+        jti_hash TEXT PRIMARY KEY,
+        expires_at TEXT NOT NULL,
+        consumed_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_gw_consumed_proofs_expires ON consumed_auth_proofs(expires_at);
 
       CREATE TABLE IF NOT EXISTS approval_requests (
         id TEXT PRIMARY KEY,
@@ -274,6 +284,9 @@ export class GatewayDO extends DurableObject<Env> {
       'ALTER TABLE mail_drafts ADD COLUMN updated_at TEXT',
       "ALTER TABLE service_credentials ADD COLUMN allowed_paths_json TEXT NOT NULL DEFAULT '[]'",
       "ALTER TABLE service_credentials ADD COLUMN denied_paths_json TEXT NOT NULL DEFAULT '[]'",
+      'ALTER TABLE custody_audit ADD COLUMN seq INTEGER',
+      'ALTER TABLE custody_audit ADD COLUMN prev_hash TEXT',
+      'ALTER TABLE custody_audit ADD COLUMN entry_hash TEXT',
     ]) {
       try {
         this.sql.exec(stmt);
@@ -281,6 +294,7 @@ export class GatewayDO extends DurableObject<Env> {
         // Column already exists
       }
     }
+    this.sql.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_gw_audit_seq ON custody_audit(seq)');
     this.sql.exec(
       'CREATE INDEX IF NOT EXISTS idx_gw_drafts_status_updated ON mail_drafts(status, updated_at DESC, created_at DESC)',
     );
@@ -352,6 +366,16 @@ export class GatewayDO extends DurableObject<Env> {
 
     // Immutable Custody Audit & Cost Ledger
     if (path === '/audit' && method === 'GET') return this.quotas.listAudit(url.searchParams.get('limit'));
+    if (path === '/audit/verify' && method === 'GET') return this.quotas.verifyAuditLedger();
+    if (path === '/security/summary' && method === 'GET') {
+      const passkeyCount =
+        this.sql.one<{ count: number }>('SELECT COUNT(*) AS count FROM webauthn_credentials')
+          ?.count ?? 0;
+      return internalJson({
+        passkeyCount,
+        gatewayChainedEntries: this.quotas.getAuditChainedCount(),
+      });
+    }
 
     // Biometric WebAuthn Credentials + Challenges + Async Approvals + Trust Windows
     if (path === '/webauthn/challenges' && method === 'POST') {

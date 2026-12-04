@@ -31,6 +31,7 @@ import { domainSettingsRoutes } from './routes/domain-settings';
 import { cloudflareConnectRoutes } from './routes/cloudflare-connect';
 import { mcpRoutes } from './routes/mcp';
 import { oidcAdminRoutes, oidcPublicRoutes } from './routes/oidc';
+import { auditVerifyRoutes, securityRoutes } from './routes/security';
 
 export function createApp(): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -64,6 +65,8 @@ export function createApp(): Hono<AppEnv> {
   api.route('/shares', publicShareRoutes);
   // Addy.io compatible endpoint (strictly scoped to `alias_gen` keys)
   api.route('/aliases', addyAliasRoutes);
+  api.route('/security', securityRoutes);
+  api.route('/audit', auditVerifyRoutes);
 
   api.get('/audit', requireAuth, requireWeb, async (c) => {
     const limit = c.req.query('limit') ?? '50';

@@ -1,7 +1,7 @@
 import { bytesToBase64Url, randomBytes, utf8 } from '@clavis/shared';
 import { internalJson } from '../../lib/do';
 import { nowIso } from '../../lib/ids';
-import { EnvelopeWrapManager, MANAGED_PREFIX } from '../../lib/kek-wrap';
+import { EnvelopeWrapManager, MANAGED_PREFIX, WRAPPED_V2_PREFIX } from '../../lib/kek-wrap';
 import type { AccountStore } from './types';
 
 const OIDC_META_TABLE = 'meta';
@@ -56,20 +56,24 @@ export class OidcKeyManager {
   private async loadExisting(existing: OidcKeyRow): Promise<LoadedSigningKey> {
     const aad = utf8(`clavis:oidc-private-jwk:v1:${existing.kid}`);
     const isManaged = existing.private_jwk_ct.startsWith(MANAGED_PREFIX);
+    const isV2 = existing.private_jwk_ct.startsWith(WRAPPED_V2_PREFIX);
     const ctB64 = isManaged
       ? existing.private_jwk_ct.slice(MANAGED_PREFIX.length)
-      : existing.private_jwk_ct;
+      : isV2
+        ? existing.private_jwk_ct.slice(WRAPPED_V2_PREFIX.length)
+        : existing.private_jwk_ct;
 
     const plain = await this.wrap.unwrapParts({
       ivB64: existing.private_jwk_iv,
       ctB64,
       isManaged,
+      version: isV2 ? 'v2' : 'v1',
       aad,
       env: this.store.env,
       onUpgrade: ({ ivB64, ctB64: upgradedCtB64 }) => {
         this.store.db.exec(
           'UPDATE oidc_keys SET private_jwk_ct = ?, private_jwk_iv = ? WHERE kid = ?',
-          upgradedCtB64,
+          `${WRAPPED_V2_PREFIX}${upgradedCtB64}`,
           ivB64,
           existing.kid,
         );
@@ -126,7 +130,9 @@ export class OidcKeyManager {
     const aad = utf8(`clavis:oidc-private-jwk:v1:${kid}`);
     const wrapped = await this.wrap.wrapParts(utf8(JSON.stringify(rawPriv)), aad, this.store.env);
     const storedCt =
-      wrapped.mode === 'managed' ? `${MANAGED_PREFIX}${wrapped.ctB64}` : wrapped.ctB64;
+      wrapped.mode === 'managed'
+        ? `${MANAGED_PREFIX}${wrapped.ctB64}`
+        : `${WRAPPED_V2_PREFIX}${wrapped.ctB64}`;
 
     const racedExisting = this.wrap.runTx((): OidcKeyRow | null => {
       const current = this.store.db.one<OidcKeyRow>(

@@ -2,6 +2,8 @@ import {
   EXTENSION_TOKEN_TTL_SECONDS,
   PAIRING_TTL_SECONDS,
   REALTIME_TICKET_TTL_SECONDS,
+  SESSION_IDLE_TTL_SECONDS,
+  type ActiveSessionDTO,
   type AuditEntryDTO,
   type PairedDeviceDTO,
 } from '@clavis/shared';
@@ -15,9 +17,9 @@ import {
   randomToken,
   sha256Hex,
 } from '../../lib/ids';
+import { recordAudit } from './audit-ledger';
 import {
   getOwner,
-  recordAudit,
   sanitizeLabel,
   SESSION_LIMIT,
   type AccountStore,
@@ -29,9 +31,20 @@ import {
 } from './types';
 
 /**
- * AccountDO session validation/revocation, Chrome extension pairing codes & tokens,
+ * AccountDO session validation/revocation (with dual idle + absolute timeouts),
+ * active session inventory, panic revocation, Chrome extension pairing codes & tokens,
  * audit log queries, and short-lived WebSocket realtime tickets.
  */
+
+function pruneExpiredSessions(store: AccountStore, nowMs = Date.now()): void {
+  const nowStr = new Date(nowMs).toISOString();
+  const idleCutoff = new Date(nowMs - SESSION_IDLE_TTL_SECONDS * 1000).toISOString();
+  store.db.exec(
+    'DELETE FROM sessions WHERE expires_at <= ? OR COALESCE(last_used_at, created_at) <= ?',
+    nowStr,
+    idleCutoff,
+  );
+}
 
 export async function validateSession(
   store: AccountStore,
@@ -42,15 +55,28 @@ export async function validateSession(
   const hash = await sha256Hex(token);
   const now = Date.now();
   const session = store.db.all<SessionRow>('SELECT * FROM sessions WHERE token_hash = ?', hash)[0];
-  if (session && Date.parse(session.expires_at) > now) {
-    store.db.exec('UPDATE sessions SET last_used_at = ? WHERE token_hash = ?', nowIso(), hash);
-    return internalJson({
-      valid: true,
-      kind: 'web',
-      scope: 'web',
-      tokenId: hash.slice(0, 16),
-      label: null,
-    } satisfies SessionValidation);
+  if (session) {
+    const absExpMs = Date.parse(session.expires_at);
+    const lastActivityMs = Date.parse(session.last_used_at ?? session.created_at);
+    const idleExpMs = lastActivityMs + SESSION_IDLE_TTL_SECONDS * 1000;
+    if (absExpMs > now && idleExpMs > now) {
+      const sessionId = session.id || crypto.randomUUID();
+      store.db.exec(
+        'UPDATE sessions SET id = COALESCE(id, ?), last_used_at = ? WHERE token_hash = ?',
+        sessionId,
+        nowIso(),
+        hash,
+      );
+      return internalJson({
+        valid: true,
+        kind: 'web',
+        scope: 'web',
+        tokenId: sessionId,
+        label: null,
+      } satisfies SessionValidation);
+    }
+    store.db.exec('DELETE FROM sessions WHERE token_hash = ?', hash);
+    return internalJson({ valid: false } satisfies SessionValidation);
   }
   const extension = store.db.all<ExtensionTokenRow>(
     'SELECT * FROM extension_tokens WHERE token_hash = ? AND revoked_at IS NULL',
@@ -66,8 +92,48 @@ export async function validateSession(
       label: extension.label,
     } satisfies SessionValidation);
   }
-  store.db.exec('DELETE FROM sessions WHERE expires_at <= ?', new Date(now).toISOString());
+  pruneExpiredSessions(store, now);
   return internalJson({ valid: false } satisfies SessionValidation);
+}
+
+export function listActiveSessions(
+  store: AccountStore,
+  currentSessionId: string | null,
+): ActiveSessionDTO[] {
+  pruneExpiredSessions(store);
+  const rows = store.db.all<SessionRow>(
+    'SELECT * FROM sessions ORDER BY COALESCE(last_used_at, created_at) DESC',
+  );
+  return rows.map((row) => {
+    let id = row.id;
+    if (!id) {
+      id = crypto.randomUUID();
+      store.db.exec(
+        'UPDATE sessions SET id = ? WHERE token_hash = ? AND id IS NULL',
+        id,
+        row.token_hash,
+      );
+    }
+    const lastActivityMs = Date.parse(row.last_used_at ?? row.created_at);
+    const absExpMs = Date.parse(row.expires_at);
+    const idleExpMs = Math.min(absExpMs, lastActivityMs + SESSION_IDLE_TTL_SECONDS * 1000);
+    return {
+      id,
+      current: Boolean(currentSessionId && id === currentSessionId),
+      createdAt: row.created_at,
+      lastUsedAt: row.last_used_at,
+      expiresAt: row.expires_at,
+      idleExpiresAt: new Date(idleExpMs).toISOString(),
+      ip: row.ip ?? null,
+      userAgent: row.user_agent ?? null,
+      reauthenticatedAt: row.reauthenticated_at ?? null,
+    };
+  });
+}
+
+export function countActiveSessions(store: AccountStore): number {
+  pruneExpiredSessions(store);
+  return store.db.one<{ count: number }>('SELECT COUNT(*) AS count FROM sessions')?.count ?? 0;
 }
 
 export async function revokeSession(
@@ -87,6 +153,75 @@ export async function revokeSession(
   return internalJson({ ok: true });
 }
 
+export async function revokeSessionById(
+  store: AccountStore,
+  body: { id?: string; currentSessionId?: string; ip?: string | null },
+): Promise<Response> {
+  const id = typeof body.id === 'string' ? body.id.trim() : '';
+  if (!id || id.length > 80) {
+    return internalError(400, 'invalid_session', 'Session id is required');
+  }
+  const existing = store.db.one<{ id: string }>('SELECT id FROM sessions WHERE id = ?', id);
+  if (existing) {
+    store.db.exec('DELETE FROM sessions WHERE id = ?', id);
+    await recordAudit(
+      store,
+      'auth.session_revoked',
+      'owner',
+      { sessionId: id, isCurrent: id === body.currentSessionId },
+      body.ip ?? null,
+    );
+  }
+  return internalJson({ ok: true });
+}
+
+export async function revokeOtherSessions(
+  store: AccountStore,
+  body: { currentSessionId?: string; includeExtensions?: boolean; ip?: string | null },
+): Promise<Response> {
+  const currentSessionId =
+    typeof body.currentSessionId === 'string' ? body.currentSessionId.trim() : '';
+  if (!currentSessionId) {
+    return internalError(400, 'invalid_session', 'Current session id is required');
+  }
+  const includeExtensions = body.includeExtensions === true;
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+
+  const { revokedSessions, revokedExtensions } = store.storage.transactionSync(() => {
+    pruneExpiredSessions(store, nowMs);
+    const otherCount =
+      store.db.one<{ count: number }>(
+        'SELECT COUNT(*) AS count FROM sessions WHERE id != ?',
+        currentSessionId,
+      )?.count ?? 0;
+    store.db.exec('DELETE FROM sessions WHERE id != ?', currentSessionId);
+
+    let extCount = 0;
+    if (includeExtensions) {
+      extCount =
+        store.db.one<{ count: number }>(
+          'SELECT COUNT(*) AS count FROM extension_tokens WHERE revoked_at IS NULL AND expires_at > ?',
+          now,
+        )?.count ?? 0;
+      store.db.exec(
+        'UPDATE extension_tokens SET revoked_at = ? WHERE revoked_at IS NULL',
+        now,
+      );
+    }
+    return { revokedSessions: otherCount, revokedExtensions: extCount };
+  });
+
+  await recordAudit(
+    store,
+    'auth.sessions_revoked_all',
+    'owner',
+    { revokedSessions, revokedExtensions, includeExtensions },
+    body.ip ?? null,
+  );
+  return internalJson({ ok: true, revokedSessions, revokedExtensions });
+}
+
 export function listExtensionTokens(store: AccountStore): PairedDeviceDTO[] {
   return store.db
     .all<ExtensionTokenRow>(
@@ -101,11 +236,14 @@ export function listExtensionTokens(store: AccountStore): PairedDeviceDTO[] {
     }));
 }
 
-export function revokeExtensionToken(store: AccountStore, body: { id?: string }): Response {
+export async function revokeExtensionToken(
+  store: AccountStore,
+  body: { id?: string },
+): Promise<Response> {
   const id = typeof body.id === 'string' ? body.id : '';
   if (!id) return internalError(400, 'invalid_request', 'Token id is required');
   store.db.exec('UPDATE extension_tokens SET revoked_at = ? WHERE id = ?', nowIso(), id);
-  recordAudit(store, 'auth.extension_revoked', 'owner', { tokenId: id }, null);
+  await recordAudit(store, 'auth.extension_revoked', 'owner', { tokenId: id }, null);
   return internalJson({ ok: true });
 }
 
@@ -128,7 +266,7 @@ export async function createPairing(store: AccountStore): Promise<Response> {
     now,
     expiresAt,
   );
-  recordAudit(store, 'auth.pairing_created', 'owner', {}, null);
+  await recordAudit(store, 'auth.pairing_created', 'owner', {}, null);
   return internalJson({ code, expiresAt });
 }
 
@@ -179,15 +317,15 @@ export async function consumePairing(
       now,
       expiresAt,
     );
-    recordAudit(store, 'auth.paired', 'owner', { label, tokenId: id }, ip);
     ownerEmail = owner.email;
   });
 
   if (!ownerEmail) {
     store.rateLimiter.recordFailure(`pair:${ip}`, SESSION_LIMIT);
-    recordAudit(store, 'auth.pairing_failed', 'anonymous', {}, ip);
+    await recordAudit(store, 'auth.pairing_failed', 'anonymous', {}, ip);
     return internalError(401, 'invalid_pairing_code', 'Pairing code is invalid or expired');
   }
+  await recordAudit(store, 'auth.paired', 'owner', { label, tokenId: id }, ip);
   store.rateLimiter.clear(`pair:${ip}`);
   return internalJson({ token, expiresAt, label, ownerEmail });
 }
@@ -206,16 +344,16 @@ export function listAudit(store: AccountStore, url: URL): AuditEntryDTO[] {
     }));
 }
 
-export function addAudit(
+export async function addAudit(
   store: AccountStore,
   body: { event?: string; actor?: string; detail?: unknown; ip?: string },
-): Response {
+): Promise<Response> {
   const event = typeof body.event === 'string' ? body.event.slice(0, 80) : '';
   if (!event) return internalError(400, 'invalid_event', 'Audit event is required');
   const actor = typeof body.actor === 'string' ? body.actor.slice(0, 80) : 'system';
   const detail =
     body.detail && typeof body.detail === 'object' ? (body.detail as Record<string, unknown>) : {};
-  recordAudit(store, event, actor, detail, body.ip ?? null);
+  await recordAudit(store, event, actor, detail, body.ip ?? null);
   return internalJson({ ok: true });
 }
 

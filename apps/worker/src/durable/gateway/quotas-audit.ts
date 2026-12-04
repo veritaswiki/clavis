@@ -1,9 +1,18 @@
 import {
   DEFAULT_TOOL_DAILY_LIMITS,
+  type AuditLedgerChainStatusDTO,
   type CustodyAuditEntryDTO,
   type CustodyOutcome,
   type ToolUsageDTO,
 } from '@clavis/shared';
+import { createKeyedAsyncQueue } from '@clavis/shared/async';
+import {
+  AUDIT_CHAIN_GENESIS_HASH,
+  computeAuditEntryHash,
+  verifyAuditHashChain,
+  type AuditChainEntry,
+  type AuditChainEntryInput,
+} from '@clavis/shared/audit-chain';
 import { internalJson } from '../../lib/do';
 import type { DoSql } from '../../lib/do-sql';
 import { clampInt, nowIso } from '../../lib/ids';
@@ -16,6 +25,41 @@ import {
   type QuotaRow,
   type UsageRow,
 } from './types';
+
+const gatewayAuditWriteQueue = createKeyedAsyncQueue<DoSql>();
+
+function toGatewayAuditChainInput(
+  seq: number,
+  prevHash: string,
+  id: string,
+  createdAt: string,
+  entry: Omit<CustodyAuditEntryDTO, 'id' | 'createdAt'>,
+): AuditChainEntryInput {
+  return {
+    seq,
+    prevHash,
+    id,
+    event: `custody.${entry.outcome}`,
+    actor: entry.agentId ?? entry.agentName,
+    detailJson: JSON.stringify({
+      outcome: entry.outcome,
+      refusalReason: entry.refusalReason,
+      agentId: entry.agentId,
+      agentName: entry.agentName,
+      credentialId: entry.credentialId,
+      service: entry.service,
+      toolName: entry.toolName,
+      actionSummary: entry.actionSummary,
+      targetHost: entry.targetHost,
+      httpMethod: entry.httpMethod,
+      httpStatus: entry.httpStatus,
+      costEstimateUsd: entry.costEstimateUsd,
+      latencyMs: entry.latencyMs,
+    }),
+    ip: null,
+    createdAt,
+  };
+}
 
 /**
  * Per-tool Daily Limits quota ledger and immutable custody audit log for GatewayDO.
@@ -191,7 +235,7 @@ export class QuotasAuditStore {
     return { allowed: true, quota, hitLimitNow };
   }
 
-  recordExecution(body: unknown): Response {
+  async recordExecution(body: unknown): Promise<Response> {
     const input = body as {
       outcome: CustodyOutcome;
       refusalReason?: string | null;
@@ -217,7 +261,7 @@ export class QuotasAuditStore {
     );
     const stoppedForToday = Boolean(usage?.stopped_at);
 
-    const auditId = this.insertAudit({
+    const auditId = await this.insertAudit({
       outcome: input.outcome,
       refusalReason: input.refusalReason ?? null,
       agentId: input.principal.id,
@@ -236,32 +280,100 @@ export class QuotasAuditStore {
     return internalJson({ auditId, stoppedForToday });
   }
 
-  insertAudit(entry: Omit<CustodyAuditEntryDTO, 'id' | 'createdAt'>): string {
-    const id = crypto.randomUUID();
-    const createdAt = nowIso();
-    this.sql.exec(
-      `INSERT INTO custody_audit (
-        id, outcome, refusal_reason, agent_id, agent_name, credential_id, service,
-        tool_name, action_summary, target_host, http_method, http_status,
-        cost_estimate_usd, latency_ms, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      id,
-      entry.outcome,
-      entry.refusalReason,
-      entry.agentId,
-      entry.agentName,
-      entry.credentialId,
-      entry.service,
-      entry.toolName,
-      entry.actionSummary,
-      entry.targetHost,
-      entry.httpMethod,
-      entry.httpStatus,
-      entry.costEstimateUsd,
-      entry.latencyMs,
-      createdAt,
+  async insertAudit(entry: Omit<CustodyAuditEntryDTO, 'id' | 'createdAt'>): Promise<string> {
+    return gatewayAuditWriteQueue(this.sql, async () => {
+      const head = this.sql.one<{ seq: number; entry_hash: string }>(
+        'SELECT seq, entry_hash FROM custody_audit WHERE seq IS NOT NULL ORDER BY seq DESC LIMIT 1',
+      );
+      const seq = (head?.seq ?? 0) + 1;
+      const prevHash = head?.entry_hash ?? AUDIT_CHAIN_GENESIS_HASH;
+      const id = crypto.randomUUID();
+      const createdAt = nowIso();
+      const entryHash = await computeAuditEntryHash(
+        toGatewayAuditChainInput(seq, prevHash, id, createdAt, entry),
+      );
+      this.sql.exec(
+        `INSERT INTO custody_audit (
+          id, outcome, refusal_reason, agent_id, agent_name, credential_id, service,
+          tool_name, action_summary, target_host, http_method, http_status,
+          cost_estimate_usd, latency_ms, created_at, seq, prev_hash, entry_hash
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        entry.outcome,
+        entry.refusalReason,
+        entry.agentId,
+        entry.agentName,
+        entry.credentialId,
+        entry.service,
+        entry.toolName,
+        entry.actionSummary,
+        entry.targetHost,
+        entry.httpMethod,
+        entry.httpStatus,
+        entry.costEstimateUsd,
+        entry.latencyMs,
+        createdAt,
+        seq,
+        prevHash,
+        entryHash,
+      );
+      return id;
+    });
+  }
+
+  getAuditChainedCount(): number {
+    return (
+      this.sql.one<{ count: number }>(
+        'SELECT COUNT(*) AS count FROM custody_audit WHERE seq IS NOT NULL AND entry_hash IS NOT NULL',
+      )?.count ?? 0
     );
-    return id;
+  }
+
+  async verifyAuditLedger(): Promise<Response> {
+    const totalEntries =
+      this.sql.one<{ count: number }>('SELECT COUNT(*) AS count FROM custody_audit')?.count ?? 0;
+    const legacyUnchainedEntries =
+      this.sql.one<{ count: number }>(
+        'SELECT COUNT(*) AS count FROM custody_audit WHERE seq IS NULL AND prev_hash IS NULL AND entry_hash IS NULL',
+      )?.count ?? 0;
+    const chainedRows = this.sql.all<AuditRow>(
+      `SELECT * FROM custody_audit
+       WHERE seq IS NOT NULL OR prev_hash IS NOT NULL OR entry_hash IS NOT NULL
+       ORDER BY seq ASC, created_at ASC`,
+    );
+
+    const entries: AuditChainEntry[] = chainedRows.map((row) => ({
+      ...toGatewayAuditChainInput(row.seq ?? -1, row.prev_hash ?? '', row.id, row.created_at, {
+        outcome: row.outcome,
+        refusalReason: row.refusal_reason,
+        agentId: row.agent_id,
+        agentName: row.agent_name,
+        credentialId: row.credential_id,
+        service: row.service,
+        toolName: row.tool_name,
+        actionSummary: row.action_summary,
+        targetHost: row.target_host,
+        httpMethod: row.http_method,
+        httpStatus: row.http_status,
+        costEstimateUsd: row.cost_estimate_usd,
+        latencyMs: row.latency_ms,
+      }),
+      entryHash: row.entry_hash ?? '',
+    }));
+
+    const res = await verifyAuditHashChain(entries, { requireGenesis: true });
+    const status: AuditLedgerChainStatusDTO = {
+      ledger: 'gateway',
+      ok: res.ok,
+      totalEntries,
+      chainedEntries: chainedRows.length,
+      legacyUnchainedEntries,
+      headSeq: res.headSeq,
+      headHash: res.headHash,
+      brokenAtSeq: res.brokenAtSeq,
+      reason: res.reason,
+    };
+    return internalJson(status);
   }
 
   private buildUsageSummaries(

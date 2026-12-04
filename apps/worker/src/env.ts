@@ -13,6 +13,8 @@ export interface Env {
   SEND_EMAIL?: SendEmail;
   ASSETS?: Fetcher;
   GATEWAY_KEK?: string | SecretsStoreSecret;
+  /** Optional previous KEK for zero-downtime rolling re-encryption during KEK rotation. */
+  GATEWAY_KEK_PREVIOUS?: string | SecretsStoreSecret;
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;

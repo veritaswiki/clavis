@@ -61,3 +61,27 @@ export async function resolveGatewayKekSecret(
   const hasExternal = Boolean(configured && configured.length >= 32);
   return { configured, hasExternal, isNonProd };
 }
+
+/**
+ * Resolve optional `env.GATEWAY_KEK_PREVIOUS` for zero-downtime rolling key rotation.
+ * Enforces the same fail-closed validation rules as `GATEWAY_KEK` when present.
+ */
+export async function resolveGatewayKekPreviousSecret(
+  env: Pick<Env, 'GATEWAY_KEK_PREVIOUS' | 'ENVIRONMENT'>,
+): Promise<{ configured: string | null; hasPrevious: boolean }> {
+  const isStoreBinding = isSecretsStoreSecret(env.GATEWAY_KEK_PREVIOUS);
+  const configured = await resolveSecretBinding(env.GATEWAY_KEK_PREVIOUS);
+  if (isStoreBinding && !configured) {
+    throw new Error(
+      'GATEWAY_KEK_PREVIOUS Cloudflare Secrets Store binding returned an empty value.',
+    );
+  }
+  const isNonProd = isNonProdEnv(env);
+  if (!isNonProd && configured && configured.length < 32) {
+    throw new Error(
+      'GATEWAY_KEK_PREVIOUS Cloudflare Worker secret or Secrets Store binding must be at least 32 characters.',
+    );
+  }
+  const hasPrevious = Boolean(configured && (configured.length >= 32 || isNonProd));
+  return { configured: hasPrevious ? configured : null, hasPrevious };
+}

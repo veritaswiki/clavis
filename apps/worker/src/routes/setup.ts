@@ -7,7 +7,7 @@ import {
   type SetupStateDTO,
 } from '@clavis/shared';
 import type { AppEnv } from '../env';
-import { getAccountStub, getVaultStub } from '../lib/account';
+import { getAccountStub, getVaultStub, requestIp } from '../lib/account';
 import { getAccountState } from '../lib/setup-state';
 import { doPost } from '../lib/do';
 import { recordAudit } from '../lib/effects';
@@ -105,7 +105,12 @@ setup.post('/', async (c) => {
     expiresAt: string;
     email: string;
     ownerId?: string;
-  }>(getAccountStub(c.env), '/setup', { email: body.email, secret: body.secret });
+  }>(getAccountStub(c.env), '/setup', {
+    email: body.email,
+    secret: body.secret,
+    ip: requestIp(c),
+    userAgent: c.req.header('user-agent') ?? null,
+  });
   setSessionCookie(c, created.token, SESSION_TTL_SECONDS);
 
   if (normalizedDomain) {

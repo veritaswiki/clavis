@@ -21,14 +21,35 @@ export function migrateAccountSchema(db: DoSql): void {
   db.exec(
     `CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY,
+      id TEXT,
       scope TEXT NOT NULL,
       created_at TEXT NOT NULL,
       expires_at TEXT NOT NULL,
       last_used_at TEXT,
-      user_agent TEXT
+      ip TEXT,
+      user_agent TEXT,
+      reauthenticated_at TEXT
     )`,
   );
+  for (const col of ['id TEXT', 'ip TEXT', 'user_agent TEXT', 'reauthenticated_at TEXT']) {
+    try {
+      db.exec(`ALTER TABLE sessions ADD COLUMN ${col}`);
+    } catch {
+      // Column already exists.
+    }
+  }
+  const sessionsMissingId = db.all<{ token_hash: string }>(
+    'SELECT token_hash FROM sessions WHERE id IS NULL',
+  );
+  for (const row of sessionsMissingId) {
+    db.exec(
+      'UPDATE sessions SET id = ? WHERE token_hash = ? AND id IS NULL',
+      crypto.randomUUID(),
+      row.token_hash,
+    );
+  }
   db.exec(`CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires_at)`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS sessions_id ON sessions(id)`);
   db.exec(
     `CREATE TABLE IF NOT EXISTS extension_tokens (
       id TEXT PRIMARY KEY,
@@ -80,18 +101,35 @@ export function migrateAccountSchema(db: DoSql): void {
       actor TEXT NOT NULL,
       detail_json TEXT NOT NULL,
       ip TEXT,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      seq INTEGER,
+      prev_hash TEXT,
+      entry_hash TEXT
     )`,
   );
+  for (const col of ['seq INTEGER', 'prev_hash TEXT', 'entry_hash TEXT']) {
+    try {
+      db.exec(`ALTER TABLE audit_log ADD COLUMN ${col}`);
+    } catch {
+      // Column already exists.
+    }
+  }
   db.exec(`CREATE INDEX IF NOT EXISTS audit_created ON audit_log(created_at DESC)`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS audit_log_seq ON audit_log(seq)`);
   db.exec(
     `CREATE TABLE IF NOT EXISTS rate_limits (
       key TEXT PRIMARY KEY,
       count INTEGER NOT NULL,
       window_start TEXT NOT NULL,
-      locked_until TEXT
+      locked_until TEXT,
+      strikes INTEGER NOT NULL DEFAULT 0
     )`,
   );
+  try {
+    db.exec('ALTER TABLE rate_limits ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0');
+  } catch {
+    // Column already exists.
+  }
   db.exec(`CREATE INDEX IF NOT EXISTS rate_limits_window ON rate_limits(window_start)`);
   db.exec(
     `CREATE TABLE IF NOT EXISTS realtime_tickets (

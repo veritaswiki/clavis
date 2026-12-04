@@ -1,7 +1,6 @@
 import type { AliasStatus, IdentityDTO, OidcAuthorizeContextDTO } from '@clavis/shared';
 import type { Env } from '../../env';
 import type { DoSql, SlidingWindowRateLimiter } from '../../lib/do-sql';
-import { nowIso } from '../../lib/ids';
 
 export const SESSION_LIMIT = 8;
 
@@ -15,11 +14,14 @@ export interface OwnerRow {
 
 export interface SessionRow {
   token_hash: string;
+  id: string | null;
   scope: string;
   created_at: string;
   expires_at: string;
   last_used_at: string | null;
+  ip: string | null;
   user_agent: string | null;
+  reauthenticated_at: string | null;
 }
 
 export interface ExtensionTokenRow {
@@ -63,6 +65,9 @@ export interface AuditRow {
   detail_json: string;
   ip: string | null;
   created_at: string;
+  seq?: number | null;
+  prev_hash?: string | null;
+  entry_hash?: string | null;
 }
 
 export interface VaultKeyRow {
@@ -143,22 +148,10 @@ export function setMeta(store: AccountStore, key: string, value: string): void {
   store.db.setMeta('meta', key, value);
 }
 
-export function recordAudit(
-  store: AccountStore,
-  event: string,
-  actor: string,
-  detail: Record<string, unknown>,
-  ip: string | null,
-): void {
-  store.db.exec(
-    'INSERT INTO audit_log (id, event, actor, detail_json, ip, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    crypto.randomUUID(),
-    event,
-    actor,
-    JSON.stringify(detail),
-    ip,
-    nowIso(),
-  );
+export function sanitizeUserAgent(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const cleaned = value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned ? cleaned.slice(0, 160) : null;
 }
 
 export function sanitizeLabel(value: unknown): string | null {

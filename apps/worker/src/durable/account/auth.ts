@@ -19,10 +19,11 @@ import {
   signPasskeyDeleteProofWithSecret,
   verifyPasskeyDeleteProofWithSecret,
 } from '../../lib/owner-auth-proof';
+import { recordAudit } from './audit-ledger';
 import {
   getMeta,
   getOwner,
-  recordAudit,
+  sanitizeUserAgent,
   SESSION_LIMIT,
   setMeta,
   type AccountState,
@@ -48,7 +49,7 @@ export function getAccountStateSnapshot(store: AccountStore): AccountState {
 
 export async function setupOwner(
   store: AccountStore,
-  body: { email?: string; secret?: string },
+  body: { email?: string; secret?: string; ip?: string; userAgent?: string | null },
 ): Promise<Response> {
   if (getOwner(store)) return internalError(409, 'already_setup', 'Owner account already exists');
   const email = normalizeEmail(body.email);
@@ -61,9 +62,12 @@ export async function setupOwner(
   const passwordHash = await hashPassword(secret);
   const token = randomToken();
   const tokenHash = await sha256Hex(token);
+  const sessionId = crypto.randomUUID();
   const webauthnUserId = randomToken(24);
   const now = nowIso();
   const expiresAt = futureIso(SESSION_TTL_SECONDS);
+  const ip = typeof body.ip === 'string' ? body.ip : null;
+  const userAgent = sanitizeUserAgent(body.userAgent);
   let alreadySetup = false;
   try {
     store.storage.transactionSync(() => {
@@ -80,12 +84,17 @@ export async function setupOwner(
         webauthnUserId,
       );
       store.db.exec(
-        `INSERT INTO sessions (token_hash, scope, created_at, expires_at) VALUES (?, 'web', ?, ?)`,
+        `INSERT INTO sessions (token_hash, id, scope, created_at, expires_at, last_used_at, ip, user_agent, reauthenticated_at)
+         VALUES (?, ?, 'web', ?, ?, ?, ?, ?, ?)`,
         tokenHash,
+        sessionId,
         now,
         expiresAt,
+        now,
+        ip,
+        userAgent,
+        now,
       );
-      recordAudit(store, 'setup.owner_created', 'owner', { email }, null);
     });
   } catch (error) {
     if (getOwner(store)) return internalError(409, 'already_setup', 'Owner account already exists');
@@ -94,27 +103,28 @@ export async function setupOwner(
   if (alreadySetup) {
     return internalError(409, 'already_setup', 'Owner account already exists');
   }
+  await recordAudit(store, 'setup.owner_created', 'owner', { email }, ip);
   return internalJson({ token, expiresAt, email, ownerId });
 }
 
-export function setDomain(
+export async function setDomain(
   store: AccountStore,
   body: { domain?: string; mxOk?: boolean },
-): Response {
+): Promise<Response> {
   const domain = typeof body.domain === 'string' ? body.domain.trim().toLowerCase() : '';
   if (!domain || domain.length > 253) {
     return internalError(400, 'invalid_domain', 'Enter a valid email domain');
   }
   setMeta(store, 'domain', domain);
   setMeta(store, 'domain_mx_ok', body.mxOk === true ? '1' : '0');
-  recordAudit(store, 'setup.domain_configured', 'owner', { domain, mxOk: body.mxOk === true }, null);
+  await recordAudit(store, 'setup.domain_configured', 'owner', { domain, mxOk: body.mxOk === true }, null);
   return internalJson(getAccountStateSnapshot(store));
 }
 
-export function setVaultKey(
+export async function setVaultKey(
   store: AccountStore,
   body: { kdf?: VaultKdf; check?: VaultBlobDTO },
-): Response {
+): Promise<Response> {
   if (store.db.all<{ count: number }>('SELECT COUNT(*) AS count FROM vault_key')[0]?.count) {
     return internalError(409, 'vault_key_exists', 'The vault key is already configured');
   }
@@ -128,7 +138,7 @@ export function setVaultKey(
     JSON.stringify(body.check),
     now,
   );
-  recordAudit(store, 'setup.vault_configured', 'owner', { kdf: body.kdf.name }, null);
+  await recordAudit(store, 'setup.vault_configured', 'owner', { kdf: body.kdf.name }, null);
   return internalJson(getAccountStateSnapshot(store));
 }
 
@@ -144,21 +154,21 @@ export function getVaultKey(store: AccountStore): Response {
   });
 }
 
-export function completeSetup(store: AccountStore): Response {
+export async function completeSetup(store: AccountStore): Promise<Response> {
   const state = getAccountStateSnapshot(store);
   if (!state.ownerCreated || !state.domain || !state.vaultConfigured) {
     return internalError(409, 'setup_incomplete', 'Finish the owner, domain, and vault steps first');
   }
   if (!state.completed) {
     setMeta(store, 'completed_at', nowIso());
-    recordAudit(store, 'setup.completed', 'owner', {}, null);
+    await recordAudit(store, 'setup.completed', 'owner', {}, null);
   }
   return internalJson(getAccountStateSnapshot(store));
 }
 
 export async function loginOwner(
   store: AccountStore,
-  body: { email?: string; secret?: string; ip?: string; userAgent?: string },
+  body: { email?: string; secret?: string; ip?: string; userAgent?: string | null },
 ): Promise<Response> {
   const ip = body.ip ?? 'unknown';
   const rate = store.rateLimiter.check(`login:${ip}`, SESSION_LIMIT);
@@ -176,23 +186,29 @@ export async function loginOwner(
   }
   if (!valid || !owner) {
     store.rateLimiter.recordFailure(`login:${ip}`, SESSION_LIMIT);
-    recordAudit(store, 'auth.login_failed', 'anonymous', { email: email ?? 'invalid' }, ip);
+    await recordAudit(store, 'auth.login_failed', 'anonymous', { email: email ?? 'invalid' }, ip);
     return internalError(401, 'invalid_credentials', 'Invalid email or passphrase');
   }
 
   store.rateLimiter.clear(`login:${ip}`);
   const token = randomToken();
   const tokenHash = await sha256Hex(token);
+  const sessionId = crypto.randomUUID();
   const now = nowIso();
   const expiresAt = futureIso(SESSION_TTL_SECONDS);
   store.db.exec(
-    `INSERT INTO sessions (token_hash, scope, created_at, expires_at, user_agent) VALUES (?, 'web', ?, ?, ?)`,
+    `INSERT INTO sessions (token_hash, id, scope, created_at, expires_at, last_used_at, ip, user_agent, reauthenticated_at)
+     VALUES (?, ?, 'web', ?, ?, ?, ?, ?, ?)`,
     tokenHash,
+    sessionId,
     now,
     expiresAt,
-    body.userAgent ?? null,
+    now,
+    ip,
+    sanitizeUserAgent(body.userAgent),
+    now,
   );
-  recordAudit(store, 'auth.login', 'owner', {}, ip);
+  await recordAudit(store, 'auth.login', 'owner', {}, ip);
   return internalJson({ token, expiresAt, email: owner.email, ownerId: owner.id });
 }
 
@@ -210,7 +226,7 @@ function getOrCreateAccountProofSecret(store: AccountStore): string {
 
 export async function verifyOwnerPassphrase(
   store: AccountStore,
-  body: { secret?: string; ip?: string; credentialId?: string },
+  body: { secret?: string; ip?: string; credentialId?: string; sessionId?: string },
 ): Promise<Response> {
   const ip = body.ip ?? 'unknown';
   const rateKey = `reauth:${ip}`;
@@ -227,10 +243,17 @@ export async function verifyOwnerPassphrase(
   const valid = await verifyPassword(secret, owner.password_hash);
   if (!valid) {
     store.rateLimiter.recordFailure(rateKey, SESSION_LIMIT);
-    recordAudit(store, 'auth.reauth_failed', 'owner', {}, ip);
+    await recordAudit(store, 'auth.reauth_failed', 'owner', {}, ip);
     return internalError(403, 'invalid_passphrase', 'Owner master passphrase verification failed');
   }
   store.rateLimiter.clear(rateKey);
+  if (typeof body.sessionId === 'string' && body.sessionId.trim()) {
+    store.db.exec(
+      'UPDATE sessions SET reauthenticated_at = ? WHERE id = ?',
+      nowIso(),
+      body.sessionId.trim(),
+    );
+  }
 
   const credentialId = typeof body.credentialId === 'string' ? body.credentialId.trim() : '';
   if (!credentialId) {
@@ -325,7 +348,7 @@ export async function changeOwnerPassword(
   const valid = await verifyPassword(currentSecret, owner.password_hash);
   if (!valid) {
     store.rateLimiter.recordFailure(rateKey, SESSION_LIMIT);
-    recordAudit(store, 'auth.password_change_failed', 'owner', {}, ip);
+    await recordAudit(store, 'auth.password_change_failed', 'owner', {}, ip);
     return internalError(401, 'invalid_credentials', 'Current passphrase is incorrect');
   }
 
@@ -340,6 +363,7 @@ export async function changeOwnerPassword(
   const nextHash = await hashPassword(newSecret);
   const token = randomToken();
   const tokenHash = await sha256Hex(token);
+  const sessionId = crypto.randomUUID();
   const now = nowIso();
   const expiresAt = futureIso(SESSION_TTL_SECONDS);
 
@@ -347,15 +371,20 @@ export async function changeOwnerPassword(
     store.db.exec('UPDATE owner SET password_hash = ? WHERE id = ?', nextHash, owner.id);
     store.db.exec('DELETE FROM sessions');
     store.db.exec(
-      `INSERT INTO sessions (token_hash, scope, created_at, expires_at, user_agent) VALUES (?, 'web', ?, ?, ?)`,
+      `INSERT INTO sessions (token_hash, id, scope, created_at, expires_at, last_used_at, ip, user_agent, reauthenticated_at)
+       VALUES (?, ?, 'web', ?, ?, ?, ?, ?, ?)`,
       tokenHash,
+      sessionId,
       now,
       expiresAt,
-      body.userAgent ?? null,
+      now,
+      ip,
+      sanitizeUserAgent(body.userAgent),
+      now,
     );
-    recordAudit(store, 'auth.password_changed', 'owner', { sessionsRotated: true }, ip);
   });
 
+  await recordAudit(store, 'auth.password_changed', 'owner', { sessionsRotated: true }, ip);
   store.rateLimiter.clear(rateKey);
   return internalJson({ token, expiresAt, email: owner.email, ownerId: owner.id });
 }
@@ -405,13 +434,13 @@ export function checkLoginRateLimit(
   return internalJson({ allowed: true });
 }
 
-export function recordPasskeyLoginFailure(
+export async function recordPasskeyLoginFailure(
   store: AccountStore,
   body: { ip?: string; reason?: string },
-): Response {
+): Promise<Response> {
   const ip = body.ip ?? 'unknown';
   store.rateLimiter.recordFailure(`login:${ip}`, SESSION_LIMIT);
-  recordAudit(
+  await recordAudit(
     store,
     'auth.passkey_login_failed',
     'anonymous',
@@ -441,16 +470,22 @@ export async function loginOwnerByPasskey(
   store.rateLimiter.clear(`login:${ip}`);
   const token = randomToken();
   const tokenHash = await sha256Hex(token);
+  const sessionId = crypto.randomUUID();
   const now = nowIso();
   const expiresAt = futureIso(SESSION_TTL_SECONDS);
   store.db.exec(
-    `INSERT INTO sessions (token_hash, scope, created_at, expires_at, user_agent) VALUES (?, 'web', ?, ?, ?)`,
+    `INSERT INTO sessions (token_hash, id, scope, created_at, expires_at, last_used_at, ip, user_agent, reauthenticated_at)
+     VALUES (?, ?, 'web', ?, ?, ?, ?, ?, ?)`,
     tokenHash,
+    sessionId,
     now,
     expiresAt,
-    body.userAgent ?? null,
+    now,
+    ip,
+    sanitizeUserAgent(body.userAgent),
+    now,
   );
-  recordAudit(
+  await recordAudit(
     store,
     'auth.passkey_login',
     'owner',

@@ -1,9 +1,8 @@
 import { Hono } from 'hono';
-import { getCookie } from 'hono/cookie';
 import { z } from 'zod';
 import {
-  SESSION_COOKIE,
   SESSION_TTL_SECONDS,
+  type ActiveSessionDTO,
   type PairedDeviceDTO,
   type PairResponseDTO,
   type PasskeyLoginOptionsDTO,
@@ -14,9 +13,9 @@ import { getAccountStub, getGatewayStub, requestIp } from '../lib/account';
 import { DOError, doJson, doPost } from '../lib/do';
 import { resolveRequestAppContext } from '../lib/domain';
 import { webAuthnAssertionSchema } from '../lib/gateway-schemas';
-import { ApiError, clearSessionCookie, setSessionCookie } from '../lib/http';
+import { ApiError, clearSessionCookie, getSessionCookie, setSessionCookie } from '../lib/http';
 import { getAccountState } from '../lib/setup-state';
-import { parseJson } from '../lib/validate';
+import { parseJson, parseOptionalJson } from '../lib/validate';
 import { optionalAuth, requireAuth, requireWeb } from '../middleware';
 
 const auth = new Hono<AppEnv>();
@@ -41,11 +40,15 @@ const ChangePasswordSchema = z.object({
   newSecret: z.string().min(12).max(200),
 });
 
+const RevokeOtherSessionsSchema = z.object({
+  includeExtensions: z.boolean().optional(),
+});
+
 auth.get('/session', optionalAuth, async (c) => {
   const { raw, setup } = await getAccountState(c.env, c.req.url);
   const current = c.get('auth');
   if (!current) {
-    if (getCookie(c, SESSION_COOKIE)) clearSessionCookie(c);
+    if (getSessionCookie(c)) clearSessionCookie(c);
     return c.json({ authenticated: false, owner: null, setup } satisfies SessionDTO);
   }
   return c.json({
@@ -218,6 +221,47 @@ auth.delete('/tokens/:id', requireAuth, requireWeb, async (c) => {
   const id = c.req.param('id');
   if (!id || id.length > 80) throw new ApiError(400, 'invalid_token', 'Token id is invalid');
   await doPost(getAccountStub(c.env), '/tokens/revoke', { id });
+  return c.json({ ok: true });
+});
+
+auth.get('/sessions', requireAuth, requireWeb, async (c) => {
+  const current = c.get('auth');
+  const items = await doJson<ActiveSessionDTO[]>(
+    getAccountStub(c.env),
+    `/sessions?currentSessionId=${encodeURIComponent(current.tokenId)}`,
+  );
+  return c.json({ items });
+});
+
+auth.post('/sessions/revoke-others', requireAuth, requireWeb, async (c) => {
+  const current = c.get('auth');
+  const body = await parseOptionalJson(c, RevokeOtherSessionsSchema, {
+    fallbackMessage: 'Invalid session revocation request',
+  });
+  const result = await doPost<{
+    ok: true;
+    revokedSessions: number;
+    revokedExtensions: number;
+  }>(getAccountStub(c.env), '/sessions/revoke-others', {
+    currentSessionId: current.tokenId,
+    includeExtensions: body.includeExtensions === true,
+    ip: requestIp(c),
+  });
+  return c.json(result);
+});
+
+auth.delete('/sessions/:id', requireAuth, requireWeb, async (c) => {
+  const id = c.req.param('id');
+  if (!id || id.length > 80) throw new ApiError(400, 'invalid_session', 'Session id is invalid');
+  const current = c.get('auth');
+  await doPost(getAccountStub(c.env), '/sessions/revoke-by-id', {
+    id,
+    currentSessionId: current.tokenId,
+    ip: requestIp(c),
+  });
+  if (id === current.tokenId) {
+    clearSessionCookie(c);
+  }
   return c.json({ ok: true });
 });
 

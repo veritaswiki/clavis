@@ -936,7 +936,7 @@ describe('v0.1.2 AI Key-Custody Gateway & Remote MCP', () => {
         .toArray() as Array<{ value: string }>;
       return rows[0]?.value ?? '';
     });
-    expect(storedKek.startsWith('wrapped:v1:')).toBe(true);
+    expect(storedKek.startsWith('wrapped:v2:')).toBe(true);
 
     // H2: Legacy invalid tool names rejected on PUT /quotas; canonical http.write accepted
     const badQuota = await api('/api/v1/gateway/quotas', {

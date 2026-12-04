@@ -3,8 +3,8 @@ import { internalError, internalJson } from '../../lib/do';
 import { futureIso, nowIso, randomToken, sha256Hex } from '../../lib/ids';
 import type { OAuthClientRow } from './oidc-clients';
 import { ensureOidcSigningKey, getOidcJwks, signEs256Jwt } from './oidc-keys';
+import { recordAudit } from './audit-ledger';
 import {
-  recordAudit,
   type AccountStore,
   type AuthorizeValidationResult,
   type IdentityRow,
@@ -235,7 +235,7 @@ export async function approveOidcAuthorize(
     now,
   );
 
-  recordAudit(
+  await recordAudit(
     store,
     'oidc.authorized',
     'owner',
@@ -373,7 +373,7 @@ export async function redeemOidcToken(
     now,
   );
 
-  recordAudit(store, 'oidc.token_issued', `oidc:${client.client_id}`, { clientId: client.client_id, scope: row.scope }, body.ip ?? null);
+  await recordAudit(store, 'oidc.token_issued', `oidc:${client.client_id}`, { clientId: client.client_id, scope: row.scope }, body.ip ?? null);
 
   return internalJson({
     access_token: accessToken,

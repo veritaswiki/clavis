@@ -24,9 +24,10 @@ describe('security boundaries', () => {
       },
     });
     const setCookie = setup.headers.get('set-cookie') ?? '';
+    expect(setCookie).toContain('__Host-clavis_session=');
     expect(setCookie).toContain('HttpOnly');
     expect(setCookie).toContain('Secure');
-    expect(setCookie).toContain('SameSite=Lax');
+    expect(setCookie).toContain('SameSite=Strict');
 
     const health = await api('/api/v1/health');
     expect(health.headers.get('x-content-type-options')).toBe('nosniff');

@@ -151,7 +151,7 @@ describe('Phase B Worker performance & security hardening', () => {
       expect(upgraded.privateKey).toBe(first.privateKey);
 
       const storedWrapped = db.getMeta('meta', 'vapid_private_key_v1');
-      expect(storedWrapped?.startsWith('wrapped:v1:')).toBe(true);
+      expect(storedWrapped?.startsWith('wrapped:v2:')).toBe(true);
       expect(storedWrapped).not.toContain(first.privateKey);
       expect(db.getMeta('meta', 'vapid_wrap_key_v1')).toBeNull();
 
@@ -210,7 +210,7 @@ describe('Phase B Worker performance & security hardening', () => {
       expect(externalResolved.publicKey).toBe(legacyPair.publicKey);
       expect(externalResolved.privateKey).toBe(legacyPair.privateKey);
       const externalStored = db.getMeta('meta', 'vapid_private_key_v1');
-      expect(externalStored?.startsWith('wrapped:v1:')).toBe(true);
+      expect(externalStored?.startsWith('wrapped:v2:')).toBe(true);
       expect(externalStored).not.toContain(legacyPair.privateKey);
       expect(db.getMeta('meta', 'vapid_wrap_key_v1')).toBeNull();
     });
@@ -232,9 +232,11 @@ describe('Phase B Worker performance & security hardening', () => {
       };
     });
     expect(stored.pub).toBe(body.vapidPublicKey);
-    expect(stored.priv?.startsWith('wrapped:v1:') || stored.priv?.startsWith('managed:v1:')).toBe(
-      true,
-    );
+    expect(
+      stored.priv?.startsWith('wrapped:v2:') ||
+        stored.priv?.startsWith('wrapped:v1:') ||
+        stored.priv?.startsWith('managed:v1:'),
+    ).toBe(true);
   });
 
   // ------------------------------------------------------------------ PD-03: Vault migration fast path

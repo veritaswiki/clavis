@@ -141,13 +141,11 @@ vault.get('/', async (c) => {
     path,
   );
   if (raw.legacyMigrated !== true) {
-    const imported = await ensureLegacyVaultMigrated(c.env, identityId ?? undefined);
-    if (imported > 0) {
-      raw = await doJson<{ items: VaultItemDTO[]; revision: number; legacyMigrated?: boolean }>(
-        getVaultStub(c.env),
-        path,
-      );
-    }
+    await ensureLegacyVaultMigrated(c.env, identityId ?? undefined);
+    raw = await doJson<{ items: VaultItemDTO[]; revision: number; legacyMigrated?: boolean }>(
+      getVaultStub(c.env),
+      path,
+    );
   }
   const result = { items: raw.items, revision: raw.revision };
   const scopeTag = identityId ?? 'all';
@@ -175,13 +173,11 @@ vault.get('/delta', async (c) => {
     path,
   );
   if (raw.legacyMigrated !== true) {
-    const imported = await ensureLegacyVaultMigrated(c.env, identityId ?? undefined);
-    if (imported > 0) {
-      raw = await doJson<VaultSyncDeltaDTO & { legacyMigrated?: boolean }>(
-        getVaultStub(c.env),
-        path,
-      );
-    }
+    await ensureLegacyVaultMigrated(c.env, identityId ?? undefined);
+    raw = await doJson<VaultSyncDeltaDTO & { legacyMigrated?: boolean }>(
+      getVaultStub(c.env),
+      path,
+    );
   }
   const { legacyMigrated: _legacyMigrated, ...delta } = raw;
   const scopeTag = identityId ?? 'all';

@@ -78,7 +78,7 @@ describe('zero-friction one-click Cloudflare deploy key management', () => {
         'SELECT value FROM gateway_meta WHERE key = ?',
         'gateway_wrap_key_v1',
       );
-      expect(upgradedKek?.startsWith('wrapped:v1:')).toBe(true);
+      expect(upgradedKek?.startsWith('wrapped:v2:')).toBe(true);
       expect(remainingWrap).toBeNull();
 
       // Once upgraded to external GATEWAY_KEK, removing it in production fails closed
@@ -410,7 +410,7 @@ describe('zero-friction one-click Cloudflare deploy key management', () => {
       expect(strongBinding.get).toHaveBeenCalledTimes(1);
       expect(
         sql.one<{ value: string }>('SELECT value FROM gateway_meta WHERE key = ?', 'gateway_kek_v1')?.value,
-      ).toMatch(/^wrapped:v1:/);
+      ).toMatch(/^wrapped:v2:/);
       expect(
         sql.one<{ value: string }>('SELECT value FROM gateway_meta WHERE key = ?', 'gateway_wrap_key_v1'),
       ).toBeNull();

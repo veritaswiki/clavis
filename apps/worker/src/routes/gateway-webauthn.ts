@@ -92,6 +92,7 @@ gatewayWebAuthnRoutes.delete('/webauthn/credentials/:id', requireAuth, requireWe
           secret: body.ownerPassphrase,
           ip: requestIp(c),
           credentialId: passkeyId,
+          sessionId: c.get('auth').tokenId,
         },
       );
       ownerAuthProof = verified.ownerAuthProof;

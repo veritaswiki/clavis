@@ -5,8 +5,8 @@ import {
 } from '@clavis/shared';
 import { internalError, internalJson } from '../../lib/do';
 import { nowIso, randomToken, sha256Hex } from '../../lib/ids';
+import { recordAudit } from './audit-ledger';
 import {
-  recordAudit,
   sanitizeLabel,
   type AccountStore,
   type IdentityRow,
@@ -155,7 +155,7 @@ export async function createOidcClient(
     now,
     now,
   );
-  recordAudit(
+  await recordAudit(
     store,
     'oidc.client_created',
     'owner',
@@ -177,11 +177,11 @@ export async function createOidcClient(
   return internalJson(created, 201);
 }
 
-export function deleteOidcClient(
+export async function deleteOidcClient(
   store: AccountStore,
   clientId: string,
   ip: string | null,
-): Response {
+): Promise<Response> {
   const existing = store.db.one<OAuthClientRow>(
     'SELECT * FROM oauth_clients WHERE client_id = ?',
     clientId,
@@ -190,6 +190,6 @@ export function deleteOidcClient(
   store.db.exec('DELETE FROM oauth_codes WHERE client_id = ?', clientId);
   store.db.exec('DELETE FROM oauth_access_tokens WHERE client_id = ?', clientId);
   store.db.exec('DELETE FROM oauth_clients WHERE client_id = ?', clientId);
-  recordAudit(store, 'oidc.client_deleted', 'owner', { clientId, name: existing.name }, ip);
+  await recordAudit(store, 'oidc.client_deleted', 'owner', { clientId, name: existing.name }, ip);
   return internalJson({ ok: true });
 }

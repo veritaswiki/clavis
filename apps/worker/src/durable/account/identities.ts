@@ -2,9 +2,9 @@ import type { AliasStatus, IdentityDTO } from '@clavis/shared';
 import { internalError, internalJson } from '../../lib/do';
 import { nowIso } from '../../lib/ids';
 import { canTransition } from '../../lib/domain';
+import { recordAudit } from './audit-ledger';
 import {
   isStatus,
-  recordAudit,
   sanitizeLabel,
   toIdentity,
   type AccountStore,
@@ -27,7 +27,7 @@ interface IdentityAuditInput {
   detail?: Record<string, unknown>;
 }
 
-export function createIdentity(
+export async function createIdentity(
   store: AccountStore,
   body: {
     id?: string;
@@ -41,7 +41,7 @@ export function createIdentity(
     ip?: string | null;
     audit?: IdentityAuditInput;
   },
-): Response {
+): Promise<Response> {
   const id = body.id;
   const label = sanitizeLabel(body.label);
   const site = body.site;
@@ -76,7 +76,7 @@ export function createIdentity(
   }
   const actor = body.audit?.actor?.trim() || body.actor?.trim() || 'owner';
   const ip = body.audit?.ip !== undefined ? body.audit.ip : (body.ip ?? null);
-  recordAudit(
+  await recordAudit(
     store,
     'identity.created',
     actor,
@@ -87,7 +87,7 @@ export function createIdentity(
   return internalJson(toIdentity(row), 201);
 }
 
-export function updateIdentity(
+export async function updateIdentity(
   store: AccountStore,
   id: string,
   body: {
@@ -97,7 +97,7 @@ export function updateIdentity(
     ip?: string | null;
     audit?: IdentityAuditInput;
   },
-): Response {
+): Promise<Response> {
   const row = store.db.all<IdentityRow>('SELECT * FROM identities WHERE id = ?', id)[0];
   if (!row) return internalError(404, 'identity_not_found', 'Identity not found');
   const nextStatus = body.status ?? row.status;
@@ -116,7 +116,7 @@ export function updateIdentity(
   );
   const actor = body.audit?.actor?.trim() || body.actor?.trim() || 'owner';
   const ip = body.audit?.ip !== undefined ? body.audit.ip : (body.ip ?? null);
-  recordAudit(
+  await recordAudit(
     store,
     'identity.updated',
     actor,

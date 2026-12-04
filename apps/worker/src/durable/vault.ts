@@ -122,9 +122,15 @@ export class VaultDO extends DurableObject<Env> {
         key TEXT PRIMARY KEY,
         count INTEGER NOT NULL,
         window_start TEXT NOT NULL,
-        locked_until TEXT
+        locked_until TEXT,
+        strikes INTEGER NOT NULL DEFAULT 0
       )
     `);
+    try {
+      this.db.sql.exec('ALTER TABLE bw_rate_limits ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0');
+    } catch {
+      // Column already exists.
+    }
     this.db.sql.exec(`
       CREATE TABLE IF NOT EXISTS bw_tombstones (
         id TEXT PRIMARY KEY,

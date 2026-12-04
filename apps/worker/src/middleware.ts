@@ -1,11 +1,16 @@
-import { getCookie } from 'hono/cookie';
 import type { Context, MiddlewareHandler } from 'hono';
-import { API_PREFIX, SESSION_COOKIE } from '@clavis/shared';
+import { API_PREFIX } from '@clavis/shared';
 import type { SessionValidation } from './durable/account/types';
 import type { AppEnv, AuthContext } from './env';
 import { getAccountStub } from './lib/account';
 import { doPost } from './lib/do';
-import { apiError, extractBearerToken, forbidden, unauthorized } from './lib/http';
+import {
+  apiError,
+  extractBearerToken,
+  forbidden,
+  getSessionCookie,
+  unauthorized,
+} from './lib/http';
 
 const WEB_CSP = [
   "default-src 'self'",
@@ -33,11 +38,13 @@ export const securityHeaders: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next();
   const url = new URL(c.req.url);
   if (url.protocol === 'https:') {
-    c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    c.header('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
   }
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('Referrer-Policy', 'no-referrer');
   c.header('X-Frame-Options', 'DENY');
+  c.header('X-Permitted-Cross-Domain-Policies', 'none');
+  c.header('Origin-Agent-Cluster', '?1');
   c.header(
     'Permissions-Policy',
     'camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), interest-cohort=()',
@@ -151,7 +158,7 @@ export const csrfMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
 
 export async function resolveAuth(c: Context<AppEnv>): Promise<AuthContext | null> {
   const bearer = extractBearerToken(c.req.header('authorization'));
-  const cookie = getCookie(c, SESSION_COOKIE) ?? null;
+  const cookie = getSessionCookie(c);
   const token = bearer || cookie;
   if (!token) return null;
 

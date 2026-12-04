@@ -3,8 +3,7 @@ import type { Env } from '../../env';
 import type { DoSql } from '../../lib/do-sql';
 import {
   EnvelopeWrapManager,
-  MANAGED_PREFIX,
-  WRAPPED_PREFIX,
+  isWrappedEnvelope,
   type TransactionStorage,
 } from '../../lib/kek-wrap';
 import type { CredentialRow } from './types';
@@ -89,7 +88,7 @@ export class SecretBox {
       rawKekBytes = racedExisting
         ? await this.unwrapStoredKek(racedExisting, wrapAad)
         : candidate;
-    } else if (stored.startsWith(WRAPPED_PREFIX) || stored.startsWith(MANAGED_PREFIX)) {
+    } else if (isWrappedEnvelope(stored)) {
       rawKekBytes = await this.unwrapStoredKek(stored, wrapAad);
     } else {
       // Legacy unwrapped KEK in a local dev DB: immediately migrate to wrapped form

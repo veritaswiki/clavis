@@ -120,6 +120,9 @@ export interface AuditRow {
   cost_estimate_usd: number;
   latency_ms: number;
   created_at: string;
+  seq?: number | null;
+  prev_hash?: string | null;
+  entry_hash?: string | null;
 }
 
 export interface ApprovalRow {
