@@ -1,10 +1,13 @@
 import type { BwKdfType } from '@clavis/shared';
 import {
+  API_PATHS,
   API_PREFIX,
+  type ActiveSessionDTO,
   type AliasKeyCreatedDTO,
   type AliasKeyDTO,
   type ApiErrorBody,
   type AuditEntryDTO,
+  type AuditVerificationDTO,
   type BitwardenKeyMaterialDTO,
   type BitwardenStatusDTO,
   type CloudflareConnectResponseDTO,
@@ -28,6 +31,7 @@ import {
   type PasskeyLoginOptionsDTO,
   type PushSubscriptionSummaryDTO,
   type PushTestResultDTO,
+  type SecurityPostureDTO,
   type SessionDTO,
   type SetupStateDTO,
   type TraceSenderDTO,
@@ -69,7 +73,9 @@ export async function requestJson<T>(path: string, options: RequestOptions = {})
     headers.set('content-type', 'application/json');
     body = JSON.stringify(json);
   }
-  const response = await fetch(`${API_PREFIX}${path}`, {
+  const url =
+    path === API_PREFIX || path.startsWith(`${API_PREFIX}/`) ? path : `${API_PREFIX}${path}`;
+  const response = await fetch(url, {
     ...init,
     headers,
     body,
@@ -410,4 +416,21 @@ export const api = {
 
   listAudit: (limit = 50) =>
     requestJson<{ items: AuditEntryDTO[] }>(`/audit${query({ limit })}`),
+
+  // Bank-grade security posture, PQ-signed audit ledger verification & active sessions
+  securityPosture: () => requestJson<SecurityPostureDTO>(API_PATHS.securityPosture),
+  verifyAuditLedger: () => requestJson<AuditVerificationDTO>(API_PATHS.auditVerify),
+  listActiveSessions: () => requestJson<{ items: ActiveSessionDTO[] }>(API_PATHS.authSessions),
+  revokeActiveSession: (id: string) =>
+    requestJson<{ ok: true }>(`${API_PATHS.authSessions}/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  revokeOtherSessions: (includeExtensions = false) =>
+    requestJson<{ ok: true; revokedSessions: number; revokedExtensions: number }>(
+      API_PATHS.authRevokeOtherSessions,
+      {
+        method: 'POST',
+        json: { includeExtensions },
+      },
+    ),
 };

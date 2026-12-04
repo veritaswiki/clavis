@@ -28,6 +28,9 @@ export default defineConfig({
           if (id.includes('/node_modules/tldts')) {
             return 'tldts-vendor';
           }
+          if (id.includes('/node_modules/@noble/post-quantum')) {
+            return undefined;
+          }
           if (id.includes('/node_modules/@noble/')) {
             return 'crypto-vendor';
           }

@@ -27,6 +27,7 @@ import {
   VaultIcon,
 } from '../components/icons';
 import { MxCheckCallout } from '../components/clavis-widgets';
+import { ActiveSessionsCard } from '../components/active-sessions-card';
 import { ChangePasswordCard } from '../components/change-password-card';
 import { CustomDomainCard } from '../components/custom-domain-card';
 import { MailRetentionCard } from '../components/mail-retention-card';
@@ -34,6 +35,7 @@ import { MobileAliasKeysCard } from '../components/mobile-alias-keys-card';
 import { MobileBitwardenCard } from '../components/mobile-bitwarden-card';
 import { MobileNotificationsCard } from '../components/mobile-notifications-card';
 import { OidcClientsCard } from '../components/oidc-clients-card';
+import { SecurityPostureCard } from '../components/security-posture-card';
 import {
   Badge,
   Button,
@@ -61,6 +63,8 @@ const EVENT_LABEL_KEYS: Record<string, WebTranslationKey> = {
   'auth.password_changed': 'audit.auth.password_changed',
   'auth.password_change_failed': 'audit.auth.password_change_failed',
   'auth.logout': 'audit.auth.logout',
+  'auth.session_revoked': 'audit.auth.session_revoked',
+  'auth.sessions_revoked_all': 'audit.auth.sessions_revoked_all',
   'auth.pairing_created': 'audit.auth.pairing_created',
   'auth.paired': 'audit.auth.paired',
   'auth.pairing_failed': 'audit.auth.pairing_failed',
@@ -187,6 +191,8 @@ export function SettingsPage() {
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0 space-y-5">
+          <SecurityPostureCard onAuditChange={() => void loadAudit()} />
+          <ActiveSessionsCard onAuditChange={() => void loadAudit()} />
           <CustomDomainCard onAuditChange={() => void loadAudit()} />
 
           <Card className="p-6">

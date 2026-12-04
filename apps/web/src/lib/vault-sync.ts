@@ -8,6 +8,7 @@ import {
   reconcileVaultDelta,
   sealVaultItem,
   vaultItemAadV2,
+  zeroize,
   type IdentityDTO,
   type KeyedAsyncQueue,
   type VaultItemDTO,
@@ -246,6 +247,9 @@ export async function syncAllVaultIdentities(params: {
 }): Promise<{ items: DecryptedVaultItem[]; maxRevision: number }> {
   const client = params.client ?? api;
   const full = Boolean(params.full);
+  const workingBridgeKey = params.bridgeSymmetricKey
+    ? new Uint8Array(params.bridgeSymmetricKey)
+    : null;
   const existingByIdentity = new Map<string, Array<DecryptedVaultItem & { id: string }>>();
   if (!full) {
     for (const entry of params.existingItems) {
@@ -255,93 +259,97 @@ export async function syncAllVaultIdentities(params: {
     }
   }
 
-  const groupResults = await Promise.all(
-    params.identities.map((identity) =>
-      params.enqueueIdentity(identity.id, () =>
-        syncSingleIdentity({
-          cryptoKey: params.cryptoKey,
-          identity,
-          accountId: params.accountId,
-          bridgeSymmetricKey: params.bridgeSymmetricKey,
-          currentEntries: existingByIdentity.get(identity.id) ?? [],
-          full,
-          loadedIdentities: params.loadedIdentities,
-          backfilledIds: params.backfilledIds,
-          revisions: params.revisions,
-          client,
-        }),
+  try {
+    const groupResults = await Promise.all(
+      params.identities.map((identity) =>
+        params.enqueueIdentity(identity.id, () =>
+          syncSingleIdentity({
+            cryptoKey: params.cryptoKey,
+            identity,
+            accountId: params.accountId,
+            bridgeSymmetricKey: workingBridgeKey,
+            currentEntries: existingByIdentity.get(identity.id) ?? [],
+            full,
+            loadedIdentities: params.loadedIdentities,
+            backfilledIds: params.backfilledIds,
+            revisions: params.revisions,
+            client,
+          }),
+        ),
       ),
-    ),
-  );
+    );
 
-  let maxRevision = 0;
-  let allItems: DecryptedVaultItem[] = [];
-  for (const res of groupResults) {
-    if (res.maxRevision > maxRevision) maxRevision = res.maxRevision;
-    allItems.push(...res.items);
-  }
-
-  if (params.bridgeSymmetricKey && params.identities.length > 0) {
-    try {
-      const pendingDelta = await client.vaultDelta(undefined, 0, true);
-      const pending = pendingDelta.pendingSyncCiphers ?? [];
-      const adopted: DecryptedVaultItem[] = [];
-      for (const entry of pending) {
-        const { cipher, revision: cipherRevision } = entry;
-        if (cipher.type !== BW_CIPHER_TYPE_LOGIN || cipher.deletedDate) continue;
-        try {
-          const plaintext = await decryptBwLoginCipher(cipher, params.bridgeSymmetricKey);
-          if (!plaintext) continue;
-          let targetIdentity: IdentityDTO | undefined;
-          if (plaintext.url) {
-            try {
-              const parsedUrl = new URL(plaintext.url);
-              targetIdentity =
-                params.identities.find((i) => i.origin === parsedUrl.origin) ??
-                params.identities.find((i) => i.site === parsedUrl.hostname);
-            } catch {
-              // Fallback below
-            }
-          }
-          targetIdentity ??=
-            params.identities.find((i) => i.status === 'active') ?? params.identities[0];
-          if (!targetIdentity) continue;
-          const aad = vaultItemAadV2({
-            accountId: params.accountId ?? targetIdentity.id,
-            identityId: targetIdentity.id,
-            origin: targetIdentity.origin,
-            itemId: cipher.id,
-          });
-          const blob = await encryptVaultItem(params.cryptoKey, plaintext, aad, { aadVersion: 2 });
-          const created = await client.createVaultItem({
-            identityId: targetIdentity.id,
-            id: cipher.id,
-            kind: 'password',
-            blob,
-            reconcileFromCipher: true,
-            baseRevision: cipherRevision,
-          });
-          if (created.item.revision > maxRevision) maxRevision = created.item.revision;
-          adopted.push({
-            item: created.item,
-            identity: targetIdentity,
-            plaintext,
-            error: null,
-          });
-        } catch {
-          // Skip non-login or concurrently modified ciphers until next sync.
-        }
-      }
-      if (adopted.length > 0) {
-        const adoptedIds = new Set(adopted.map((e) => e.item.id));
-        allItems = [...adopted, ...allItems.filter((e) => !adoptedIds.has(e.item.id))];
-      }
-    } catch {
-      // Best-effort pending cipher adoption.
+    let maxRevision = 0;
+    let allItems: DecryptedVaultItem[] = [];
+    for (const res of groupResults) {
+      if (res.maxRevision > maxRevision) maxRevision = res.maxRevision;
+      allItems.push(...res.items);
     }
-  }
 
-  return { items: allItems, maxRevision };
+    if (workingBridgeKey && params.identities.length > 0) {
+      try {
+        const pendingDelta = await client.vaultDelta(undefined, 0, true);
+        const pending = pendingDelta.pendingSyncCiphers ?? [];
+        const adopted: DecryptedVaultItem[] = [];
+        for (const entry of pending) {
+          const { cipher, revision: cipherRevision } = entry;
+          if (cipher.type !== BW_CIPHER_TYPE_LOGIN || cipher.deletedDate) continue;
+          try {
+            const plaintext = await decryptBwLoginCipher(cipher, workingBridgeKey);
+            if (!plaintext) continue;
+            let targetIdentity: IdentityDTO | undefined;
+            if (plaintext.url) {
+              try {
+                const parsedUrl = new URL(plaintext.url);
+                targetIdentity =
+                  params.identities.find((i) => i.origin === parsedUrl.origin) ??
+                  params.identities.find((i) => i.site === parsedUrl.hostname);
+              } catch {
+                // Fallback below
+              }
+            }
+            targetIdentity ??=
+              params.identities.find((i) => i.status === 'active') ?? params.identities[0];
+            if (!targetIdentity) continue;
+            const aad = vaultItemAadV2({
+              accountId: params.accountId ?? targetIdentity.id,
+              identityId: targetIdentity.id,
+              origin: targetIdentity.origin,
+              itemId: cipher.id,
+            });
+            const blob = await encryptVaultItem(params.cryptoKey, plaintext, aad, { aadVersion: 2 });
+            const created = await client.createVaultItem({
+              identityId: targetIdentity.id,
+              id: cipher.id,
+              kind: 'password',
+              blob,
+              reconcileFromCipher: true,
+              baseRevision: cipherRevision,
+            });
+            if (created.item.revision > maxRevision) maxRevision = created.item.revision;
+            adopted.push({
+              item: created.item,
+              identity: targetIdentity,
+              plaintext,
+              error: null,
+            });
+          } catch {
+            // Skip non-login or concurrently modified ciphers until next sync.
+          }
+        }
+        if (adopted.length > 0) {
+          const adoptedIds = new Set(adopted.map((e) => e.item.id));
+          allItems = [...adopted, ...allItems.filter((e) => !adoptedIds.has(e.item.id))];
+        }
+      } catch {
+        // Best-effort pending cipher adoption.
+      }
+    }
+
+    return { items: allItems, maxRevision };
+  } finally {
+    zeroize(workingBridgeKey);
+  }
 }
 
 /**
@@ -371,15 +379,25 @@ export async function saveVaultCredential(params: {
   const itemOrigin = targetIdentity?.origin || editor.url.trim() || fallbackOrigin;
   const itemId = editor.mode === 'create' ? crypto.randomUUID() : editor.id;
 
-  const { blob, syncCipher } = await sealVaultItem({
-    key,
-    plaintext,
-    accountId,
-    identityId: editor.identityId,
-    origin: itemOrigin,
-    itemId,
-    bridgeSymmetricKey,
-  });
+  const workingBridgeKey = bridgeSymmetricKey ? new Uint8Array(bridgeSymmetricKey) : null;
+  let sealed: Awaited<ReturnType<typeof sealVaultItem>>;
+  try {
+    sealed = await sealVaultItem({
+      key,
+      plaintext,
+      accountId,
+      identityId: editor.identityId,
+      origin: itemOrigin,
+      itemId,
+      bridgeSymmetricKey: workingBridgeKey,
+    });
+  } finally {
+    zeroize(workingBridgeKey);
+    plaintext.password = '';
+    if (plaintext.notes !== undefined) plaintext.notes = '';
+  }
+
+  const { blob, syncCipher } = sealed;
 
   if (editor.mode === 'create') {
     await client.createVaultItem({
