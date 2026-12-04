@@ -153,8 +153,8 @@ export function SecurityPostureCard({
 
   return (
     <Card className="p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 sm:flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <ShieldIcon className="h-4 w-4 shrink-0 text-brass-300" />
             <h2 className="font-display text-xl text-fg-primary">{t('secPosture.title')}</h2>
@@ -353,7 +353,7 @@ function VerificationBanner({
           : 'border-coral-400/30 bg-coral-400/[0.07]',
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 items-center gap-2">
           {overallVerified ? (
             <CheckIcon className="h-4 w-4 shrink-0 text-mint-300" />

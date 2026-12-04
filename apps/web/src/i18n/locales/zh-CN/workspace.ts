@@ -224,7 +224,7 @@ export const WEB_WORKSPACE_ZH_CN: Record<WebWorkspaceKey, string> = {
   'secPosture.kekManaged': 'DO 托管 KEK',
   'secPosture.kekDevFallback': '开发回退 KEK',
   'secPosture.kekRotationActive': '已配置零停机双密钥平滑轮换',
-  'secPosture.kekRotationSingle': '单密钥运行中 · 配置 GATEWAY_KEK_PREVIOUS 即可无缝轮换',
+  'secPosture.kekRotationSingle': '单密钥模式 · 配置 GATEWAY_KEK_PREVIOUS 无缝轮换',
   'secPosture.kekManagedDetail': 'Durable Object 自动托管 · 可配置外部 GATEWAY_KEK 升级信封',
   'secPosture.tileSession': '会话安全加固',
   'secPosture.sessionTimeoutValue': '空闲 {{idle}} · 上限 {{absolute}}',
