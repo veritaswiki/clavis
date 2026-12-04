@@ -401,7 +401,6 @@ export const WEB_VAULT_ES: Record<WebVaultKey, string> = {
   'cfConnect.zoneLabel': 'Dominio de Cloudflare (también usado para @alias)',
   'cfConnect.subdomainLabel': 'Prefijo de subdominio para la consola',
   'cfConnect.subdomainHint': 'Déjalo vacío (o @) para el dominio raíz, o escribe un prefijo como clavis o vault.',
-  'cfConnect.subdomainPlaceholder': 'clavis',
   'cfConnect.workerLabel': 'Worker de Cloudflare de destino',
   'cfConnect.previewConsole': 'URL de la consola',
   'cfConnect.previewMail': 'Alias de correo',

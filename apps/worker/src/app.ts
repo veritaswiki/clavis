@@ -95,6 +95,9 @@ export function createApp(): Hono<AppEnv> {
   app.get('/healthz', (c) => c.json({ ok: true, version: CLAVIS_VERSION }));
 
   app.all('*', async (c) => {
+    if (c.req.path === '/api' || c.req.path.startsWith('/api/')) {
+      return apiError(c, 404, 'not_found', 'Unknown API route');
+    }
     if ((c.req.method === 'GET' || c.req.method === 'HEAD') && c.env.ASSETS) {
       const assetRes = await c.env.ASSETS.fetch(c.req.raw);
       const headers = new Headers(assetRes.headers);
@@ -107,9 +110,6 @@ export function createApp(): Hono<AppEnv> {
         statusText: assetRes.statusText,
         headers,
       });
-    }
-    if (c.req.path.startsWith('/api/')) {
-      return apiError(c, 404, 'not_found', 'Unknown API route');
     }
     return c.text('Clavis API is running. Build the web console to serve the UI.', 404);
   });

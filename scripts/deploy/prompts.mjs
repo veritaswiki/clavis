@@ -1,6 +1,10 @@
 import { stdin as inputStream, stdout as outputStream } from 'node:process';
 import { createInterface } from 'node:readline/promises';
-import { deriveMailDomainFromCustomDomain, validateDeployDomain } from './domain.mjs';
+import {
+  deriveMailDomainFromCustomDomain,
+  suggestSubdomainPrefixForZone,
+  validateDeployDomain,
+} from './domain.mjs';
 import { DeployAbortError, c, heading, ok, warn } from './io.mjs';
 
 export async function promptInteractiveConfig(
@@ -44,8 +48,9 @@ export async function promptInteractiveConfig(
       if (activeZones.length > 0) {
         console.log('\n  Active Cloudflare zones:');
         activeZones.forEach((zone, idx) => {
+          const suggestedPrefix = suggestSubdomainPrefixForZone(zone.name);
           console.log(
-            `    ${idx + 1}. ${c.bold(zone.name)} ${c.dim(`(app: clavis.${zone.name}, mail: ${zone.name})`)}`,
+            `    ${idx + 1}. ${c.bold(zone.name)} ${c.dim(`(app: ${suggestedPrefix}.${zone.name}, mail: ${zone.name})`)}`,
           );
         });
       }
@@ -63,17 +68,18 @@ export async function promptInteractiveConfig(
           const idx = Number(raw) - 1;
           if (idx >= 0 && idx < activeZones.length) {
             selectedZoneName = activeZones[idx].name;
+            const defaultPrefix = suggestSubdomainPrefixForZone(selectedZoneName);
             while (true) {
               const prefixRaw = (
                 await rl.question(
-                  `Subdomain prefix for ${selectedZoneName} (Enter for "clavis" -> clavis.${selectedZoneName}, "@" for apex): `,
+                  `Subdomain prefix for ${selectedZoneName} (Enter for "${defaultPrefix}" -> ${defaultPrefix}.${selectedZoneName}, "@" for apex): `,
                 )
               )
                 .trim()
                 .toLowerCase();
               const candidate =
                 prefixRaw === ''
-                  ? `clavis.${selectedZoneName}`
+                  ? `${defaultPrefix}.${selectedZoneName}`
                   : prefixRaw === '@'
                     ? selectedZoneName
                     : prefixRaw === selectedZoneName || prefixRaw.endsWith(`.${selectedZoneName}`)

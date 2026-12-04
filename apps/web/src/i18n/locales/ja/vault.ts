@@ -391,7 +391,6 @@ export const WEB_VAULT_JA: Record<WebVaultKey, string> = {
   'cfConnect.zoneLabel': 'Cloudflare ドメイン（@エイリアスにも使用）',
   'cfConnect.subdomainLabel': 'コンソール用サブドメイン接頭辞',
   'cfConnect.subdomainHint': '空欄または @ でルートドメイン、または clavis / vault などを入力してください。',
-  'cfConnect.subdomainPlaceholder': 'clavis',
   'cfConnect.workerLabel': '対象 Cloudflare Worker',
   'cfConnect.previewConsole': 'コンソール URL',
   'cfConnect.previewMail': 'メールエイリアス',

@@ -61,21 +61,28 @@ export function useVaultPage() {
 
   const revisionsRef = useRef<Record<string, number>>({});
   const loadedIdentitiesRef = useRef<Set<string>>(new Set());
+  const identityItemsCacheRef = useRef(new Map<string, DecryptedVaultItem[]>());
   const backfilledIdsRef = useRef<Set<string>>(new Set());
   const enqueueIdentityRef = useRef(createKeyedAsyncQueue<string>());
   const revealTimersRef = useRef(new Map<string, number>());
   const itemsRef = useRef<DecryptedVaultItem[]>([]);
   itemsRef.current = items;
+  const unlockedRef = useRef(unlocked);
+  unlockedRef.current = unlocked;
+  const syncInFlightRef = useRef<Promise<void> | null>(null);
+  const pendingSyncRef = useRef<{ key: CryptoKey; full: boolean } | null>(null);
 
   // Clear decrypted items, revealed passwords, and open modals whenever the vault locks
   useEffect(() => {
     if (!unlocked) {
+      pendingSyncRef.current = null;
       setRevealed(new Set());
       for (const timer of revealTimersRef.current.values()) window.clearTimeout(timer);
       revealTimersRef.current.clear();
       setItems([]);
       itemsRef.current = [];
       loadedIdentitiesRef.current.clear();
+      identityItemsCacheRef.current.clear();
       setEditor(null);
       setDeleteFor(null);
       setMigrateOpen(false);
@@ -126,24 +133,59 @@ export function useVaultPage() {
 
   const loadItems = useCallback(
     async (cryptoKey: CryptoKey, options: { full?: boolean } = {}) => {
-      try {
-        const result = await syncAllVaultIdentities({
-          cryptoKey,
-          identities,
-          existingItems: itemsRef.current,
-          accountId,
-          bridgeSymmetricKey,
-          full: options.full,
-          loadedIdentities: loadedIdentitiesRef.current,
-          backfilledIds: backfilledIdsRef.current,
-          revisions: revisionStore,
-          enqueueIdentity: enqueueIdentityRef.current,
-        });
-        setVaultRevision(result.maxRevision);
-        setItems(result.items);
-      } catch (error) {
-        toast.push(errorMessage(error), 'error');
+      if (syncInFlightRef.current) {
+        const prev = pendingSyncRef.current;
+        pendingSyncRef.current = {
+          key: cryptoKey,
+          full: Boolean(prev?.full || options.full),
+        };
+        await syncInFlightRef.current;
+        return;
       }
+
+      const runSync = async () => {
+        let next: { key: CryptoKey; full: boolean } | null = {
+          key: cryptoKey,
+          full: Boolean(options.full),
+        };
+        while (next && unlockedRef.current) {
+          const current = next;
+          next = null;
+          try {
+            const result = await syncAllVaultIdentities({
+              cryptoKey: current.key,
+              identities,
+              existingItems: itemsRef.current,
+              identityItemsCache: identityItemsCacheRef.current,
+              accountId,
+              bridgeSymmetricKey,
+              full: current.full,
+              loadedIdentities: loadedIdentitiesRef.current,
+              backfilledIds: backfilledIdsRef.current,
+              revisions: revisionStore,
+              enqueueIdentity: enqueueIdentityRef.current,
+            });
+            if (!unlockedRef.current) return;
+            itemsRef.current = result.items;
+            setVaultRevision(result.maxRevision);
+            setItems(result.items);
+          } catch (error) {
+            toast.push(errorMessage(error), 'error');
+          }
+          if (pendingSyncRef.current && unlockedRef.current) {
+            next = pendingSyncRef.current;
+            pendingSyncRef.current = null;
+          }
+        }
+      };
+
+      const promise = runSync().finally(() => {
+        if (syncInFlightRef.current === promise) {
+          syncInFlightRef.current = null;
+        }
+      });
+      syncInFlightRef.current = promise;
+      await promise;
     },
     [identities, accountId, bridgeSymmetricKey, revisionStore, toast],
   );

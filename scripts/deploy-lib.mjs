@@ -14,6 +14,7 @@ export {
   deriveMailDomainFromCustomDomain,
   isWorkersDevHost,
   resolveEffectiveDeployMailDomain,
+  suggestSubdomainPrefixForZone,
   validateDeployDomain,
 } from './deploy/domain.mjs';
 export { formatDeployHelp, parseDeployArgs } from './deploy/args.mjs';

@@ -157,28 +157,45 @@ export const CLOUDFLARE_R2_DASHBOARD_URL = 'https://dash.cloudflare.com/?to=/:ac
 export const CLOUDFLARE_WORKERS_DASHBOARD_URL =
   'https://dash.cloudflare.com/?to=/:account/workers-and-pages';
 
-const CLOUDFLARE_CONNECT_TOKEN_PERMISSIONS = [
-  { key: 'zone', type: 'read' },
-  { key: 'dns', type: 'edit' },
-  { key: 'workers_scripts', type: 'edit' },
-  { key: 'workers_routes', type: 'edit' },
-  { key: 'email_routing', type: 'edit' },
-  { key: 'email_sending', type: 'edit' },
+/**
+ * Canonical Cloudflare Permission Group IDs for Account API Token template URLs.
+ * Account token URLs (`dash.cloudflare.com/?to=/:account/api-tokens`) support
+ * exact permission group IDs, including Email Routing Rules Write and Email
+ * Sending Write, whereas User token URLs (`/profile/api-tokens`) silently drop
+ * permission groups without short keys.
+ */
+export const CLOUDFLARE_CONNECT_TOKEN_PERMISSIONS = [
+  { key: 'c8fed203ed3043cba015a93ad1616f1f', type: 'read' }, // Zone Read
+  { key: '3030687196b94b638145a3953da2b699', type: 'edit' }, // Zone Settings Write (Email Routing enable & DNS)
+  { key: '4755a26eedb94da69e1066d98aa820be', type: 'edit' }, // DNS Write
+  { key: 'e086da7e2179491d91ee5f35b3ca210a', type: 'edit' }, // Workers Scripts Write (Custom Domains)
+  { key: '28f4b596e7d643029c524985477ae49a', type: 'edit' }, // Workers Routes Write
+  { key: '79b3ec0d10ce4148a8f8bdc0cc5f97f2', type: 'edit' }, // Email Routing Rules Write (Catch-all -> Worker)
+  { key: '5df633d6b41c42bcaf5b4a62b9d14b64', type: 'edit' }, // Email Sending Write (SEND_EMAIL + preview off)
 ] as const;
 
 /**
- * Build a Cloudflare Dashboard User API Token template URL pre-populated with
+ * Build a Cloudflare Dashboard Account API Token template URL pre-populated with
  * the minimal permissions required for Clavis one-click Custom Domain + Email Routing
  * + Email Sending onboarding.
  */
 export function buildCloudflareTokenTemplateUrl(name = 'Clavis One-Time Setup'): string {
   const params = new URLSearchParams({
     permissionGroupKeys: JSON.stringify(CLOUDFLARE_CONNECT_TOKEN_PERMISSIONS),
-    accountId: '*',
-    zoneId: 'all',
     name,
   });
-  return `https://dash.cloudflare.com/profile/api-tokens?${params.toString()}`;
+  return `https://dash.cloudflare.com/?to=/:account/api-tokens&${params.toString()}`;
+}
+
+/**
+ * Suggest a sensible console subdomain prefix for a Cloudflare zone without
+ * duplicating the zone's leading label (e.g. `clavis.wiki` -> `app` instead of
+ * `clavis.clavis.wiki`, while `example.com` -> `clavis`).
+ */
+export function suggestSubdomainPrefixForZone(zoneName: string): string {
+  const cleaned = zoneName.trim().toLowerCase().replace(/^\.+|\.+$/g, '');
+  const firstLabel = cleaned.split('.')[0] ?? '';
+  return firstLabel === 'clavis' ? 'app' : 'clavis';
 }
 
 /**

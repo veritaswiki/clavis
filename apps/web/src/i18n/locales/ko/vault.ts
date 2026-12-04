@@ -391,7 +391,6 @@ export const WEB_VAULT_KO: Record<WebVaultKey, string> = {
   'cfConnect.zoneLabel': 'Cloudflare 도메인 (@별칭에도 사용)',
   'cfConnect.subdomainLabel': '콘솔 하위 도메인 접두사',
   'cfConnect.subdomainHint': '비워두거나 @ 입력 시 루트 도메인, 또는 clavis·vault 등을 입력하세요.',
-  'cfConnect.subdomainPlaceholder': 'clavis',
   'cfConnect.workerLabel': '대상 Cloudflare Worker',
   'cfConnect.previewConsole': '콘솔 URL',
   'cfConnect.previewMail': '이메일 별칭',

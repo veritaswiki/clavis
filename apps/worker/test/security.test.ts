@@ -262,5 +262,10 @@ describe('security boundaries', () => {
     );
     expect(sanitized).not.toContain('75rl');
     expect(sanitized).not.toContain('evil.example');
+
+    // Unknown GET /api/* routes outside /api/v1/* must return 404 JSON instead of SPA index.html
+    const unknownApi = await api('/api/config');
+    expect(unknownApi.status).toBe(404);
+    expect((await readJson<{ error: { code: string } }>(unknownApi)).error.code).toBe('not_found');
   });
 });

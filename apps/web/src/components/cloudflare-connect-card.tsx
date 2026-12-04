@@ -3,6 +3,7 @@ import {
   buildCloudflareTokenTemplateUrl,
   composeSubdomainHostname,
   errorMessage,
+  suggestSubdomainPrefixForZone,
   type CloudflareConnectResponseDTO,
   type CloudflareDiscoverResponseDTO,
 } from '@clavis/shared';
@@ -37,6 +38,14 @@ export interface CloudflareConnectCardProps {
 
 const TOKEN_TEMPLATE_URL = buildCloudflareTokenTemplateUrl();
 
+function defaultPrefixForZone(zoneName: string, currentHost: string): string {
+  if (currentHost === zoneName) return '@';
+  if (currentHost.endsWith(`.${zoneName}`)) {
+    return currentHost.slice(0, -(zoneName.length + 1));
+  }
+  return suggestSubdomainPrefixForZone(zoneName);
+}
+
 export function CloudflareConnectCard({
   mode,
   defaultOpen = false,
@@ -53,6 +62,7 @@ export function CloudflareConnectCard({
   const [discovered, setDiscovered] = useState<CloudflareDiscoverResponseDTO | null>(null);
   const [selectedZoneId, setSelectedZoneId] = useState('');
   const [subdomainPrefix, setSubdomainPrefix] = useState('clavis');
+  const [subdomainTouched, setSubdomainTouched] = useState(false);
   const [workerName, setWorkerName] = useState('clavis');
   const [configureEmailRouting, setConfigureEmailRouting] = useState(true);
   const [configureEmailSending, setConfigureEmailSending] = useState(true);
@@ -87,8 +97,16 @@ export function CloudflareConnectCard({
         return;
       }
       setDiscovered(data);
-      const firstZone = data.zones[0]!;
-      setSelectedZoneId(firstZone.id);
+      const currentHost =
+        typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+      const matchedZone = data.zones.find(
+        (z) => currentHost === z.name || currentHost.endsWith(`.${z.name}`),
+      );
+      const initialZone = matchedZone ?? data.zones[0]!;
+      setSelectedZoneId(initialZone.id);
+      if (!subdomainTouched) {
+        setSubdomainPrefix(defaultPrefixForZone(initialZone.name, currentHost));
+      }
       setWorkerName(data.suggestedWorkerName || 'clavis');
     } catch (cause) {
       setDiscovered(null);
@@ -255,7 +273,20 @@ export function CloudflareConnectCard({
                       <Select
                         id={`cf-zone-${mode}`}
                         value={selectedZone.id}
-                        onChange={(e) => setSelectedZoneId(e.target.value)}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          setSelectedZoneId(nextId);
+                          if (!subdomainTouched) {
+                            const nextZone = discovered.zones.find((z) => z.id === nextId);
+                            if (nextZone) {
+                              const currentHost =
+                                typeof window !== 'undefined'
+                                  ? window.location.hostname.toLowerCase()
+                                  : '';
+                              setSubdomainPrefix(defaultPrefixForZone(nextZone.name, currentHost));
+                            }
+                          }
+                        }}
                         className="font-mono text-xs"
                       >
                         {discovered.zones.map((zone) => (
@@ -276,8 +307,11 @@ export function CloudflareConnectCard({
                           id={`cf-sub-${mode}`}
                           type="text"
                           value={subdomainPrefix}
-                          onChange={(e) => setSubdomainPrefix(e.target.value)}
-                          placeholder={t('cfConnect.subdomainPlaceholder')}
+                          onChange={(e) => {
+                            setSubdomainTouched(true);
+                            setSubdomainPrefix(e.target.value);
+                          }}
+                          placeholder={suggestSubdomainPrefixForZone(selectedZone.name)}
                           className="min-w-0 flex-1 bg-transparent px-3 py-2 font-mono text-xs text-fg-primary placeholder:text-fg-subtle focus:outline-none"
                         />
                         <span className="flex items-center border-l border-edge bg-surface-subtle px-2.5 font-mono text-[11px] text-fg-muted">

@@ -17,6 +17,7 @@ import {
 import {
   saveVaultCredential,
   syncAllVaultIdentities,
+  type DecryptedVaultItem,
   type VaultRevisionStore,
   type VaultSyncApi,
 } from '../src/lib/vault-sync';
@@ -314,5 +315,121 @@ describe('web vault-sync (F3, F6, N2, dual-write)', () => {
         origin: '',
       }),
     ).rejects.toThrow();
+  });
+
+  it('prevents overlapping delta syncs from rolling back item revisions (DELETE 409 regression)', async () => {
+    const accountId = crypto.randomUUID();
+    const identity = makeIdentity(crypto.randomUUID(), 'github.com');
+    const kdf = createVaultKdf(100_000);
+    const key = await deriveVaultKey('vault-race-passphrase', kdf);
+    const itemId = crypto.randomUUID();
+    const aad = vaultItemAadV2({
+      accountId,
+      identityId: identity.id,
+      origin: identity.origin,
+      itemId,
+    });
+
+    const blobRev3 = await encryptVaultItem(
+      key,
+      { label: 'Login v3', username: 'u@github.com', password: 'pw3', url: identity.origin },
+      aad,
+      { aadVersion: 2 },
+    );
+    const blobRev4 = await encryptVaultItem(
+      key,
+      { label: 'Login v4', username: 'u@github.com', password: 'pw4', url: identity.origin },
+      aad,
+      { aadVersion: 2 },
+    );
+
+    const itemRev3: VaultItemDTO = {
+      id: itemId,
+      identityId: identity.id,
+      kind: 'password',
+      blob: blobRev3,
+      revision: 3,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    };
+    const itemRev4: VaultItemDTO = {
+      ...itemRev3,
+      blob: blobRev4,
+      revision: 4,
+      updatedAt: '2026-12-01T00:01:00.000Z',
+    };
+
+    const revisions = makeMemoryRevisions();
+    revisions.write(identity.id, 3);
+    const loadedIdentities = new Set([identity.id]);
+    const identityItemsCache = new Map<string, DecryptedVaultItem[]>();
+    const backfilledIds = new Set<string>();
+    const enqueueIdentity = createKeyedAsyncQueue<string>();
+
+    const initialItems: DecryptedVaultItem[] = [
+      {
+        item: itemRev3,
+        identity,
+        plaintext: { label: 'Login v3', username: 'u@github.com', password: 'pw3', url: identity.origin },
+        error: null,
+      },
+    ];
+    identityItemsCache.set(identity.id, initialItems);
+
+    let releaseFirstDelta!: () => void;
+    const firstDeltaGate = new Promise<void>((resolve) => {
+      releaseFirstDelta = resolve;
+    });
+
+    const client: VaultSyncApi = {
+      vaultDelta: vi.fn(async (_id?: string, since = 0) => {
+        if (since === 3) {
+          await firstDeltaGate;
+          return { revision: 4, items: [itemRev4], deletedIds: [] };
+        }
+        // Second call arrives with since=4 after first call updated revisions -> empty delta
+        return { revision: 4, items: [], deletedIds: [] };
+      }),
+      createVaultItem: vi.fn(),
+      updateVaultItem: vi.fn(),
+    };
+
+    // Start two overlapping sync calls (simulating WebSocket vault.changed + post-edit loadItems)
+    const call1 = syncAllVaultIdentities({
+      cryptoKey: key,
+      identities: [identity],
+      existingItems: initialItems,
+      identityItemsCache,
+      accountId,
+      bridgeSymmetricKey: null,
+      loadedIdentities,
+      backfilledIds,
+      revisions,
+      enqueueIdentity,
+      client,
+    });
+
+    const call2 = syncAllVaultIdentities({
+      cryptoKey: key,
+      identities: [identity],
+      existingItems: initialItems, // stale rev3 snapshot captured before queue!
+      identityItemsCache, // atomic per-identity cache updated inside queue turn!
+      accountId,
+      bridgeSymmetricKey: null,
+      loadedIdentities,
+      backfilledIds,
+      revisions,
+      enqueueIdentity,
+      client,
+    });
+
+    releaseFirstDelta();
+    const [res1, res2] = await Promise.all([call1, call2]);
+
+    expect(res1.items[0]?.item.revision).toBe(4);
+    expect(res1.items[0]?.plaintext?.label).toBe('Login v4');
+    // Crucial: overlapping Call 2 must preserve rev 4 rather than rolling back to stale rev 3
+    expect(res2.items[0]?.item.revision).toBe(4);
+    expect(res2.items[0]?.plaintext?.label).toBe('Login v4');
   });
 });

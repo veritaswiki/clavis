@@ -41,6 +41,7 @@ import {
   resolveEffectiveDeployMailDomain,
   resolveExistingSecretNames,
   resolveNotifyDestinationPlan,
+  suggestSubdomainPrefixForZone,
   validateDeployDomain,
 } from './deploy-lib.mjs';
 
@@ -892,4 +893,22 @@ test('cloudflare-api.mjs consolidates Cloudflare API v4 requests cleanly', async
   assert.equal(missingToken.ok, false);
   assert.equal(calls.length, 3);
   assert.equal(calls[0].auth, 'Bearer tok-123');
+});
+
+test('suggestSubdomainPrefixForZone avoids duplicate clavis.clavis.* hostnames', () => {
+  assert.equal(suggestSubdomainPrefixForZone('cardo.wiki'), 'clavis');
+  assert.equal(suggestSubdomainPrefixForZone('clavis.wiki'), 'app');
+  assert.equal(suggestSubdomainPrefixForZone('CLAVIS.example.com.'), 'app');
+});
+
+test('apps/web/public/_headers enforces bank-grade security headers on Workers Static Assets', () => {
+  const headersPath = join(ROOT, 'apps/web/public/_headers');
+  assert.equal(existsSync(headersPath), true);
+  const content = readFileSync(headersPath, 'utf8');
+  assert.match(content, /^\/\*\s*$/m);
+  assert.match(content, /Strict-Transport-Security:\s*max-age=63072000; includeSubDomains; preload/);
+  assert.match(content, /Content-Security-Policy:\s*default-src 'self'; script-src 'self'/);
+  assert.match(content, /X-Frame-Options:\s*DENY/);
+  assert.match(content, /Cross-Origin-Opener-Policy:\s*same-origin/);
+  assert.match(content, /Cross-Origin-Resource-Policy:\s*same-origin/);
 });

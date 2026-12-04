@@ -374,7 +374,6 @@ export const WEB_VAULT_ZH_CN: Record<WebVaultKey, string> = {
   'cfConnect.zoneLabel': '选择 Cloudflare 域名（同时作为 @ 邮箱别名域名）',
   'cfConnect.subdomainLabel': '控制台二级域名前缀',
   'cfConnect.subdomainHint': '留空或填 @ 表示根域名；推荐填二级前缀（如 clavis、vault、app）。',
-  'cfConnect.subdomainPlaceholder': 'clavis',
   'cfConnect.workerLabel': '目标 Cloudflare Worker',
   'cfConnect.previewConsole': '控制台地址',
   'cfConnect.previewMail': '邮箱别名',

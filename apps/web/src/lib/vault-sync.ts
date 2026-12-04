@@ -236,6 +236,13 @@ export async function syncAllVaultIdentities(params: {
   cryptoKey: CryptoKey;
   identities: ReadonlyArray<IdentityDTO>;
   existingItems: ReadonlyArray<DecryptedVaultItem>;
+  /**
+   * Optional per-identity item cache read and written atomically inside each
+   * `enqueueIdentity` turn (alongside `revisions`), so overlapping sync calls
+   * never merge a new empty delta onto a stale pre-queue snapshot and roll back
+   * item revisions.
+   */
+  identityItemsCache?: Map<string, DecryptedVaultItem[]>;
   accountId: string | null;
   bridgeSymmetricKey: Uint8Array | null;
   full?: boolean;
@@ -250,32 +257,42 @@ export async function syncAllVaultIdentities(params: {
   const workingBridgeKey = params.bridgeSymmetricKey
     ? new Uint8Array(params.bridgeSymmetricKey)
     : null;
-  const existingByIdentity = new Map<string, Array<DecryptedVaultItem & { id: string }>>();
-  if (!full) {
-    for (const entry of params.existingItems) {
-      const list = existingByIdentity.get(entry.identity.id) ?? [];
-      list.push({ ...entry, id: entry.item.id });
-      existingByIdentity.set(entry.identity.id, list);
+  const readCurrentEntriesForIdentity = (
+    identityId: string,
+  ): Array<DecryptedVaultItem & { id: string }> => {
+    if (full) return [];
+    const cached = params.identityItemsCache?.get(identityId);
+    if (cached) {
+      return cached.map((entry) => ({ ...entry, id: entry.item.id }));
     }
-  }
+    const list: Array<DecryptedVaultItem & { id: string }> = [];
+    for (const entry of params.existingItems) {
+      if (entry.identity.id === identityId) {
+        list.push({ ...entry, id: entry.item.id });
+      }
+    }
+    return list;
+  };
 
   try {
     const groupResults = await Promise.all(
       params.identities.map((identity) =>
-        params.enqueueIdentity(identity.id, () =>
-          syncSingleIdentity({
+        params.enqueueIdentity(identity.id, async () => {
+          const res = await syncSingleIdentity({
             cryptoKey: params.cryptoKey,
             identity,
             accountId: params.accountId,
             bridgeSymmetricKey: workingBridgeKey,
-            currentEntries: existingByIdentity.get(identity.id) ?? [],
+            currentEntries: readCurrentEntriesForIdentity(identity.id),
             full,
             loadedIdentities: params.loadedIdentities,
             backfilledIds: params.backfilledIds,
             revisions: params.revisions,
             client,
-          }),
-        ),
+          });
+          params.identityItemsCache?.set(identity.id, res.items);
+          return res;
+        }),
       ),
     );
 

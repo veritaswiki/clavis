@@ -391,7 +391,6 @@ export const WEB_VAULT_EN = {
   'cfConnect.zoneLabel': 'Cloudflare domain (also used for @aliases)',
   'cfConnect.subdomainLabel': 'Console subdomain prefix',
   'cfConnect.subdomainHint': 'Leave blank (or @) for root domain, or enter a prefix such as clavis or vault.',
-  'cfConnect.subdomainPlaceholder': 'clavis',
   'cfConnect.workerLabel': 'Target Cloudflare Worker',
   'cfConnect.previewConsole': 'Console URL',
   'cfConnect.previewMail': 'Email aliases',

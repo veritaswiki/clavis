@@ -140,6 +140,11 @@ interface CfWorkerRaw {
   id?: string;
 }
 
+interface CfWorkerDomainRaw {
+  hostname?: string;
+  service?: string;
+}
+
 interface CfEmailRoutingRaw {
   enabled?: boolean;
 }
@@ -193,7 +198,12 @@ export async function discoverCloudflareResources(
     new Set(rawZones.map((z) => z.account!.id!)),
   ).slice(0, MAX_ACCOUNTS_FOR_WORKER_LIST);
 
-  const [workerLists, routingStates] = await Promise.all([
+  const cleanRequestHost = requestHost.trim().toLowerCase().split(':')[0] ?? '';
+  const probeCustomDomains = Boolean(
+    cleanRequestHost && !cleanRequestHost.endsWith('.workers.dev'),
+  );
+
+  const [workerLists, domainLists, routingStates] = await Promise.all([
     Promise.all(
       accountIds.map(async (accountId) => {
         const res = await cfRequest<CfWorkerRaw[]>(
@@ -208,6 +218,19 @@ export async function discoverCloudflareResources(
           .map((w) => ({ id: w.id!, accountId }));
       }),
     ),
+    probeCustomDomains
+      ? Promise.all(
+          accountIds.map(async (accountId) => {
+            const res = await cfRequest<CfWorkerDomainRaw[]>(
+              cfToken,
+              `/accounts/${accountId}/workers/domains`,
+              { method: 'GET' },
+              fetchImpl,
+            );
+            return res.ok && Array.isArray(res.result) ? res.result : [];
+          }),
+        )
+      : Promise.resolve([] as CfWorkerDomainRaw[][]),
     Promise.all(
       rawZones.slice(0, MAX_ZONES_FOR_ROUTING_PROBE).map(async (z) => {
         const res = await cfRequest<CfEmailRoutingRaw>(
@@ -235,11 +258,23 @@ export async function discoverCloudflareResources(
   const workers = workerLists.flat();
   const hostGuess = inferWorkerNameFromHost(requestHost);
   const workerIds = new Set(workers.map((w) => w.id));
-  const suggestedWorkerName = workerIds.has(hostGuess)
-    ? hostGuess
-    : workerIds.has('clavis')
-      ? 'clavis'
-      : (workers.find((w) => /clavis/i.test(w.id))?.id ?? hostGuess);
+  const matchedDomainService = domainLists
+    .flat()
+    .find(
+      (d) =>
+        typeof d.hostname === 'string' &&
+        d.hostname.toLowerCase() === cleanRequestHost &&
+        typeof d.service === 'string' &&
+        WORKER_NAME_RE.test(d.service),
+    )?.service;
+  const suggestedWorkerName =
+    matchedDomainService && workerIds.has(matchedDomainService)
+      ? matchedDomainService
+      : workerIds.has(hostGuess)
+        ? hostGuess
+        : workerIds.has('clavis')
+          ? 'clavis'
+          : (workers.find((w) => /clavis/i.test(w.id))?.id ?? hostGuess);
 
   return { zones, workers, suggestedWorkerName };
 }
@@ -330,37 +365,58 @@ export async function applyCloudflareDomainConnect(
 
   // 2. Enable Email Routing & MX/SPF/DKIM records + Catch-all -> Worker
   if (input.configureEmailRouting) {
-    const dnsEnable = await cfRequest<CfEmailRoutingRaw>(
+    const existingRouting = await cfRequest<CfEmailRoutingRaw & { status?: string; synced?: boolean }>(
       cfToken,
-      `/zones/${input.zoneId}/email/routing/dns`,
-      { method: 'POST' },
+      `/zones/${input.zoneId}/email/routing`,
+      { method: 'GET' },
       fetchImpl,
     );
-    const routingEnable = await cfRequest<CfEmailRoutingRaw>(
-      cfToken,
-      `/zones/${input.zoneId}/email/routing/enable`,
-      { method: 'POST' },
-      fetchImpl,
+    const alreadyReady = Boolean(
+      existingRouting.ok &&
+        existingRouting.result?.enabled &&
+        existingRouting.result?.synced !== false &&
+        (!existingRouting.result?.status || existingRouting.result.status === 'ready'),
     );
 
-    let routingReady = Boolean(dnsEnable.ok || routingEnable.ok);
-    if (!routingReady) {
-      const check = await cfRequest<CfEmailRoutingRaw>(
+    if (alreadyReady) {
+      steps.push({
+        step: 'email_routing',
+        status: 'ok',
+        detail: `Email Routing is already enabled on ${zoneName}`,
+      });
+    } else {
+      const dnsEnable = await cfRequest<CfEmailRoutingRaw>(
         cfToken,
-        `/zones/${input.zoneId}/email/routing`,
-        { method: 'GET' },
+        `/zones/${input.zoneId}/email/routing/dns`,
+        { method: 'POST' },
         fetchImpl,
       );
-      routingReady = Boolean(check.ok && check.result?.enabled);
-    }
+      const routingEnable = await cfRequest<CfEmailRoutingRaw>(
+        cfToken,
+        `/zones/${input.zoneId}/email/routing/enable`,
+        { method: 'POST' },
+        fetchImpl,
+      );
 
-    steps.push({
-      step: 'email_routing',
-      status: routingReady ? 'ok' : 'warning',
-      detail: routingReady
-        ? `Enabled Email Routing & MX/SPF/DKIM records on ${zoneName}`
-        : `Could not auto-enable Email Routing on ${zoneName} (${dnsEnable.errorText || routingEnable.errorText})`,
-    });
+      let routingReady = Boolean(dnsEnable.ok || routingEnable.ok);
+      if (!routingReady) {
+        const check = await cfRequest<CfEmailRoutingRaw>(
+          cfToken,
+          `/zones/${input.zoneId}/email/routing`,
+          { method: 'GET' },
+          fetchImpl,
+        );
+        routingReady = Boolean(check.ok && check.result?.enabled);
+      }
+
+      steps.push({
+        step: 'email_routing',
+        status: routingReady ? 'ok' : 'warning',
+        detail: routingReady
+          ? `Enabled Email Routing & MX/SPF/DKIM records on ${zoneName}`
+          : `Could not auto-enable Email Routing on ${zoneName} (${dnsEnable.errorText || routingEnable.errorText})`,
+      });
+    }
 
     const catchAllRes = await cfRequest<unknown>(
       cfToken,

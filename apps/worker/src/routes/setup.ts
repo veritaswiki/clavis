@@ -114,28 +114,36 @@ setup.post('/', async (c) => {
   setSessionCookie(c, created.token, SESSION_TTL_SECONDS);
 
   if (normalizedDomain) {
-    await doPost<SetupStateDTO>(getAccountStub(c.env), '/domain', {
-      domain: normalizedDomain,
-      mxOk: false,
-    });
-    // Best-effort non-blocking MX check outside test runs so setup never stalls on external DNS
+    const accountStub = getAccountStub(c.env);
+    const { raw: prevRaw } = await getAccountState(c.env, c.req.url);
+    let mxOk = Boolean(prevRaw.domain === normalizedDomain && prevRaw.domainMxOk);
     const envMode = (c.env.ENVIRONMENT ?? 'production').toLowerCase();
-    if (envMode !== 'test') {
-      const domainToCheck = normalizedDomain;
-      const accountStub = getAccountStub(c.env);
-      try {
-        c.executionCtx.waitUntil(
-          checkCloudflareEmailRouting(domainToCheck)
-            .then((mx) => {
-              if (!mx.cloudflare) return;
+    if (!mxOk && envMode !== 'test') {
+      const mxPromise = checkCloudflareEmailRouting(normalizedDomain).catch(() => null);
+      const bounded = await Promise.race([
+        mxPromise,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2_000)),
+      ]);
+      if (bounded?.cloudflare) {
+        mxOk = true;
+      } else if (bounded === null) {
+        const domainToCheck = normalizedDomain;
+        try {
+          c.executionCtx.waitUntil(
+            mxPromise.then((mx) => {
+              if (!mx?.cloudflare) return;
               return doPost(accountStub, '/domain', { domain: domainToCheck, mxOk: true });
-            })
-            .catch(() => undefined),
-        );
-      } catch {
-        // ExecutionContext unavailable in unit test contexts
+            }),
+          );
+        } catch {
+          // ExecutionContext unavailable in unit test contexts
+        }
       }
     }
+    await doPost<SetupStateDTO>(accountStub, '/domain', {
+      domain: normalizedDomain,
+      mxOk,
+    });
   }
 
   if (body.vault) {

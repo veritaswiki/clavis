@@ -158,6 +158,16 @@ export function validateDeployDomain(input, role = 'app') {
 }
 
 /**
+ * Suggest a default console subdomain prefix for a Cloudflare zone without
+ * duplicating its leading label (e.g. `clavis.wiki` -> `app`, `example.com` -> `clavis`).
+ */
+export function suggestSubdomainPrefixForZone(zoneName) {
+  const cleaned = String(zoneName ?? '').trim().toLowerCase().replace(/^\.+|\.+$/g, '');
+  const firstLabel = cleaned.split('.')[0] || '';
+  return firstLabel === 'clavis' ? 'app' : 'clavis';
+}
+
+/**
  * Derive the default root mail domain from a custom app domain (e.g. clavis.example.com -> example.com).
  */
 export function deriveMailDomainFromCustomDomain(customDomain) {

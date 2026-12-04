@@ -22,6 +22,12 @@ import {
 import { canonicalAuditCheckpointMessage } from '@clavis/shared/audit-chain';
 import { verifyHybridAuditPayload } from '@clavis/shared/pq';
 import { createApp } from '../src/app';
+import {
+  MAX_OWNER_PBKDF2_ITERATIONS,
+  OWNER_PBKDF2_ITERATIONS,
+  hashPassword,
+  verifyPassword,
+} from '../src/lib/owner-auth';
 import { ApprovalService } from '../src/durable/gateway/approvals';
 import { SecretBox } from '../src/durable/gateway/secret-box';
 import type { Env } from '../src/env';
@@ -764,5 +770,19 @@ describe('Phase PQ-2: Bank-grade KEK rotation, SHA-512 + ML-DSA-65 audit ledger,
     expect(verify.accountLedger.ok).toBe(true);
     expect(verify.accountLedger.headSeq).toBe(verify.accountLedger.chainedEntries);
     expect(verify.accountLedger.chainedEntries).toBeGreaterThanOrEqual(8);
+  });
+
+  it('caps server-side PBKDF2-SHA256 at 100,000 iterations for Cloudflare Workers WebCrypto compatibility', async () => {
+    expect(OWNER_PBKDF2_ITERATIONS).toBe(100_000);
+    expect(MAX_OWNER_PBKDF2_ITERATIONS).toBe(100_000);
+
+    const hash = await hashPassword('BankGradePassphrase!2026');
+    expect(hash.startsWith('pbkdf2-sha256$100000$')).toBe(true);
+    expect(await verifyPassword('BankGradePassphrase!2026', hash)).toBe(true);
+    expect(await verifyPassword('WrongPassphrase!2026', hash)).toBe(false);
+
+    // Iteration counts above Cloudflare Workers WebCrypto cap (100,000) fail closed instead of throwing NotSupportedError
+    const unsupportedHash = hash.replace('pbkdf2-sha256$100000$', 'pbkdf2-sha256$310000$');
+    expect(await verifyPassword('BankGradePassphrase!2026', unsupportedHash)).toBe(false);
   });
 });

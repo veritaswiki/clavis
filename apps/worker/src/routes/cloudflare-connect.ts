@@ -13,6 +13,7 @@ import {
 } from '../lib/cloudflare-connect';
 import { doPost, doPut } from '../lib/do';
 import { resolveEnvCustomDomain } from '../lib/domain';
+import { checkCloudflareEmailRouting } from '../email/dns';
 import { ApiError } from '../lib/http';
 import { getAccountState } from '../lib/setup-state';
 import { parseJson } from '../lib/validate';
@@ -88,9 +89,14 @@ cloudflareConnectRoutes.post('/connect', async (c) => {
   });
 
   if (result.ok) {
-    const emailRoutingOk = result.steps.some(
+    let emailRoutingOk = result.steps.some(
       (s) => s.step === 'email_routing' && s.status === 'ok',
     );
+    const envMode = (c.env.ENVIRONMENT ?? 'production').toLowerCase();
+    if (!emailRoutingOk && envMode !== 'test') {
+      const mx = await checkCloudflareEmailRouting(result.mailDomain);
+      emailRoutingOk = mx.cloudflare;
+    }
     await doPut(getAccountStub(c.env), '/settings/domain', {
       customDomain: result.customDomain,
       envDomain: resolveEnvCustomDomain(c.env),

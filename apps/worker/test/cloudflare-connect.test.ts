@@ -94,6 +94,37 @@ describe('cloudflare-connect pure engine', () => {
     await expect(
       discoverCloudflareResources(TEST_TOKEN, 'clavis.demo.workers.dev', badFetch),
     ).rejects.toThrow(/\[REDACTED\]/);
+
+    // Custom domain requestHost resolves exact bound Worker instead of defaulting to "clavis"
+    const customHostFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/zones?status=active&per_page=50')) {
+        return cfJson([
+          {
+            id: TEST_ZONE_ID,
+            name: 'cardo.wiki',
+            status: 'active',
+            account: { id: TEST_ACCOUNT_ID, name: 'Demo Account' },
+          },
+        ]);
+      }
+      if (url.endsWith(`/accounts/${TEST_ACCOUNT_ID}/workers/scripts`)) {
+        return cfJson([{ id: 'clavis' }, { id: 'clavis-staging' }]);
+      }
+      if (url.endsWith(`/accounts/${TEST_ACCOUNT_ID}/workers/domains`)) {
+        return cfJson([{ hostname: 'staging.cardo.wiki', service: 'clavis-staging' }]);
+      }
+      if (url.endsWith(`/zones/${TEST_ZONE_ID}/email/routing`)) {
+        return cfJson({ enabled: true });
+      }
+      return cfJson(null, false, 404);
+    });
+    const customDiscovered = await discoverCloudflareResources(
+      TEST_TOKEN,
+      'staging.cardo.wiki',
+      customHostFetch,
+    );
+    expect(customDiscovered.suggestedWorkerName).toBe('clavis-staging');
   });
 
   it('attaches custom domain, enables email routing + catch-all, and disables 7-day email preview', async () => {
@@ -210,6 +241,45 @@ describe('cloudflare-connect pure engine', () => {
     expect(res.steps.find((s) => s.step === 'email_catch_all')?.status).toBe('ok');
     expect(res.steps.find((s) => s.step === 'email_sending')?.status).toBe('warning');
   });
+
+  it('skips POST /email/routing/dns and /enable when Email Routing is already ready', async () => {
+    const calledPaths: string[] = [];
+    const readyFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const method = init?.method ?? 'GET';
+      calledPaths.push(`${method} ${url.pathname}`);
+      if (method === 'PUT' && url.pathname.endsWith('/workers/domains')) {
+        return cfJson({ id: 'dom1', hostname: 'app.clavis.wiki', service: 'clavis' });
+      }
+      if (method === 'GET' && url.pathname.endsWith(`/zones/${TEST_ZONE_ID}/email/routing`)) {
+        return cfJson({ enabled: true, synced: true, status: 'ready' });
+      }
+      if (method === 'PUT' && url.pathname.endsWith(`/zones/${TEST_ZONE_ID}/email/routing/rules/catch_all`)) {
+        return cfJson({ enabled: true });
+      }
+      return cfJson(null, false, 403, [{ code: 10000, message: 'Forbidden' }]);
+    });
+
+    const res = await applyCloudflareDomainConnect(
+      {
+        cfToken: TEST_TOKEN,
+        accountId: TEST_ACCOUNT_ID,
+        zoneId: TEST_ZONE_ID,
+        zoneName: 'clavis.wiki',
+        hostname: 'app.clavis.wiki',
+        workerName: 'clavis',
+        configureEmailRouting: true,
+        configureEmailSending: false,
+      },
+      readyFetch,
+    );
+
+    expect(res.ok).toBe(true);
+    expect(res.steps.find((s) => s.step === 'email_routing')?.status).toBe('ok');
+    expect(res.steps.find((s) => s.step === 'email_catch_all')?.status).toBe('ok');
+    expect(calledPaths.some((p) => p.includes('/email/routing/dns'))).toBe(false);
+    expect(calledPaths.some((p) => p.includes('/email/routing/enable'))).toBe(false);
+  });
 });
 
 describe('cloudflare-connect HTTP routes & auth boundaries', () => {
@@ -287,6 +357,20 @@ describe('cloudflare-connect HTTP routes & auth boundaries', () => {
     expect(setup.domain).toBe('cardo.wiki');
     expect(setup.domainMxOk).toBe(true);
     expect(setup.ownerCreated).toBe(false);
+
+    // Completing /setup for the same domain must preserve domainMxOk: true instead of resetting it to false
+    const finishRes = await api('/api/v1/setup', {
+      method: 'POST',
+      body: {
+        email: 'admin@cardo.wiki',
+        secret: 'StrongPassphrase!2026',
+        domain: 'cardo.wiki',
+      },
+    });
+    expect(finishRes.status).toBe(201);
+    const finishJson = await readJson<{ session: { setup: SetupStateDTO } }>(finishRes);
+    expect(finishJson.session.setup.domain).toBe('cardo.wiki');
+    expect(finishJson.session.setup.domainMxOk).toBe(true);
   });
 
   it('locks down cloudflare connect endpoints after owner creation (requires web owner session)', async () => {

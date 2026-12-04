@@ -309,7 +309,10 @@ export function DashboardPage() {
         <Stat
           label={t('dash.statDomain')}
           value={
-            <span className="block truncate font-mono text-lg text-brass-200">
+            <span
+              className="block truncate font-mono text-sm leading-7 text-brass-200 sm:text-lg"
+              title={session?.setup.domain ?? undefined}
+            >
               {session?.setup.domain ?? t('common.notSet')}
             </span>
           }

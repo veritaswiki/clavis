@@ -1,0 +1,24 @@
+# Cloudflare Workers Static Assets response headers
+# Applied directly at the edge to HTML documents and static assets served before
+# the Worker script runs (not_found_handling: "single-page-application").
+# Keep security headers aligned with apps/worker/src/middleware.ts.
+
+/*
+  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  X-Frame-Options: DENY
+  X-Permitted-Cross-Domain-Policies: none
+  Origin-Agent-Cluster: ?1
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), interest-cohort=()
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
+
+/assets/*
+  ! Content-Security-Policy
+  Cache-Control: public, max-age=31536000, immutable
+
+/sw.js
+  ! Content-Security-Policy
+  Cache-Control: no-cache
