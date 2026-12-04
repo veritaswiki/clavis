@@ -1,6 +1,6 @@
 {
   "name": "clavis-varlock-plugin",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Varlock plugin to load JIT-leased secrets from a self-hosted Clavis AI Key-Custody Gateway",
   "license": "Apache-2.0",
   "author": "Clavis Contributors",

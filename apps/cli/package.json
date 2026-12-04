@@ -1,6 +1,6 @@
 {
   "name": "clavis-cli",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "type": "module",
   "description": "Unified Clavis CLI for custody tool calls (clavis tool ...), controlled JIT env leases (clavis run), and Varlock .env.schema generation.",
   "license": "Apache-2.0",

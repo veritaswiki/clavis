@@ -4,6 +4,32 @@ All notable changes to Clavis are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Clavis adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] - 2026-12-04
+
+### Added
+- **NIST Post-Quantum Cryptography Core (`@clavis/shared/pq` & `@clavis/shared/audit-chain`):**
+  - Added exact-pinned `@noble/post-quantum@0.7.1` strictly isolated to the `@clavis/shared/pq` subpath export (0 bytes added to `clavis-cli`, `clavis-varlock-plugin`, `apps/extension/dist/content.js`, or Web initial eager JS).
+  - Implemented **NIST FIPS 203 `clv2:pq-hybrid-mlkem768` (`ECDH-P256 + ML-KEM-768`)** hybrid share envelopes with IETF LAMPS transcript-bound `HKDF-SHA-512` and `AES-256-GCM` (128-bit tag).
+  - Implemented **NIST FIPS 204 `ECDSA-P256 + ML-DSA-65`** hybrid audit checkpoint signatures (requiring both signatures to pass) and length-prefixed **SHA-512 tamper-evident audit hash chains** (`verifyAuditHashChain`).
+- **Live Security & Post-Quantum Posture Center + Active Sessions Governance (`apps/web`):**
+  - Added `SecurityPostureCard` and `ActiveSessionsCard` under **Settings** across all 5 locales (`en`, `zh-CN`, `ja`, `ko`, `es`) with full responsive mobile stacking (`390px` / `1024px` / `1440px`) across Obsidian Dark and Warm Ceramic Light themes.
+  - Added on-demand client-side cryptographic audit ledger verifier (`apps/web/src/lib/audit-verifier.ts`), lazy-loading `pq-*.js` (`26.27 kB` raw / `9.90 kB` gzip) only when the user clicks **Verify audit ledger** to independently verify both SHA-512 hash chains and the `ML-DSA-65 + ECDSA-P256` signature directly in the browser.
+- **Bank-Grade & Post-Quantum AST / Budget Guardrails:**
+  - Added 4 new enforceable AST rules in `scripts/arch/pqc-security.mjs` (`sec:pq-subpath-isolation`, `sec:host-cookie-prefix`, `sec:audit-hash-chain`, `sec:kek-hkdf-v2`; 44 rules total).
+  - Extended `scripts/check-budgets.mjs` to enforce `0 PQC` leaks across CLI, Varlock plugin, Extension, and Web initial eager JS, and forbid eager preloading of `pq-*.js`.
+
+### Security
+- **HKDF-SHA-512 KEK Envelope (`wrapped:v2:`) & Zero-Downtime Dual-Key Rotation:** Upgraded `EnvelopeWrapManager` to HKDF-SHA-512 key derivation (`wrapped:v2:`) and added `GATEWAY_KEK_PREVIOUS` support for transparent atomic re-wrapping during rotation while remaining strictly fail-closed if the active `GATEWAY_KEK` is removed or invalid.
+- **Tamper-Evident SHA-512 Audit Ledgers & Encrypted PQ Signing Keys:** Wired serialized FIFO SHA-512 hash chains across both `AccountDO` and `GatewayDO` audit ledgers, persisted the `ECDSA-P256 + ML-DSA-65` signing keypair encrypted at rest via `EnvelopeWrapManager`, and exposed `GET /api/v1/audit/verify` and `GET /api/v1/security/posture`.
+- **Bank-Grade Session Governance & Replay Defense (OWASP ASVS L3 / NIST SP 800-63B AAL3):**
+  - Enforced `__Host-clavis_session` (`HttpOnly; Secure; SameSite=Strict; Path=/`) on HTTPS with localhost HTTP fallback, 2-hour idle + 8-hour absolute session timeouts, active session inspection (`GET /api/v1/auth/sessions`), single-session revocation (`DELETE /api/v1/auth/sessions/:id`), and panic revoke-other-sessions (`POST /api/v1/auth/sessions/revoke-others`).
+  - Added persistent SQLite exponential backoff login lockout (`60s → 5m → 15m → 60m`) and single-use `jti` replay protection (`GatewayDO.consumed_auth_proofs`) across all `ownerAuthProof` modes.
+  - Added HTTPS HSTS preload (`max-age=63072000; includeSubDomains; preload`), `X-Permitted-Cross-Domain-Policies: none`, `Origin-Agent-Cluster: ?1`, and explicit `zeroize()` buffer scrubbing across vault, Bitwarden, share, and PQ crypto paths.
+- **Honest Cryptographic Boundary Matrix (`SECURITY.md`):** Documented invariants #13–#17, dual-key `GATEWAY_KEK` rotation procedures, and transparent boundaries between Clavis's end-to-end quantum-resistant primitives and upstream-governed standards (Cloudflare Edge TLS `X25519MLKEM768`, WebAuthn `ES256`, OIDC `ES256`).
+
+### Fixed
+- Fixed concurrent cold-start race in `apps/worker/src/routes/vault.ts` by unconditionally re-fetching authoritative `VaultDO` state when legacy vault migration completes.
+
 ## [0.2.3] - 2026-12-04
 
 ### Added
