@@ -4,6 +4,30 @@ All notable changes to Clavis are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Clavis adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - 2026-12-04
+
+### Added
+- **Semantic dual-theme design system (Obsidian Frosted Dark & Warm Ceramic Paper Light):** Replaced all 39 legacy attribute-selector CSS light overrides in `apps/web/src/styles.css` (639 → 382 LOC) with native semantic design tokens (`surface-*`, `edge*`, `fg-*`), cohesive shimmer skeletons (`SkeletonCard`, `SkeletonRow`), full-viewport portaled modals (`createPortal`), and refined responsive ergonomics across 1440px, 1024px, and 390px viewports.
+- **CI Bundle Size & Zero-Leak Budgets (`pnpm check:budgets`):** Added `scripts/check-budgets.mjs` enforcing hard bundle caps and zero `tldts` PSL / non-English content-script / forbidden preload leaks on every build and CI run.
+- **Expanded Enforceable Architecture & Security AST Gate (`scripts/arch/*`):** Modularized `scripts/check-arch.mjs` into 7 focused modules enforcing 40 zero-false-positive rules (including `sec:no-unsafe-dom`, `sec:no-boolean-trust-bridge`, `sec:no-plaintext-vapid`, `sec:api-no-store`, `ssot:no-css-attr-hacks`, `ssot:shared-side-effects`, `ssot:theme-key`, `ssot:i18n-parity`, `boundary:worker-do-fetch`, and `hygiene:no-exit-in-try-finally`).
+
+### Performance
+- **Massive bundle reduction via `@clavis/shared` tree-shaking & `tldts` isolation:** Enabled `"sideEffects": false` + 16 subpath exports and split zero-`tldts` host helpers into `packages/shared/src/host.ts`:
+  - `apps/cli` JS: `208.38 KB` → `22.66 KB` (**-89.1%**; npm tarball `64.6 kB` → `9.6 kB`, **-85.1%**)
+  - `packages/varlock-plugin`: `index.js` `24.05 KB` / `plugin.cjs` `17.66 KB` (0 PSL; npm tarball `15.2 kB`)
+  - `apps/extension/dist/content.js`: `251.82 KB` → `48.40 KB` (**-80.8%**; 0 PSL, 0 statically bundled non-English catalogs); Popup/Options `origin-*.js` PSL chunk completely eliminated
+  - `apps/web` initial eager JS: `826.52 KB` → `369.80 KB` (**-55.3%** raw / **-56.7%** gzip); non-English locale bundles now dynamically lazy-load (**-82.0%** initial locale JS) and `tldts-vendor`/`crypto-vendor` are evicted from initial entry.
+- **Reduced backend & frontend hot-path overhead:** Slashed `/gateway` initial mount from 11 parallel requests to 3 with per-tab lazy loading; added `VaultDO` `legacy_migration_complete` fast path eliminating steady-state redundant DO RPCs on `/api/v1/vault*`; added `Cache-Control: public, max-age=31536000, immutable` on hashed `/assets/*`, `content-visibility: auto` + `React.memo` on list rows, and composite SQLite indexes on hot Account/Gateway queries.
+
+### Security
+- **Encrypted VAPID private key at rest:** Wrapped `AccountDO.meta.vapid_private_key_v1` through the canonical `EnvelopeWrapManager` with `transactionSync`, transparent one-way auto-upgrade from legacy plaintext values, and fail-closed external `GATEWAY_KEK` enforcement.
+- **Eliminated cross-DO boolean trust bridge for passkey deletion:** Replaced `{ ownerPassphraseVerified: true }` with a 60-second `credentialId`-bound HMAC-SHA256 / single-use `ownerAuthProof` minted by `AccountDO` and verified in `GatewayDO`.
+- **Hardened HTTP response headers & CSRF defense:** Enforced default `Cache-Control: no-store, private` + `Pragma: no-cache` across `/api/*`, `/identity/*`, `/oauth/*`, and `/mcp*`; added `Cross-Origin-Resource-Policy: same-origin` (appropriately relaxed for OIDC discovery/JWKS/CORS), tightened `Permissions-Policy`, and rejected `Sec-Fetch-Site: cross-site` mutations with `403 CSRF_FAILED`.
+
+### Changed & Fixed
+- **Full-repo architecture entropy governance:** Unified Varlock `.env.schema` rendering, outbound mail provider detection (with wildcard support), `GATEWAY_KEK` envelope wrapping, outbound `fetchWithTimeout`, R2 key builders, WebCrypto HMAC/SHA-256 helpers, typed Extension SW RPC (`ExtensionRequestMap` + `chrome.storage.session` persistence + live Popup/Options sync), and decomposed all 19 `>= 600 LOC` source/script monoliths to `<= 552 LOC` (`0` files `>= 600 LOC`).
+- **Critical bug fixes:** Fixed Web `theme-init.js` storage-key mismatch (`clavis_theme` → `clavis:theme`) causing reload FOUC, CLI approval polling `NaN` expiry on malformed `expiresAt`, Vault empty-URL AAD fallback (`??` → `||`), React 19 async `setState` updater in `useOptimisticToggle`, blank `/gateway` `Share & Passkeys` panel transition, mobile `SegmentedControl` tab clipping, double `/state` RPC on `GET /auth/session`, double `identity.created` audit on alias-compat, and 6 `process.exit(1)` finally-leak paths in `scripts/deploy.mjs`.
+
 ## [0.2.2] - 2026-12-03
 
 ### Added

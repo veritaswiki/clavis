@@ -1,4 +1,4 @@
-# Clavis — Chrome Web Store Submission Sheet (v0.2.2)
+# Clavis — Chrome Web Store Submission Sheet (v0.2.3)
 
 Ready-to-paste listing copy, permission justifications, and privacy disclosures for the Chrome Web Store Developer Dashboard.
 
@@ -7,7 +7,7 @@ Ready-to-paste listing copy, permission justifications, and privacy disclosures 
 ## 1. Store Listing Metadata
 
 - **Extension Name:** `Clavis`
-- **Version:** `0.2.2` (Manifest V3, `minimum_chrome_version: "120"`)
+- **Version:** `0.2.3` (Manifest V3, `minimum_chrome_version: "120"`)
 - **Short Summary (102 / 132 chars):**
   > One-tap sign-in with your own domain, plus a zero-knowledge password vault. Self-hosted on Cloudflare.
 - **Primary Category:** `Productivity` *(also relevant: `Developer Tools`)*
@@ -112,4 +112,4 @@ All visual assets live under `apps/extension/store/assets/` (never bundled into 
 | Marquee Promo Tile | `apps/extension/store/assets/promo-marquee-1400x560.png` | `1400 × 560` PNG |
 | Screenshot 1 (One-Tap Sign-In & OTP) | `apps/extension/store/assets/screenshot-1-signin-1280x800.png` | `1280 × 800` PNG |
 | Screenshot 2 (Popup & Options UI) | `apps/extension/store/assets/screenshot-2-popup-1280x800.png` | `1280 × 800` PNG |
-| Release Archive | `dist-packages/clavis-chromium-v0.2.2.zip` | Built via `pnpm build:extension && pnpm package:extension` |
+| Release Archive | `dist-packages/clavis-chromium-v0.2.3.zip` | Built via `pnpm build:extension && pnpm package:extension` |
