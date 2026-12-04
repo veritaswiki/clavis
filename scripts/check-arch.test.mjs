@@ -18,6 +18,12 @@ import {
   extractSupportedLocales,
 } from './arch/i18n.mjs';
 import {
+  checkAuditHashChain,
+  checkHostCookiePrefix,
+  checkKekHkdfV2,
+  checkPqSubpathIsolation,
+} from './arch/pqc-security.mjs';
+import {
   MAX_WEB_STYLES_LOC,
   checkApiSecurityMiddleware,
   checkNoBooleanTrustBridge,
@@ -768,6 +774,239 @@ test('check-budgets catches size breaches, tldts PSL leaks, non-English content 
       assert.ok(result.failures.some((f) => f.includes('Eager JS gzip')));
       assert.ok(!result.failures.some((f) => f.includes('CSS raw')));
       assert.ok(!result.failures.some((f) => f.includes('Eager JS raw')));
+    },
+  );
+});
+
+test('sec:pq-subpath-isolation enforces ./pq + ./audit-chain exports, blocks @noble/post-quantum outside pq.ts, and blocks barrel re-exports', () => {
+  // Positive: valid subpath exports, @noble/post-quantum only inside pq.ts, clean barrel
+  withTempFixture(
+    {
+      'packages/shared/package.json': JSON.stringify({
+        name: '@clavis/shared',
+        exports: { '.': './src/index.ts', './pq': './src/pq.ts', './audit-chain': './src/audit-chain.ts' },
+      }),
+      'packages/shared/src/index.ts': `export * from './types';\nexport * from './audit-chain';\n`,
+      'packages/shared/src/pq.ts': `import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';\nexport const kem = ml_kem768;\n`,
+      'apps/web/src/ok.ts': `export const load = () => import('@clavis/shared/pq');\n`,
+    },
+    (root) => {
+      const modules = new Map([
+        ['packages/shared/src/index.ts', parseModuleAst(join(root, 'packages/shared/src/index.ts'), root)],
+        ['packages/shared/src/pq.ts', parseModuleAst(join(root, 'packages/shared/src/pq.ts'), root)],
+        ['apps/web/src/ok.ts', parseModuleAst(join(root, 'apps/web/src/ok.ts'), root)],
+      ]);
+      const { errors, fail } = makeCollector();
+      checkPqSubpathIsolation({ root, modules }, fail);
+      assert.deepEqual(errors, []);
+    },
+  );
+
+  // Negative: missing exports, direct @noble/post-quantum import in web + worker, and barrel re-export of ./pq
+  withTempFixture(
+    {
+      'packages/shared/package.json': JSON.stringify({
+        name: '@clavis/shared',
+        exports: { '.': './src/index.ts' },
+      }),
+      'packages/shared/src/index.ts': `export * from './pq';\n`,
+      'apps/web/src/leak.ts': `import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';\nexport const dsa = ml_dsa65;\n`,
+      'apps/worker/src/leak2.ts': `export const lazy = () => import('@noble/post-quantum');\n`,
+    },
+    (root) => {
+      const modules = new Map([
+        ['packages/shared/src/index.ts', parseModuleAst(join(root, 'packages/shared/src/index.ts'), root)],
+        ['apps/web/src/leak.ts', parseModuleAst(join(root, 'apps/web/src/leak.ts'), root)],
+        ['apps/worker/src/leak2.ts', parseModuleAst(join(root, 'apps/worker/src/leak2.ts'), root)],
+      ]);
+      const { errors, fail } = makeCollector();
+      checkPqSubpathIsolation({ root, modules }, fail);
+      assert.equal(errors.length, 5);
+      assert.ok(errors.some((e) => e.includes('[sec:pq-subpath-isolation]') && e.includes('"./pq"')));
+      assert.ok(errors.some((e) => e.includes('[sec:pq-subpath-isolation]') && e.includes('"./audit-chain"')));
+      assert.ok(errors.some((e) => e.includes('apps/web/src/leak.ts') && e.includes('@noble/post-quantum/ml-dsa.js')));
+      assert.ok(errors.some((e) => e.includes('apps/worker/src/leak2.ts') && e.includes('@noble/post-quantum')));
+      assert.ok(errors.some((e) => e.includes('packages/shared/src/index.ts') && e.includes('./pq')));
+    },
+  );
+});
+
+test('sec:host-cookie-prefix enforces __Host- constant and usage across http.ts and middleware.ts', () => {
+  // Positive (middleware delegates via getSessionCookie from ./lib/http)
+  withTempFixture(
+    {
+      'packages/shared/src/constants.ts': `export const HOST_SESSION_COOKIE = '__Host-clavis_session';\n`,
+      'apps/worker/src/lib/http.ts': `
+        import { HOST_SESSION_COOKIE } from '@clavis/shared';
+        export const getSessionCookie = (c: any) => getCookie(c, HOST_SESSION_COOKIE);
+      `,
+      'apps/worker/src/middleware.ts': `
+        import { getSessionCookie } from './lib/http';
+        export const resolveAuth = (c: any) => getSessionCookie(c);
+      `,
+    },
+    (root) => {
+      const { errors, fail } = makeCollector();
+      checkHostCookiePrefix({ root, modules: new Map() }, fail);
+      assert.deepEqual(errors, []);
+    },
+  );
+
+  // Positive (middleware directly imports and uses HOST_SESSION_COOKIE)
+  withTempFixture(
+    {
+      'packages/shared/src/constants.ts': `export const HOST_SESSION_COOKIE = '__Host-clavis_session';\n`,
+      'apps/worker/src/lib/http.ts': `
+        import { HOST_SESSION_COOKIE as HOST_COOKIE } from '@clavis/shared';
+        export const setSessionCookie = (c: any, v: string) => setCookie(c, HOST_COOKIE, v);
+      `,
+      'apps/worker/src/middleware.ts': `
+        import { HOST_SESSION_COOKIE } from '@clavis/shared';
+        export const resolveAuth = (c: any) => getCookie(c, HOST_SESSION_COOKIE);
+      `,
+    },
+    (root) => {
+      const { errors, fail } = makeCollector();
+      checkHostCookiePrefix({ root, modules: new Map() }, fail);
+      assert.deepEqual(errors, []);
+    },
+  );
+
+  // Negative: wrong prefix, unused import in http.ts, and raw cookie bypass in middleware.ts
+  withTempFixture(
+    {
+      'packages/shared/src/constants.ts': `export const HOST_SESSION_COOKIE = 'clavis_session';\n`,
+      'apps/worker/src/lib/http.ts': `
+        import { HOST_SESSION_COOKIE, SESSION_COOKIE } from '@clavis/shared';
+        export const unused = HOST_SESSION_COOKIE;
+        export const getSessionCookie = (c: any) => getCookie(c, SESSION_COOKIE);
+      `,
+      'apps/worker/src/middleware.ts': `
+        import { SESSION_COOKIE } from '@clavis/shared';
+        // getSessionCookie(c)
+        export const resolveAuth = (c: any) => getCookie(c, SESSION_COOKIE);
+      `,
+    },
+    (root) => {
+      const { errors, fail } = makeCollector();
+      checkHostCookiePrefix({ root, modules: new Map() }, fail);
+      assert.equal(errors.length, 3);
+      assert.ok(errors.some((e) => e.includes('[sec:host-cookie-prefix]') && e.includes('constants.ts')));
+      assert.ok(errors.some((e) => e.includes('[sec:host-cookie-prefix]') && e.includes('http.ts')));
+      assert.ok(errors.some((e) => e.includes('[sec:host-cookie-prefix]') && e.includes('middleware.ts')));
+    },
+  );
+});
+
+test('sec:audit-hash-chain requires computeAuditEntryHash calls in both ledgers and signHybridAuditPayload from @clavis/shared/pq', () => {
+  // Positive
+  withTempFixture(
+    {
+      'apps/worker/src/durable/account/audit-ledger.ts': `
+        import { computeAuditEntryHash } from '@clavis/shared/audit-chain';
+        export const record = (e: any) => computeAuditEntryHash(e);
+      `,
+      'apps/worker/src/durable/gateway/quotas-audit.ts': `
+        import { computeAuditEntryHash as hashEntry } from '@clavis/shared/audit-chain';
+        export const insert = (e: any) => hashEntry(e);
+      `,
+      'apps/worker/src/durable/account/audit-signing.ts': `
+        import { signHybridAuditPayload } from '@clavis/shared/pq';
+        export const sign = (p: any, k: any) => signHybridAuditPayload(p, k);
+      `,
+    },
+    (root) => {
+      const { errors, fail } = makeCollector();
+      checkAuditHashChain({ root, modules: new Map() }, fail);
+      assert.deepEqual(errors, []);
+    },
+  );
+
+  // Negative: type-only / uncalled / wrong import path
+  withTempFixture(
+    {
+      'apps/worker/src/durable/account/audit-ledger.ts': `
+        import type { computeAuditEntryHash } from '@clavis/shared/audit-chain';
+        export type H = typeof computeAuditEntryHash;
+      `,
+      'apps/worker/src/durable/gateway/quotas-audit.ts': `
+        import { computeAuditEntryHash } from '@clavis/shared/audit-chain';
+        export const ref = computeAuditEntryHash;
+      `,
+      'apps/worker/src/durable/account/audit-signing.ts': `
+        import { signHybridAuditPayload } from '@clavis/shared';
+        export const sign = (p: any, k: any) => signHybridAuditPayload(p, k);
+      `,
+    },
+    (root) => {
+      const { errors, fail } = makeCollector();
+      checkAuditHashChain({ root, modules: new Map() }, fail);
+      assert.equal(errors.length, 3);
+      assert.ok(errors.some((e) => e.includes('[sec:audit-hash-chain]') && e.includes('audit-ledger.ts')));
+      assert.ok(errors.some((e) => e.includes('[sec:audit-hash-chain]') && e.includes('quotas-audit.ts')));
+      assert.ok(errors.some((e) => e.includes('[sec:audit-hash-chain]') && e.includes('audit-signing.ts')));
+    },
+  );
+});
+
+test('sec:kek-hkdf-v2 requires HKDF + SHA-512 deriveKey and wrapped:v2: prefix in wrapCombined()', () => {
+  // Positive
+  withTempFixture(
+    {
+      'apps/worker/src/lib/kek-wrap.ts': `
+        export const WRAPPED_V2_PREFIX = 'wrapped:v2:';
+        export class EnvelopeWrapManager {
+          async derive(ikm: CryptoKey) {
+            return crypto.subtle.deriveKey(
+              { name: 'HKDF', hash: 'SHA-512', salt: new Uint8Array(), info: new Uint8Array() },
+              ikm,
+              { name: 'AES-GCM', length: 256 },
+              false,
+              ['encrypt', 'decrypt'],
+            );
+          }
+          async wrapCombined() {
+            return WRAPPED_V2_PREFIX + 'iv.ct';
+          }
+        }
+      `,
+    },
+    (root) => {
+      const { errors, fail } = makeCollector();
+      checkKekHkdfV2({ root, modules: new Map() }, fail);
+      assert.deepEqual(errors, []);
+    },
+  );
+
+  // Negative: SHA-256 regression and v1-only wrapCombined() despite stale WRAPPED_V2_PREFIX const
+  withTempFixture(
+    {
+      'apps/worker/src/lib/kek-wrap.ts': `
+        export const WRAPPED_PREFIX = 'wrapped:v1:';
+        export const WRAPPED_V2_PREFIX = 'wrapped:v2:';
+        export class EnvelopeWrapManager {
+          async derive(ikm: CryptoKey) {
+            // crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-512' }, ikm)
+            return crypto.subtle.deriveKey(
+              { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(), info: new Uint8Array() },
+              ikm,
+              { name: 'AES-GCM', length: 256 },
+              false,
+              ['encrypt', 'decrypt'],
+            );
+          }
+          async wrapCombined() {
+            return WRAPPED_PREFIX + 'iv.ct';
+          }
+        }
+      `,
+    },
+    (root) => {
+      const { errors, fail } = makeCollector();
+      checkKekHkdfV2({ root, modules: new Map() }, fail);
+      assert.equal(errors.length, 2);
+      assert.ok(errors.some((e) => e.includes('[sec:kek-hkdf-v2]') && e.includes('SHA-512')));
+      assert.ok(errors.some((e) => e.includes('[sec:kek-hkdf-v2]') && e.includes('wrapped:v2:')));
     },
   );
 });

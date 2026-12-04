@@ -6,7 +6,7 @@ const E2E_NEW_SECRET = 'rotated-admin-passphrase-2026!';
 const E2E_DOMAIN = 'e2e.test';
 
 test.describe('Clavis full-stack console E2E', () => {
-  test('completes 1-step setup, password change, login, alias/legacy redirect, mail retention, OIDC IdP consent, gateway drafts, and locale switch', async ({
+  test('completes 1-step setup, password change, login, alias/legacy redirect, mail retention, OIDC IdP consent, PQC security posture/audit verify, gateway drafts, and locale switch', async ({
     page,
   }) => {
     // 1. Fresh instance redirects / -> /setup and completes 1-step setup straight to Dashboard
@@ -107,7 +107,59 @@ test.describe('Clavis full-stack console E2E', () => {
     await page.getByRole('button', { name: 'Delete client' }).click();
     await expect(page.getByText('No OIDC applications registered yet.')).toBeVisible();
 
-    // 6. Gateway Drafts tab: open modal and create a mail draft in UI
+    // 6. Bank-grade security posture API, active sessions API, and browser-side ML-DSA-65 + ECDSA-P256 audit verification
+    const postureRes = await page.request.get('/api/v1/security/posture');
+    expect(postureRes.status()).toBe(200);
+    const posture = (await postureRes.json()) as {
+      crypto: {
+        pqKemAlgorithm: string;
+        pqSigAlgorithm: string;
+        kekMode: string;
+        kekVersion: string;
+        symmetricCipher: string;
+      };
+      auth: {
+        hostCookiePrefix: boolean;
+        idleTimeoutSeconds: number;
+        absoluteTimeoutSeconds: number;
+        activeSessions: number;
+        backoffLockoutEnabled: boolean;
+        singleUseProofEnabled: boolean;
+      };
+      audit: {
+        hashAlgorithm: string;
+        accountChainedEntries: number;
+        gatewayChainedEntries: number;
+      };
+    };
+    expect(posture.crypto.pqKemAlgorithm).toContain('ML-KEM-768');
+    expect(posture.crypto.pqSigAlgorithm).toContain('ML-DSA-65');
+    expect(posture.crypto.kekVersion).toBe('v2-hkdf-sha512');
+    expect(['managed', 'external', 'dev-fallback']).toContain(posture.crypto.kekMode);
+    expect(posture.audit.hashAlgorithm).toBe('SHA-512');
+    expect(posture.audit.accountChainedEntries).toBeGreaterThanOrEqual(1);
+    expect(posture.auth.idleTimeoutSeconds).toBeGreaterThan(0);
+    expect(posture.auth.absoluteTimeoutSeconds).toBeGreaterThanOrEqual(posture.auth.idleTimeoutSeconds);
+    expect(posture.auth.activeSessions).toBeGreaterThanOrEqual(1);
+    expect(posture.auth.backoffLockoutEnabled).toBe(true);
+    expect(posture.auth.singleUseProofEnabled).toBe(true);
+
+    const sessionsRes = await page.request.get('/api/v1/auth/sessions');
+    expect(sessionsRes.status()).toBe(200);
+    const sessionsData = (await sessionsRes.json()) as {
+      items: Array<{ id: string; current: boolean; idleExpiresAt: string; expiresAt: string }>;
+    };
+    expect(sessionsData.items.length).toBeGreaterThanOrEqual(1);
+    expect(sessionsData.items.some((s) => s.current === true)).toBe(true);
+
+    await expect(page.getByRole('heading', { name: 'Security & post-quantum posture' })).toBeVisible();
+    await expect(page.getByText('Current session')).toBeVisible();
+    await page.getByRole('button', { name: 'Verify audit ledger' }).click();
+    await expect(page.getByText('Audit ledger cryptographically verified in browser')).toBeVisible();
+    await expect(page.getByText('SHA-512 chain verified')).toBeVisible();
+    await expect(page.getByText('Client ML-DSA-65 + ECDSA-P256 verified')).toBeVisible();
+
+    // 7. Gateway Drafts tab: open modal and create a mail draft in UI
     await page.goto('/gateway');
     await page.getByRole('tab', { name: 'Drafts' }).click();
     await page.getByRole('button', { name: 'New draft' }).click();
@@ -117,7 +169,7 @@ test.describe('Clavis full-stack console E2E', () => {
     await page.locator('form button[type="submit"]').click();
     await expect(page.getByText('Hello from Playwright E2E')).toBeVisible();
 
-    // 7. Language switcher (en -> zh-CN)
+    // 8. Language switcher (en -> zh-CN)
     await page.getByRole('button', { name: /Language:/ }).click();
     await page.getByRole('menuitemradio', { name: /简体中文/ }).click();
     await expect(page.getByRole('heading', { name: 'AI 托管网关' })).toBeVisible();

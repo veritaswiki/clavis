@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
+import { checkPqcSecurity } from './pqc-security.mjs';
 
 export const MAX_WEB_STYLES_LOC = 450;
 
@@ -461,6 +462,7 @@ export function checkSecurity(ctx, fail) {
   checkNoBooleanTrustBridge(ctx.modules, fail);
   checkNoPlaintextVapid(ctx, fail);
   checkApiSecurityMiddleware(ctx, fail);
+  checkPqcSecurity(ctx, fail);
   checkWebStylesGuard(ctx, fail);
   checkSharedSideEffects(ctx, fail);
 }

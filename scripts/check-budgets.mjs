@@ -3,9 +3,10 @@
  * Clavis Built Bundle Budget & Leak Verifier (`pnpm check:budgets`)
  *
  * Inspects built `dist/` artifacts across workspaces after `pnpm build` to
- * enforce size ceilings, zero `tldts` PSL leakage, zero static non-English
- * catalog bundling in extension `content.js`, and zero eager preloading of
- * heavy/non-English chunks in the Web Console.
+ * enforce size ceilings, zero `tldts` PSL leakage, zero `@noble/post-quantum`
+ * PQC leakage, zero static non-English catalog bundling in extension
+ * `content.js`, and zero eager preloading of heavy/PQC/non-English chunks in
+ * the Web Console.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, posix, resolve } from 'node:path';
@@ -38,6 +39,17 @@ export const TLDTS_PSL_MARKERS = Object.freeze([
   'publicSuffix',
 ]);
 
+export const PQC_LEAK_MARKERS = Object.freeze([
+  'ml_kem768',
+  'ml_dsa65',
+  'clv2:pq-hybrid-mlkem768',
+  'clv2:audit-checkpoint:v1:',
+  'ECDH-P256+ML-KEM-768',
+  'ECDSA-P256+ML-DSA-65',
+  'SampleNTT: unaligned block',
+  'RejNTTPoly: unaligned block',
+]);
+
 export const NON_ENGLISH_CATALOG_MARKERS = Object.freeze({
   'zh-CN': ['你的网络钥匙串', '正在打开钥匙串', '使用 Clavis 继续'],
   ja: ['ウェブのための鍵束', 'キーリングを開いています', 'Clavis で続行'],
@@ -46,7 +58,7 @@ export const NON_ENGLISH_CATALOG_MARKERS = Object.freeze({
 });
 
 const FORBIDDEN_WEB_EAGER_CHUNK_RE =
-  /^(?:tldts-vendor|crypto-vendor|locale-(?:zh-CN|ja|ko|es))(?:[-.]|$)/i;
+  /^(?:tldts-vendor|crypto-vendor|pq|locale-(?:zh-CN|ja|ko|es))(?:[-.]|$)/i;
 
 function toUnicodeEscapes(str) {
   let out = '';
@@ -64,6 +76,16 @@ function toUnicodeEscapes(str) {
 export function detectTldtsPslMarkers(sourceText) {
   const hits = [];
   for (const marker of TLDTS_PSL_MARKERS) {
+    if (sourceText.includes(marker)) {
+      hits.push(marker);
+    }
+  }
+  return hits;
+}
+
+export function detectPqcMarkers(sourceText) {
+  const hits = [];
+  for (const marker of PQC_LEAK_MARKERS) {
     if (sourceText.includes(marker)) {
       hits.push(marker);
     }
@@ -152,6 +174,7 @@ export function collectWebEagerJs(webDistDir) {
       files: [],
       missingRefs: [],
       forbiddenRefs: [],
+      pqcLeaks: [],
       rawBytes: 0,
       gzipBytes: 0,
     };
@@ -163,6 +186,7 @@ export function collectWebEagerJs(webDistDir) {
   const seen = new Set();
   const missingRefs = [];
   const forbiddenRefs = new Set();
+  const pqcLeaks = new Set();
 
   const enqueue = (rel, sourceLabel) => {
     if (!rel) return;
@@ -201,6 +225,9 @@ export function collectWebEagerJs(webDistDir) {
     files.push({ rel, rawBytes: buf.length, gzipBytes: gz });
 
     const text = buf.toString('utf8');
+    for (const marker of detectPqcMarkers(text)) {
+      pqcLeaks.add(`${basename(rel)}:${marker}`);
+    }
     for (const spec of extractStaticJsImports(text, abs)) {
       if (!spec.startsWith('.') && !spec.startsWith('/')) continue;
       const targetRel = normalizeDistAssetRef(spec, rel);
@@ -214,6 +241,7 @@ export function collectWebEagerJs(webDistDir) {
     files,
     missingRefs,
     forbiddenRefs: [...forbiddenRefs].sort(),
+    pqcLeaks: [...pqcLeaks].sort(),
     rawBytes,
     gzipBytes,
   };
@@ -254,7 +282,7 @@ export function runBudgetChecks(root = DEFAULT_ROOT) {
 
   const checkSingleBundleFile = (rel, maxBytes, { checkNonEnglish = false } = {}) => {
     const abs = join(root, rel);
-    const budgetStr = `<= ${fmtBudgetKb(maxBytes)}, 0 PSL${checkNonEnglish ? ', 0 non-EN' : ''}`;
+    const budgetStr = `<= ${fmtBudgetKb(maxBytes)}, 0 PSL, 0 PQC${checkNonEnglish ? ', 0 non-EN' : ''}`;
     const errs = [];
     if (!existsSync(abs)) {
       errs.push(`Missing built artifact: ${rel}`);
@@ -264,6 +292,7 @@ export function runBudgetChecks(root = DEFAULT_ROOT) {
     const buf = readFileSync(abs);
     const text = buf.toString('utf8');
     const psl = detectTldtsPslMarkers(text);
+    const pqc = detectPqcMarkers(text);
     const nonEn = checkNonEnglish ? detectNonEnglishExtensionCatalogs(text) : [];
     if (buf.length > maxBytes) {
       errs.push(`Size ${buf.length} B exceeds ${maxBytes} B (${fmtBudgetKb(maxBytes)})`);
@@ -271,12 +300,15 @@ export function runBudgetChecks(root = DEFAULT_ROOT) {
     if (psl.length > 0) {
       errs.push(`Leaked tldts PSL marker(s): ${psl.join(', ')}`);
     }
+    if (pqc.length > 0) {
+      errs.push(`Leaked PQC marker(s): ${pqc.join(', ')}`);
+    }
     if (nonEn.length > 0) {
       errs.push(`Statically bundled non-English locale catalog(s): ${nonEn.join(', ')}`);
     }
     const actualStr = checkNonEnglish
-      ? `${fmtKb(buf.length)}, ${psl.length} PSL, ${nonEn.length} non-EN`
-      : `${fmtKb(buf.length)} (${buf.length} B), ${psl.length} PSL`;
+      ? `${fmtKb(buf.length)}, ${psl.length} PSL, ${pqc.length} PQC, ${nonEn.length} non-EN`
+      : `${fmtKb(buf.length)} (${buf.length} B), ${psl.length} PSL, ${pqc.length} PQC`;
     record(rel, actualStr, budgetStr, errs);
   };
 
@@ -292,27 +324,27 @@ export function runBudgetChecks(root = DEFAULT_ROOT) {
     const errs = [];
     if (jsFiles.length === 0) {
       errs.push('No built JS artifacts found in apps/cli/dist');
-      record(label, 'missing', `<= ${fmtBudgetKb(BUDGETS.cliTotalJsMaxBytes)}, 0 PSL`, errs);
+      record(label, 'missing', `<= ${fmtBudgetKb(BUDGETS.cliTotalJsMaxBytes)}, 0 PSL, 0 PQC`, errs);
     } else {
       let totalBytes = 0;
       const pslHits = new Set();
+      const pqcHits = new Set();
       for (const file of jsFiles) {
         const buf = readFileSync(file);
+        const text = buf.toString('utf8');
         totalBytes += buf.length;
-        for (const m of detectTldtsPslMarkers(buf.toString('utf8'))) {
-          pslHits.add(`${basename(file)}:${m}`);
-        }
+        for (const m of detectTldtsPslMarkers(text)) pslHits.add(`${basename(file)}:${m}`);
+        for (const m of detectPqcMarkers(text)) pqcHits.add(`${basename(file)}:${m}`);
       }
       if (totalBytes > BUDGETS.cliTotalJsMaxBytes) {
         errs.push(`Total JS ${totalBytes} B exceeds ${BUDGETS.cliTotalJsMaxBytes} B (${fmtBudgetKb(BUDGETS.cliTotalJsMaxBytes)})`);
       }
-      if (pslHits.size > 0) {
-        errs.push(`Leaked tldts PSL marker(s): ${[...pslHits].join(', ')}`);
-      }
+      if (pslHits.size > 0) errs.push(`Leaked tldts PSL marker(s): ${[...pslHits].join(', ')}`);
+      if (pqcHits.size > 0) errs.push(`Leaked PQC marker(s): ${[...pqcHits].join(', ')}`);
       record(
         label,
-        `${fmtKb(totalBytes)} (${jsFiles.length} files), ${pslHits.size} PSL`,
-        `<= ${fmtBudgetKb(BUDGETS.cliTotalJsMaxBytes)}, 0 PSL`,
+        `${fmtKb(totalBytes)} (${jsFiles.length} files), ${pslHits.size} PSL, ${pqcHits.size} PQC`,
+        `<= ${fmtBudgetKb(BUDGETS.cliTotalJsMaxBytes)}, 0 PSL, 0 PQC`,
         errs,
       );
     }
@@ -331,23 +363,31 @@ export function runBudgetChecks(root = DEFAULT_ROOT) {
     const errs = [];
     if (jsFiles.length === 0) {
       errs.push('No built JS chunks found in apps/extension/dist/assets');
-      record(label, 'missing', '0 PSL', errs);
+      record(label, 'missing', '0 PSL, 0 PQC', errs);
     } else {
       const pslHits = new Set();
+      const pqcHits = new Set();
       for (const file of jsFiles) {
         const text = readFileSync(file, 'utf8');
-        for (const m of detectTldtsPslMarkers(text)) {
-          pslHits.add(`${basename(file)}:${m}`);
-        }
+        for (const m of detectTldtsPslMarkers(text)) pslHits.add(`${basename(file)}:${m}`);
+        for (const m of detectPqcMarkers(text)) pqcHits.add(`${basename(file)}:${m}`);
       }
       if (pslHits.size > 0) {
         errs.push(`Leaked tldts PSL marker(s) in Popup/Options chunks: ${[...pslHits].join(', ')}`);
       }
-      record(label, `${jsFiles.length} chunks, ${pslHits.size} PSL`, '0 PSL', errs);
+      if (pqcHits.size > 0) {
+        errs.push(`Leaked PQC marker(s) in Popup/Options chunks: ${[...pqcHits].join(', ')}`);
+      }
+      record(
+        label,
+        `${jsFiles.length} chunks, ${pslHits.size} PSL, ${pqcHits.size} PQC`,
+        '0 PSL, 0 PQC',
+        errs,
+      );
     }
   }
 
-  // 6 & 7. apps/web/dist/index.html eager JS sum + forbidden static preload/import check
+  // 6 & 7. apps/web/dist/index.html eager JS sum + forbidden static preload/import & PQC check
   {
     const webDist = join(root, 'apps/web/dist');
     const eager = collectWebEagerJs(webDist);
@@ -363,7 +403,7 @@ export function runBudgetChecks(root = DEFAULT_ROOT) {
         `<= ${fmtBudgetKb(BUDGETS.webEagerJsRawMaxBytes)} / ${fmtBudgetKb(BUDGETS.webEagerJsGzipMaxBytes)}`,
         sizeErrs,
       );
-      record('apps/web eager static preloads', 'missing', '0 forbidden chunks', preloadErrs);
+      record('apps/web eager static preloads', 'missing', '0 forbidden chunks, 0 PQC', preloadErrs);
     } else {
       if (eager.entryCount === 0) {
         sizeErrs.push('No <script type="module" src="..."> entry found in apps/web/dist/index.html');
@@ -383,8 +423,11 @@ export function runBudgetChecks(root = DEFAULT_ROOT) {
       }
       if (eager.forbiddenRefs.length > 0) {
         preloadErrs.push(
-          `Forbidden static preload/import of heavy or non-English chunk(s): ${eager.forbiddenRefs.join(', ')}`,
+          `Forbidden static preload/import of heavy, PQC, or non-English chunk(s): ${eager.forbiddenRefs.join(', ')}`,
         );
+      }
+      if (eager.pqcLeaks.length > 0) {
+        preloadErrs.push(`Leaked PQC marker(s) in eager web JS: ${eager.pqcLeaks.join(', ')}`);
       }
 
       record(
@@ -395,8 +438,8 @@ export function runBudgetChecks(root = DEFAULT_ROOT) {
       );
       record(
         'apps/web eager static preloads',
-        eager.forbiddenRefs.length === 0 ? '0 forbidden' : `${eager.forbiddenRefs.length} forbidden`,
-        '0 forbidden (tldts/crypto/non-EN)',
+        `${eager.forbiddenRefs.length} forbidden, ${eager.pqcLeaks.length} PQC`,
+        '0 forbidden (tldts/crypto/pq/non-EN), 0 PQC',
         preloadErrs,
       );
     }
