@@ -1,3 +1,4 @@
+import { scrubSecretFromText } from '@clavis/shared/gateway';
 import type {
   AgentConnectionDTO,
   ApprovalRequestDTO,
@@ -19,6 +20,8 @@ import {
 import type { CaptureKeyPayload } from './messages';
 import type { ClavisConfig } from './storage';
 
+const INVALID_TOKEN_CHAR_RE = /[\s\u0000-\u001F\u007F]/;
+
 export class ExtensionApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -38,6 +41,7 @@ async function fetchJson<T>(
   init: RequestInit,
   fallbackCode: string,
   fallbackMessage?: string,
+  secretsToScrub?: readonly string[],
 ): Promise<T> {
   const response = await fetch(url, {
     ...init,
@@ -48,14 +52,25 @@ async function fetchJson<T>(
     const body = (await response.json().catch(() => null)) as
       | { error?: { code?: string; message?: string } }
       | null;
-    throw new ExtensionApiError(
-      response.status,
-      body?.error?.code ?? fallbackCode,
-      body?.error?.message ?? fallbackMessage ?? `Request failed (${response.status})`,
-    );
+    const rawMessage =
+      body?.error?.message ?? fallbackMessage ?? `Request failed (${response.status})`;
+    const nonEmptySecrets = (secretsToScrub ?? []).filter((secret) => secret.length > 0);
+    const safeMessage =
+      nonEmptySecrets.length > 0
+        ? scrubSecretFromText(rawMessage, nonEmptySecrets[0]!, nonEmptySecrets.slice(1)).scrubbed
+        : rawMessage;
+    throw new ExtensionApiError(response.status, body?.error?.code ?? fallbackCode, safeMessage);
   }
   if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new ExtensionApiError(
+      response.status,
+      'invalid_json',
+      'Server returned malformed JSON response',
+    );
+  }
 }
 
 export async function pairExtension(
@@ -76,19 +91,43 @@ export async function pairExtension(
     },
     'pair_failed',
     'Pairing failed',
+    [code],
   );
 }
 
-function request<T>(config: ClavisConfig, path: string, init: RequestInit = {}): Promise<T> {
+async function request<T>(
+  config: ClavisConfig,
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  let apiBaseUrl: string;
+  try {
+    apiBaseUrl = normalizeApiBase(config.apiBaseUrl);
+  } catch (error) {
+    throw new ExtensionApiError(
+      400,
+      'invalid_config',
+      error instanceof Error ? error.message : 'Invalid Clavis API base URL',
+    );
+  }
+  if (
+    typeof config.token !== 'string' ||
+    !config.token ||
+    INVALID_TOKEN_CHAR_RE.test(config.token)
+  ) {
+    throw new ExtensionApiError(400, 'invalid_config', 'Invalid Clavis authentication token');
+  }
   const headers = new Headers(init.headers);
   headers.set('authorization', `Bearer ${config.token}`);
   if (init.body !== undefined && !headers.has('content-type')) {
     headers.set('content-type', 'application/json');
   }
   return fetchJson<T>(
-    `${config.apiBaseUrl}${API_PREFIX}${path}`,
+    `${apiBaseUrl}${API_PREFIX}${path}`,
     { ...init, headers },
     'request_failed',
+    undefined,
+    [config.token],
   );
 }
 
