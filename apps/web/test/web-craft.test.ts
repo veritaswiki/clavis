@@ -21,7 +21,8 @@ import {
   verifyAuditCheckpointClientSide,
 } from '../src/lib/audit-verifier';
 import { I18nProvider, LOCALE_STORAGE_KEY } from '../src/lib/i18n';
-import { createCoyoteController, runHitstop } from '../src/lib/interaction-craft';
+import * as interactionCraft from '../src/lib/interaction-craft';
+import { createCoyoteController } from '../src/lib/interaction-craft';
 import {
   createLocalStore,
   createMemoryBackend,
@@ -287,22 +288,9 @@ describe('Tactile interaction craft (#29, #30, #31, #32)', () => {
     ctrl.dispose();
   });
 
-  it('hitstop pauses briefly when motion is enabled and collapses to 0ms under reduced motion', async () => {
-    vi.useFakeTimers();
-    stubBrowserEnv({ reducedMotion: false });
-    const spy = vi.fn(() => 'done');
-    const pending = runHitstop(spy, 45);
-    expect(spy).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(45);
-    expect(await pending).toBe('done');
-    expect(spy).toHaveBeenCalledTimes(1);
-
-    // Reduced motion -> immediate execution
-    stubBrowserEnv({ reducedMotion: true });
-    const spyReduced = vi.fn(() => 'instant');
-    const instant = await runHitstop(spyReduced, 45);
-    expect(instant).toBe('instant');
-    expect(spyReduced).toHaveBeenCalledTimes(1);
+  it('does not expose blocking hitstop helpers in interaction-craft', () => {
+    expect('runHitstop' in interactionCraft).toBe(false);
+    expect('useHitstop' in interactionCraft).toBe(false);
   });
 });
 

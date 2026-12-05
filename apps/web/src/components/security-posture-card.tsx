@@ -9,7 +9,7 @@ import {
 } from '../lib/audit-verifier';
 import { formatCount, formatDateTime } from '../lib/format';
 import { useI18n } from '../lib/i18n';
-import { useHitstop, useImpactFrame } from '../lib/interaction-craft';
+import { useImpactFrame } from '../lib/interaction-craft';
 import { useLocalQueueStatus } from '../lib/local-store';
 import { useRealtimeStatus } from '../lib/realtime';
 import { useToast } from '../lib/toast';
@@ -60,7 +60,6 @@ export function SecurityPostureCard({
 }: SecurityPostureCardProps) {
   const { locale, t, tp } = useI18n();
   const toast = useToast();
-  const hitstop = useHitstop(45);
   const verifyImpact = useImpactFrame(110);
   const queueStatus = useLocalQueueStatus();
   const realtimeStatus = useRealtimeStatus();
@@ -99,7 +98,7 @@ export function SecurityPostureCard({
     setVerifying(true);
     setVerifyError(null);
     try {
-      const result = await hitstop.execute(() => verifyAuditLedgerClient());
+      const result = await verifyAuditLedgerClient();
       setVerification(result);
       verifyImpact.trigger();
       toast.push(

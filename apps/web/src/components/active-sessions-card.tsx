@@ -4,7 +4,6 @@ import type { ActiveSessionDTO } from '@clavis/shared/types';
 import { api } from '../lib/api';
 import { formatDateTime, formatRelative } from '../lib/format';
 import { useI18n } from '../lib/i18n';
-import { useHitstop } from '../lib/interaction-craft';
 import { useToast } from '../lib/toast';
 import { LogOutIcon, MonitorIcon, RefreshIcon } from './icons';
 import { ConfirmModal } from './modal';
@@ -78,7 +77,6 @@ export function ActiveSessionsCard({
 }: ActiveSessionsCardProps) {
   const { locale, t, tp } = useI18n();
   const toast = useToast();
-  const hitstop = useHitstop(45);
   const [sessions, setSessions] = useState<ActiveSessionDTO[]>(initialSessions ?? []);
   const [loading, setLoading] = useState(initialSessions === null);
   const [refreshing, setRefreshing] = useState(false);
@@ -139,7 +137,7 @@ export function ActiveSessionsCard({
   const handleRevokeOthers = async () => {
     setRevokingOthers(true);
     try {
-      const result = await hitstop.execute(() => api.revokeOtherSessions(includeExtensions));
+      const result = await api.revokeOtherSessions(includeExtensions);
       setSessions((prev) => prev.filter((item) => item.current));
       setPanicOpen(false);
       setIncludeExtensions(false);

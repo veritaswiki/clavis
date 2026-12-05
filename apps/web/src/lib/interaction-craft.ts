@@ -94,58 +94,6 @@ export function useCoyoteTime(active: boolean, graceMs = 180): boolean {
   return effective;
 }
 
-/**
- * Pure hitstop helper: introduces a subtle micro-pause before executing a
- * high-stakes confirmation action (kill-switch, vault unlock, KEK rotation,
- * session revoke). Automatically collapses to 0ms when `prefersReducedMotion()`
- * is active.
- */
-export async function runHitstop<T>(
-  action: () => Promise<T> | T,
-  durationMs = 45,
-): Promise<T> {
-  const delay = prefersReducedMotion() ? 0 : Math.max(0, durationMs);
-  if (delay > 0) {
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, delay);
-    });
-  }
-  return action();
-}
-
-/**
- * React hook wrapping `runHitstop` with an `active` flag so the triggering
- * control can show a brief tactile press/freeze state before executing.
- */
-export function useHitstop(durationMs = 45) {
-  const [active, setActive] = useState(false);
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const execute = useCallback(
-    async <T,>(action: () => Promise<T> | T): Promise<T> => {
-      const delay = prefersReducedMotion() ? 0 : Math.max(0, durationMs);
-      if (delay > 0) {
-        setActive(true);
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, delay);
-        });
-        if (mountedRef.current) setActive(false);
-      }
-      return action();
-    },
-    [durationMs],
-  );
-
-  return { active, execute };
-}
-
 export interface ImpactFrameState {
   active: boolean;
   reducedMotion: boolean;
