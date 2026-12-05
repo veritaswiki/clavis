@@ -62,6 +62,27 @@ function isSha512Hex(value: unknown): value is string {
   return typeof value === 'string' && SHA512_HEX_RE.test(value);
 }
 
+function hasValidAuditEntryFields(entry: unknown): boolean {
+  if (entry === null || typeof entry !== 'object') {
+    return false;
+  }
+  const candidate = entry as Record<string, unknown>;
+  return (
+    typeof candidate.id === 'string' &&
+    typeof candidate.event === 'string' &&
+    typeof candidate.actor === 'string' &&
+    typeof candidate.detailJson === 'string' &&
+    typeof candidate.createdAt === 'string' &&
+    (candidate.ip === null || typeof candidate.ip === 'string')
+  );
+}
+
+function assertNonNegativeSafeInteger(value: unknown, field: string): void {
+  if (!Number.isSafeInteger(value) || (value as number) < 0) {
+    throw new Error(`Audit checkpoint ${field} must be a non-negative safe integer`);
+  }
+}
+
 function encodeLengthPrefixedField(value: string | null): Uint8Array<ArrayBuffer> {
   if (value === null) {
     // Presence byte 0x00 distinguishes null from empty string (0x01 + length 0).
@@ -81,8 +102,17 @@ function encodeLengthPrefixedField(value: string | null): Uint8Array<ArrayBuffer
  * ledger entry using unambiguous length-prefixed framing.
  */
 export async function computeAuditEntryHash(entry: AuditChainEntryInput): Promise<string> {
+  if (entry === null || typeof entry !== 'object') {
+    throw new Error('Audit entry must be a non-null object');
+  }
   if (!Number.isSafeInteger(entry.seq) || entry.seq < 1) {
     throw new Error('Audit entry sequence number must be a positive safe integer');
+  }
+  if (!isSha512Hex(entry.prevHash)) {
+    throw new Error('Audit entry prevHash must be a 128-character lowercase hex SHA-512 digest');
+  }
+  if (!hasValidAuditEntryFields(entry)) {
+    throw new Error('Audit entry contains malformed field types');
   }
   const payload = concatBytes(
     encodeLengthPrefixedField(AUDIT_ENTRY_DOMAIN),
@@ -110,6 +140,18 @@ export async function verifyAuditHashChain(
   entries: readonly AuditChainEntry[],
   options: VerifyAuditHashChainOptions = {},
 ): Promise<AuditChainVerificationResult> {
+  if (options.expectedStartPrevHash !== undefined && !isSha512Hex(options.expectedStartPrevHash)) {
+    return {
+      ok: false,
+      checkedCount: 0,
+      headSeq: 0,
+      headHash: AUDIT_CHAIN_GENESIS_HASH,
+      genesisVerified: false,
+      brokenAtSeq: null,
+      reason: 'Malformed expectedStartPrevHash (expected 128 lowercase hex SHA-512 digest)',
+    };
+  }
+
   if (entries.length === 0) {
     if (options.allowEmpty === true) {
       return {
@@ -153,15 +195,21 @@ export async function verifyAuditHashChain(
   });
 
   for (let i = 0; i < entries.length; i += 1) {
-    const entry = entries[i]!;
+    const entry = entries[i];
+    if (entry === null || typeof entry !== 'object') {
+      return fail(i, null, 'Malformed audit entry object');
+    }
     if (!Number.isSafeInteger(entry.seq) || entry.seq < 1) {
-      return fail(i, Number.isInteger(entry.seq) ? entry.seq : null, 'Invalid audit sequence number');
+      return fail(i, Number.isSafeInteger(entry.seq) ? entry.seq : null, 'Invalid audit sequence number');
     }
     if (!isSha512Hex(entry.prevHash)) {
       return fail(i, entry.seq, 'Malformed prevHash (expected 128 lowercase hex SHA-512 digest)');
     }
     if (!isSha512Hex(entry.entryHash)) {
       return fail(i, entry.seq, 'Malformed entryHash (expected 128 lowercase hex SHA-512 digest)');
+    }
+    if (!hasValidAuditEntryFields(entry)) {
+      return fail(i, entry.seq, 'Malformed audit entry field types');
     }
 
     if (i === 0) {
@@ -188,6 +236,9 @@ export async function verifyAuditHashChain(
         }
       }
     } else {
+      if (lastSeq === Number.MAX_SAFE_INTEGER) {
+        return fail(i, entry.seq, 'Audit sequence number overflow beyond Number.MAX_SAFE_INTEGER');
+      }
       if (entry.seq !== lastSeq + 1) {
         return fail(i, entry.seq, `Non-contiguous sequence: expected ${lastSeq + 1}, got ${entry.seq}`);
       }
@@ -221,6 +272,22 @@ export async function verifyAuditHashChain(
  * Worker signing and Browser/CLI offline verification hash identical bytes.
  */
 export function canonicalAuditCheckpointMessage(checkpoint: AuditCheckpointPayloadDTO): string {
+  if (checkpoint === null || typeof checkpoint !== 'object') {
+    throw new Error('Audit checkpoint payload must be a non-null object');
+  }
+  if (typeof checkpoint.issuedAt !== 'string' || checkpoint.issuedAt.length === 0) {
+    throw new Error('Audit checkpoint issuedAt must be a non-empty string');
+  }
+  assertNonNegativeSafeInteger(checkpoint.accountHeadSeq, 'accountHeadSeq');
+  assertNonNegativeSafeInteger(checkpoint.accountChainedEntries, 'accountChainedEntries');
+  assertNonNegativeSafeInteger(checkpoint.gatewayHeadSeq, 'gatewayHeadSeq');
+  assertNonNegativeSafeInteger(checkpoint.gatewayChainedEntries, 'gatewayChainedEntries');
+  if (!isSha512Hex(checkpoint.accountHeadHash)) {
+    throw new Error('Audit checkpoint accountHeadHash must be a 128-character lowercase hex SHA-512 digest');
+  }
+  if (!isSha512Hex(checkpoint.gatewayHeadHash)) {
+    throw new Error('Audit checkpoint gatewayHeadHash must be a 128-character lowercase hex SHA-512 digest');
+  }
   return JSON.stringify({
     v: 1,
     domain: AUDIT_CHECKPOINT_DOMAIN,

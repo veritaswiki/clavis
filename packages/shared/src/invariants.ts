@@ -68,12 +68,17 @@ export function createFencingToken(
   revision: number,
   issuedAtMs = Date.now(),
 ): FencingToken {
-  if (!scope) throw new Error('FencingToken scope must be non-empty');
+  if (typeof scope !== 'string' || scope.length === 0) {
+    throw new Error('FencingToken scope must be non-empty');
+  }
   if (!Number.isSafeInteger(epoch) || epoch < 1) {
     throw new Error('FencingToken epoch must be a positive safe integer');
   }
   if (!Number.isSafeInteger(revision) || revision < 0) {
     throw new Error('FencingToken revision must be a non-negative safe integer');
+  }
+  if (typeof issuedAtMs !== 'number' || !Number.isFinite(issuedAtMs)) {
+    throw new Error('FencingToken issuedAtMs must be a finite number');
   }
   return Object.freeze({ scope, epoch, revision, issuedAtMs });
 }
@@ -88,7 +93,15 @@ export class FencingGuard {
   private revision: number;
 
   constructor(scope: string, initialEpoch = 1, initialRevision = 0) {
-    if (!scope) throw new Error('FencingGuard scope must be non-empty');
+    if (typeof scope !== 'string' || scope.length === 0) {
+      throw new Error('FencingGuard scope must be non-empty');
+    }
+    if (!Number.isSafeInteger(initialEpoch) || initialEpoch < 1) {
+      throw new Error('FencingGuard initialEpoch must be a positive safe integer');
+    }
+    if (!Number.isSafeInteger(initialRevision) || initialRevision < 0) {
+      throw new Error('FencingGuard initialRevision must be a non-negative safe integer');
+    }
     this.scope = scope;
     this.epoch = initialEpoch;
     this.revision = initialRevision;
@@ -101,6 +114,12 @@ export class FencingGuard {
 
   /** Issue the next strictly monotonic epoch (e.g., on leader/DO failover). */
   nextEpoch(nowMs = Date.now()): FencingToken {
+    if (typeof nowMs !== 'number' || !Number.isFinite(nowMs)) {
+      throw new Error('FencingGuard nextEpoch timestamp must be a finite number');
+    }
+    if (this.epoch >= Number.MAX_SAFE_INTEGER) {
+      throw new Error('FencingGuard epoch overflow: cannot exceed Number.MAX_SAFE_INTEGER');
+    }
     this.epoch += 1;
     return createFencingToken(this.scope, this.epoch, this.revision, nowMs);
   }
@@ -119,7 +138,7 @@ export class FencingGuard {
         reason: 'scope_mismatch',
       };
     }
-    if (token.epoch < this.epoch) {
+    if (!Number.isSafeInteger(token.epoch) || token.epoch < 1 || token.epoch < this.epoch) {
       return {
         ok: false,
         currentEpoch: this.epoch,
@@ -127,13 +146,16 @@ export class FencingGuard {
         reason: 'stale_epoch',
       };
     }
-    if (token.revision !== this.revision) {
+    if (!Number.isSafeInteger(token.revision) || token.revision < 0 || token.revision !== this.revision) {
       return {
         ok: false,
         currentEpoch: this.epoch,
         currentRevision: this.revision,
         reason: 'revision_conflict',
       };
+    }
+    if (this.revision >= Number.MAX_SAFE_INTEGER) {
+      throw new Error('FencingGuard revision overflow: cannot exceed Number.MAX_SAFE_INTEGER');
     }
     this.epoch = token.epoch;
     this.revision += 1;
@@ -146,6 +168,9 @@ export class FencingGuard {
 
   /** True iff the current revision satisfies a client's read-your-writes watermark. */
   satisfiesWatermark(minRevision: number): boolean {
+    if (!Number.isSafeInteger(minRevision) || minRevision < 0) {
+      return false;
+    }
     return this.revision >= minRevision;
   }
 }
@@ -192,6 +217,12 @@ export class LockOrderGraph {
   }
 
   addResource(resource: string, explicitRank?: number): void {
+    if (typeof resource !== 'string' || resource.length === 0) {
+      throw new Error('LockOrderGraph resource must be a non-empty string');
+    }
+    if (explicitRank !== undefined && (typeof explicitRank !== 'number' || !Number.isFinite(explicitRank))) {
+      throw new Error('LockOrderGraph explicitRank must be a finite number');
+    }
     if (!this.edges.has(resource)) {
       this.edges.set(resource, new Set());
     }
@@ -205,6 +236,12 @@ export class LockOrderGraph {
    * Throws `LockOrderViolationError` if adding the edge creates a cycle.
    */
   addEdge(before: string, after: string): void {
+    if (typeof before !== 'string' || before.length === 0) {
+      throw new Error('LockOrderGraph resource must be a non-empty string');
+    }
+    if (typeof after !== 'string' || after.length === 0) {
+      throw new Error('LockOrderGraph resource must be a non-empty string');
+    }
     if (before === after) {
       throw new LockOrderViolationError(
         'LOCK_ORDER_CYCLE',
@@ -347,6 +384,8 @@ export const CLAVIS_DO_LOCK_ORDER = Object.freeze([
 
 // ------------------------------------------------------------------ Liveness Watchdog (#37)
 
+const MAX_BOUNDED_DEADLINE_MS = 2_147_483_647;
+
 export class DeadlineExceededError extends Error {
   readonly timeoutMs: number;
   readonly label: string;
@@ -360,6 +399,9 @@ export class DeadlineExceededError extends Error {
 }
 
 export function isDeadlineExpired(deadlineAtMs: number, nowMs = Date.now()): boolean {
+  if (!Number.isFinite(deadlineAtMs) || !Number.isFinite(nowMs)) {
+    return true;
+  }
   return nowMs >= deadlineAtMs;
 }
 
@@ -373,8 +415,10 @@ export async function withBoundedDeadline<T>(
   timeoutMs: number,
   label = 'operation',
 ): Promise<T> {
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    throw new Error(`timeoutMs must be a positive finite number (got ${timeoutMs})`);
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_BOUNDED_DEADLINE_MS) {
+    throw new Error(
+      `timeoutMs must be a positive finite number <= ${MAX_BOUNDED_DEADLINE_MS} (got ${timeoutMs})`,
+    );
   }
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
