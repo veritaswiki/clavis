@@ -16,6 +16,7 @@ import { nowIso } from './ids';
  */
 
 export const R2_DELETE_BATCH_SIZE = 1000;
+export const MAIL_STATS_SYNC_BATCH_SIZE = 500;
 
 export async function deleteR2KeysBatch(
   bucket: R2Bucket,
@@ -135,6 +136,11 @@ export async function runMailRetentionPurge(
   const bucket = env.MAIL_BUCKET;
   let messagesDeleted = 0;
   let r2ObjectsDeleted = 0;
+  const mailStatsUpdates: Array<{
+    id: string;
+    messageCount: number;
+    lastReceivedAt: string | null;
+  }> = [];
 
   for (const identity of identities) {
     if (identity.messageCount <= 0) continue;
@@ -153,10 +159,16 @@ export async function runMailRetentionPurge(
     }
 
     messagesDeleted += purged.deletedCount;
-    await doPost(account, `/identities/${encodeURIComponent(identity.id)}/mail-stats/sync`, {
+    mailStatsUpdates.push({
+      id: identity.id,
       messageCount: purged.messageCount,
       lastReceivedAt: purged.lastReceivedAt,
     });
+  }
+
+  for (let i = 0; i < mailStatsUpdates.length; i += MAIL_STATS_SYNC_BATCH_SIZE) {
+    const chunk = mailStatsUpdates.slice(i, i + MAIL_STATS_SYNC_BATCH_SIZE);
+    await doPost(account, '/identities/mail-stats/sync-batch', { entries: chunk });
   }
 
   await doPost(account, '/settings/mail-retention/record-purge', {

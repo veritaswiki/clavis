@@ -57,6 +57,7 @@ import {
   recordVaultCount,
   resolveAlias,
   syncMailStats,
+  syncMailStatsBatch,
   updateIdentity,
 } from './account/identities';
 import {
@@ -208,6 +209,9 @@ export class AccountDO extends DurableObject<Env> {
       return resolveAlias(s, await request.json());
     }
     if (method === 'GET' && path === '/identities/lookup') return lookupIdentity(s, url);
+    if (method === 'POST' && path === '/identities/mail-stats/sync-batch') {
+      return syncMailStatsBatch(s, await request.json());
+    }
     const identityMatch = /^\/identities\/([^/]+)(?:\/(.+))?$/.exec(path);
     if (identityMatch) {
       const id = decodeURIComponent(identityMatch[1]);

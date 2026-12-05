@@ -206,6 +206,86 @@ export function syncMailStats(
   return internalJson({ ok: true });
 }
 
+export const MAIL_STATS_SYNC_BATCH_LIMIT = 500;
+
+export interface MailStatsSyncEntry {
+  id: string;
+  messageCount: number;
+  lastReceivedAt: string | null;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function syncMailStatsBatch(store: AccountStore, body: unknown): Response {
+  if (!isPlainObject(body) || !Array.isArray(body.entries)) {
+    return internalError(400, 'invalid_request', 'entries must be an array');
+  }
+  if (body.entries.length > MAIL_STATS_SYNC_BATCH_LIMIT) {
+    return internalError(
+      400,
+      'invalid_request',
+      `entries exceeds max batch size of ${MAIL_STATS_SYNC_BATCH_LIMIT}`,
+    );
+  }
+
+  const normalized: MailStatsSyncEntry[] = [];
+  for (const raw of body.entries) {
+    if (!isPlainObject(raw)) {
+      return internalError(400, 'invalid_request', 'each entry must be an object');
+    }
+    const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+    if (!id) {
+      return internalError(400, 'invalid_request', 'entry.id must be a non-empty string');
+    }
+    if (
+      typeof raw.messageCount !== 'number' ||
+      !Number.isInteger(raw.messageCount) ||
+      raw.messageCount < 0
+    ) {
+      return internalError(
+        400,
+        'invalid_request',
+        'entry.messageCount must be a non-negative integer',
+      );
+    }
+    if (
+      raw.lastReceivedAt !== undefined &&
+      raw.lastReceivedAt !== null &&
+      typeof raw.lastReceivedAt !== 'string'
+    ) {
+      return internalError(
+        400,
+        'invalid_request',
+        'entry.lastReceivedAt must be a string or null',
+      );
+    }
+    normalized.push({
+      id,
+      messageCount: raw.messageCount,
+      lastReceivedAt: typeof raw.lastReceivedAt === 'string' ? raw.lastReceivedAt : null,
+    });
+  }
+
+  if (normalized.length === 0) {
+    return internalJson({ ok: true, updated: 0 });
+  }
+
+  store.storage.transactionSync(() => {
+    for (const entry of normalized) {
+      store.db.exec(
+        'UPDATE identities SET message_count = ?, last_received_at = ? WHERE id = ?',
+        entry.messageCount,
+        entry.lastReceivedAt,
+        entry.id,
+      );
+    }
+  });
+
+  return internalJson({ ok: true, updated: normalized.length });
+}
+
 export function recordVaultCount(
   store: AccountStore,
   id: string,
