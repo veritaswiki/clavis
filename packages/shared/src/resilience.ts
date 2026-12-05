@@ -68,13 +68,14 @@ export function effectivePriority(
 
 export type QueuePressureState = 'normal' | 'backpressure' | 'full';
 
-export interface BoundedQueueOptions {
+export interface BoundedQueueOptions<T = unknown> {
   readonly capacity: number;
   readonly highWatermark?: number;
   readonly lowWatermark?: number;
   readonly agingMsPerLevel?: number;
   readonly baseRetryAfterMs?: number;
   readonly nowMs?: () => number;
+  readonly onEvict?: (evicted: T, meta: { plane: TrafficPlane; lane: PriorityLane }) => void;
 }
 
 interface QueueEntry<T> {
@@ -96,12 +97,13 @@ export class BoundedQueue<T> {
   private readonly agingMsPerLevel: number;
   private readonly baseRetryAfterMs: number;
   private readonly nowMs: () => number;
+  private readonly onEvict?: (evicted: T, meta: { plane: TrafficPlane; lane: PriorityLane }) => void;
   private readonly items: QueueEntry<T>[] = [];
   private seq = 0;
   private pressured = false;
   private shedCount = 0;
 
-  constructor(options: BoundedQueueOptions) {
+  constructor(options: BoundedQueueOptions<T>) {
     if (!Number.isInteger(options.capacity) || options.capacity < 1) {
       throw new Error('BoundedQueue capacity must be a positive integer');
     }
@@ -117,6 +119,7 @@ export class BoundedQueue<T> {
     this.agingMsPerLevel = options.agingMsPerLevel ?? 500;
     this.baseRetryAfterMs = options.baseRetryAfterMs ?? 250;
     this.nowMs = options.nowMs ?? Date.now;
+    this.onEvict = options.onEvict;
   }
 
   get size(): number {
@@ -159,12 +162,15 @@ export class BoundedQueue<T> {
       });
     }
 
+    let evictedVictim: QueueEntry<T> | undefined;
+
     if (this.items.length >= this.capacity) {
       // Allow control/critical traffic to preempt the lowest-priority data item
       if (plane === 'control' || lane === 'critical') {
         const victimIdx = this.findLowestDataVictimIndex();
         if (victimIdx !== -1) {
-          this.items.splice(victimIdx, 1);
+          const [victim] = this.items.splice(victimIdx, 1);
+          evictedVictim = victim;
           this.shedCount += 1;
         } else {
           this.shedCount += 1;
@@ -199,20 +205,31 @@ export class BoundedQueue<T> {
       seq: this.seq,
     });
     this.updatePressure();
+
+    if (evictedVictim) {
+      this.onEvict?.(evictedVictim.item, {
+        plane: evictedVictim.plane,
+        lane: evictedVictim.lane,
+      });
+    }
   }
 
-  dequeue(): T | undefined {
+  dequeueWhere(
+    predicate: (meta: { plane: TrafficPlane; lane: PriorityLane }) => boolean,
+  ): T | undefined {
     if (this.items.length === 0) return undefined;
     const now = this.nowMs();
-    let bestIdx = 0;
+    let bestIdx = -1;
     let bestScore = -Infinity;
 
     for (let i = 0; i < this.items.length; i += 1) {
       const entry = this.items[i]!;
+      if (!predicate({ plane: entry.plane, lane: entry.lane })) continue;
       const planeBonus = entry.plane === 'control' ? 0.5 : 0;
       const score =
         effectivePriority(entry.lane, entry.enqueuedAtMs, now, this.agingMsPerLevel) + planeBonus;
       if (
+        bestIdx === -1 ||
         score > bestScore ||
         (score === bestScore && entry.seq < this.items[bestIdx]!.seq)
       ) {
@@ -221,9 +238,14 @@ export class BoundedQueue<T> {
       }
     }
 
+    if (bestIdx === -1) return undefined;
     const [chosen] = this.items.splice(bestIdx, 1);
     this.updatePressure();
     return chosen?.item;
+  }
+
+  dequeue(): T | undefined {
+    return this.dequeueWhere(() => true);
   }
 
   private findLowestDataVictimIndex(): number {
@@ -280,7 +302,6 @@ class BulkheadPool {
   private active = 0;
   private activeControl = 0;
   private totalAdmitted = 0;
-  private totalShed = 0;
   private readonly reservedControl: number;
   private readonly queue: BoundedQueue<Waiter>;
   readonly maxConcurrent: number;
@@ -291,11 +312,24 @@ class BulkheadPool {
       this.maxConcurrent - 1,
       Math.max(0, config.controlReservedSlots ?? (this.maxConcurrent >= 2 ? 1 : 0)),
     );
+    const baseRetryAfterMs = config.baseRetryAfterMs ?? 200;
     this.queue = new BoundedQueue<Waiter>({
       capacity: Math.max(1, config.maxQueueDepth),
       agingMsPerLevel: config.agingMsPerLevel ?? 400,
-      baseRetryAfterMs: config.baseRetryAfterMs ?? 200,
+      baseRetryAfterMs,
       nowMs,
+      onEvict: (evicted, meta) => {
+        evicted.reject(
+          new BackpressureError({
+            message: `Preempted from queue by control/critical traffic (${this.queue.size}/${this.queue.capacity})`,
+            retryAfterMs: baseRetryAfterMs * (meta.lane === 'low' || meta.lane === 'normal' ? 2 : 1),
+            plane: meta.plane,
+            lane: meta.lane,
+            queueDepth: this.queue.size,
+            capacity: this.queue.capacity,
+          }),
+        );
+      },
     });
   }
 
@@ -307,21 +341,25 @@ class BulkheadPool {
     return activeData < dataCap;
   }
 
+  private acquireSlot(plane: TrafficPlane): void {
+    this.active += 1;
+    if (plane === 'control') this.activeControl += 1;
+    this.totalAdmitted += 1;
+  }
+
   async run<T>(plane: TrafficPlane, lane: PriorityLane, fn: () => Promise<T> | T): Promise<T> {
-    if (!this.canStartImmediately(plane)) {
+    if (this.canStartImmediately(plane)) {
+      this.acquireSlot(plane);
+    } else {
       await new Promise<void>((resolve, reject) => {
         try {
           this.queue.enqueue({ plane, lane, resolve, reject }, plane, lane);
         } catch (err) {
-          this.totalShed += 1;
           reject(err);
         }
       });
     }
 
-    this.active += 1;
-    if (plane === 'control') this.activeControl += 1;
-    this.totalAdmitted += 1;
     try {
       return await fn();
     } finally {
@@ -332,19 +370,12 @@ class BulkheadPool {
   }
 
   private drainNext(): void {
-    const next = this.queue.dequeue();
-    if (!next) return;
-    if (!this.canStartImmediately(next.plane)) {
-      // Re-enqueue if only a control slot freed while next waiter is data-plane
-      try {
-        this.queue.enqueue(next, next.plane, next.lane);
-      } catch (err) {
-        this.totalShed += 1;
-        next.reject(err);
-      }
-      return;
+    while (true) {
+      const next = this.queue.dequeueWhere(({ plane }) => this.canStartImmediately(plane));
+      if (!next) return;
+      this.acquireSlot(next.plane);
+      next.resolve();
     }
-    next.resolve();
   }
 
   stats(): BulkheadStats {
@@ -355,7 +386,7 @@ class BulkheadPool {
       maxQueueDepth: this.queue.capacity,
       queueState: this.queue.state,
       totalAdmitted: this.totalAdmitted,
-      totalShed: this.totalShed + this.queue.totalShed,
+      totalShed: this.queue.totalShed,
     };
   }
 }
@@ -430,6 +461,22 @@ export class AdaptiveRateLimiter {
   private readonly samples: Array<{ latencyMs: number; ok: boolean }> = [];
 
   constructor(config: AdaptiveRateLimiterConfig) {
+    const numericParams: Array<[string, number | undefined]> = [
+      ['initialLimit', config.initialLimit],
+      ['minLimit', config.minLimit],
+      ['maxLimit', config.maxLimit],
+      ['targetLatencyMs', config.targetLatencyMs],
+      ['additiveIncrease', config.additiveIncrease],
+      ['multiplicativeDecrease', config.multiplicativeDecrease],
+      ['errorRateThreshold', config.errorRateThreshold],
+      ['windowSize', config.windowSize],
+    ];
+    for (const [name, value] of numericParams) {
+      if (value !== undefined && !Number.isFinite(value)) {
+        throw new RangeError(`AdaptiveRateLimiter ${name} must be a finite number`);
+      }
+    }
+
     this.minLimit = Math.max(1, config.minLimit);
     this.maxLimit = Math.max(this.minLimit, config.maxLimit);
     this.limit = Math.max(this.minLimit, Math.min(this.maxLimit, config.initialLimit));
@@ -447,12 +494,18 @@ export class AdaptiveRateLimiter {
   }
 
   recordSuccess(latencyMs: number): void {
+    if (!Number.isFinite(latencyMs)) {
+      throw new RangeError('latencyMs must be a finite number');
+    }
     this.inFlight = Math.max(0, this.inFlight - 1);
     this.pushSample(latencyMs, true);
     this.adjust(latencyMs, true);
   }
 
   recordError(latencyMs = this.targetLatencyMs): void {
+    if (!Number.isFinite(latencyMs)) {
+      throw new RangeError('latencyMs must be a finite number');
+    }
     this.inFlight = Math.max(0, this.inFlight - 1);
     this.pushSample(latencyMs, false);
     this.adjust(latencyMs, false);
