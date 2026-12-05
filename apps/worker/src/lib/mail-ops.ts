@@ -15,6 +15,20 @@ import { nowIso } from './ids';
  * AI custody tools (`mail.manage`), and the scheduled Cron retention worker.
  */
 
+export const R2_DELETE_BATCH_SIZE = 1000;
+
+export async function deleteR2KeysBatch(
+  bucket: R2Bucket,
+  keys: readonly string[],
+): Promise<number> {
+  if (keys.length === 0) return 0;
+  for (let i = 0; i < keys.length; i += R2_DELETE_BATCH_SIZE) {
+    const chunk = keys.slice(i, i + R2_DELETE_BATCH_SIZE);
+    await bucket.delete(chunk).catch(() => undefined);
+  }
+  return keys.length;
+}
+
 export async function setIdentityMailArchived(
   env: Env,
   input: {
@@ -62,10 +76,7 @@ export async function deleteIdentityMail(
   }>(getIdentityStub(env, input.identityId), `/mail/${encodeURIComponent(input.messageId)}`);
 
   const bucket = env.MAIL_BUCKET;
-  const r2ObjectsDeleted = bucket ? result.r2Keys.length : 0;
-  if (bucket && result.r2Keys.length > 0) {
-    await Promise.all(result.r2Keys.map((key) => bucket.delete(key).catch(() => undefined)));
-  }
+  const r2ObjectsDeleted = bucket ? await deleteR2KeysBatch(bucket, result.r2Keys) : 0;
 
   await doPost(
     getAccountStub(env),
@@ -138,12 +149,7 @@ export async function runMailRetentionPurge(
     if (purged.deletedCount === 0) continue;
 
     if (bucket && purged.r2Keys.length > 0) {
-      // Delete R2 keys in bounded chunks
-      for (let i = 0; i < purged.r2Keys.length; i += 25) {
-        const slice = purged.r2Keys.slice(i, i + 25);
-        await Promise.all(slice.map((key) => bucket.delete(key).catch(() => undefined)));
-      }
-      r2ObjectsDeleted += purged.r2Keys.length;
+      r2ObjectsDeleted += await deleteR2KeysBatch(bucket, purged.r2Keys);
     }
 
     messagesDeleted += purged.deletedCount;

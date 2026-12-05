@@ -96,13 +96,14 @@ describe('worker core architecture refactor invariants', () => {
 
       // 5. Concurrent cold-start SecretBox instances with storage converge on one persisted KEK
       sql.exec('DELETE FROM gateway_meta');
-      const boxA = new SecretBox(sql, prodNoKekEnv, state.storage);
-      const boxB = new SecretBox(sql, prodNoKekEnv, state.storage);
+      const prodManagedKekEnv: Env = { ...prodNoKekEnv, ALLOW_MANAGED_KEK: 'true' };
+      const boxA = new SecretBox(sql, prodManagedKekEnv, state.storage);
+      const boxB = new SecretBox(sql, prodManagedKekEnv, state.storage);
       const [encA, encB] = await Promise.all([
         boxA.encryptSecret('cred-a', 'openai', 'sk-secret-a'),
         boxB.encryptSecret('cred-b', 'openai', 'sk-secret-b'),
       ]);
-      const freshBox = new SecretBox(sql, prodNoKekEnv, state.storage);
+      const freshBox = new SecretBox(sql, prodManagedKekEnv, state.storage);
       expect(
         await freshBox.decryptSecret({
           id: 'cred-a',

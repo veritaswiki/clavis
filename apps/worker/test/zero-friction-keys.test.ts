@@ -30,7 +30,12 @@ describe('zero-friction one-click Cloudflare deploy key management', () => {
       const sql = new DoSql(state.storage.sql);
       sql.exec('CREATE TABLE IF NOT EXISTS gateway_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
 
-      const prodNoKekEnv: Env = { ...env, ENVIRONMENT: 'production', GATEWAY_KEK: undefined };
+      const prodNoKekEnv: Env = {
+        ...env,
+        ENVIRONMENT: 'production',
+        GATEWAY_KEK: undefined,
+        ALLOW_MANAGED_KEK: 'true',
+      };
       const prodWeakKekEnv: Env = { ...env, ENVIRONMENT: 'production', GATEWAY_KEK: 'too-short' };
       const prodExternalEnv: Env = { ...env, ENVIRONMENT: 'production', GATEWAY_KEK: STRONG_KEK };
 
@@ -99,7 +104,12 @@ describe('zero-friction one-click Cloudflare deploy key management', () => {
         env: overrideEnv,
       });
 
-      const prodNoKekEnv: Env = { ...env, ENVIRONMENT: 'production', GATEWAY_KEK: undefined };
+      const prodNoKekEnv: Env = {
+        ...env,
+        ENVIRONMENT: 'production',
+        GATEWAY_KEK: undefined,
+        ALLOW_MANAGED_KEK: 'true',
+      };
       const prodWeakKekEnv: Env = { ...env, ENVIRONMENT: 'production', GATEWAY_KEK: 'short' };
       const prodExternalEnv: Env = { ...env, ENVIRONMENT: 'production', GATEWAY_KEK: STRONG_KEK };
 
@@ -234,7 +244,12 @@ describe('zero-friction one-click Cloudflare deploy key management', () => {
       db.exec('DELETE FROM oidc_keys');
       db.exec('DELETE FROM meta WHERE key = ?', 'oidc_wrap_key_v1');
 
-      const prodNoKekEnv: Env = { ...env, ENVIRONMENT: 'production', GATEWAY_KEK: undefined };
+      const prodNoKekEnv: Env = {
+        ...env,
+        ENVIRONMENT: 'production',
+        GATEWAY_KEK: undefined,
+        ALLOW_MANAGED_KEK: 'true',
+      };
       const makeStore = (): AccountStore => ({
         db,
         storage: state.storage,
@@ -355,7 +370,12 @@ describe('zero-friction one-click Cloudflare deploy key management', () => {
       const sql = new DoSql(state.storage.sql);
       sql.exec('CREATE TABLE IF NOT EXISTS gateway_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
 
-      const prodNoKekEnv: Env = { ...env, ENVIRONMENT: 'production', GATEWAY_KEK: undefined };
+      const prodNoKekEnv: Env = {
+        ...env,
+        ENVIRONMENT: 'production',
+        GATEWAY_KEK: undefined,
+        ALLOW_MANAGED_KEK: 'true',
+      };
       const emptyBinding = storeSecret('   ');
       const weakBinding = storeSecret('too-short-secret');
       const strongBinding = storeSecret(STRONG_KEK);

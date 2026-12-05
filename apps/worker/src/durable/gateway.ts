@@ -38,7 +38,9 @@ export class GatewayDO extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = new DoSql(ctx.storage.sql);
-    this.initSchema();
+    ctx.blockConcurrencyWhile(async () => {
+      this.initSchema();
+    });
     this.secrets = new SecretBox(this.sql, env, ctx.storage);
     this.quotas = new QuotasAuditStore(this.sql);
     this.credentials = new GatewayCredentialStore(this.sql, this.secrets);
