@@ -3,6 +3,7 @@ import type { Env } from '../env';
 import { internalError, internalJson } from '../lib/do';
 import { DoSql, SlidingWindowRateLimiter } from '../lib/do-sql';
 import { isWrappedEnvelope } from '../lib/kek-wrap';
+import { handleObserveAnomaly, purgeStaleAnomalySignals } from './account/anomaly-guard';
 import { getAccountAuditChainedCount, verifyAccountAuditResponse } from './account/audit-ledger';
 import { ensureHybridAuditPublicKey, signAuditCheckpointResponse } from './account/audit-signing';
 import {
@@ -22,6 +23,14 @@ import {
   setupOwner,
   verifyOwnerPassphrase,
 } from './account/auth';
+import { handleAppendEvents, handleReadStream, handleSaveSnapshot } from './account/event-store';
+import { getFeatureFlagOverrides, setFeatureFlagOverrides } from './account/feature-flags';
+import {
+  abortIdempotency,
+  beginIdempotency,
+  completeIdempotency,
+  purgeExpiredIdempotencyKeys,
+} from './account/idempotency-store';
 import {
   addAudit,
   consumePairing,
@@ -84,14 +93,20 @@ import { migrateAccountSchema } from './account/schema';
 import type { AccountState, AccountStore, SessionValidation, VaultKeyRow } from './account/types';
 import { getMeta } from './account/types';
 import { getVapidInternalResponse, getVapidPublicResponse } from './account/vapid-keys';
+import {
+  createAccountWorkflowStore,
+  handleListWorkflows,
+  handleSaveWorkflow,
+} from './account/workflow-store';
 
 export type { AccountState, SessionValidation };
 
 /**
  * AccountDO is the single-owner control plane: owner credentials, sessions,
- * extension pairing, alias routing, audit log, setup state, and realtime
- * tickets. It is addressed by the fixed name "owner" for this self-hosted
- * single-tenant product.
+ * extension pairing, alias routing, audit log, setup state, feature flags,
+ * event store, workflow checkpoints, idempotency keys, anomaly guard, and
+ * realtime tickets. It is addressed by the fixed name "owner" for this
+ * self-hosted single-tenant product.
  */
 export class AccountDO extends DurableObject<Env> {
   private readonly store: AccountStore;
@@ -108,6 +123,17 @@ export class AccountDO extends DurableObject<Env> {
     ctx.blockConcurrencyWhile(async () => {
       migrateAccountSchema(db);
     });
+  }
+
+  override async alarm(): Promise<void> {
+    purgeExpiredIdempotencyKeys(this.store);
+    purgeStaleAnomalySignals(this.store);
+    const wfStore = createAccountWorkflowStore(this.store);
+    wfStore.runMaintenance();
+    const remaining = wfStore.listRecoverable();
+    if (remaining.length > 0) {
+      await wfStore.ensureRecoveryAlarm();
+    }
   }
 
   override async fetch(request: Request): Promise<Response> {
@@ -217,10 +243,12 @@ export class AccountDO extends DurableObject<Env> {
       const vapidEncrypted = Boolean(s.env.VAPID_PRIVATE_KEY) || !storedVapidPrivate || isWrappedEnvelope(storedVapidPrivate);
       let hybridSigningReady = false;
       let signatureKeyId: string | null = null;
+      let signatureAlgorithm: string | null = null;
       try {
         const pub = await ensureHybridAuditPublicKey(s);
         hybridSigningReady = true;
         signatureKeyId = pub.keyId;
+        signatureAlgorithm = pub.algorithm;
       } catch {
         hybridSigningReady = false;
       }
@@ -239,6 +267,7 @@ export class AccountDO extends DurableObject<Env> {
         accountChainedEntries,
         hybridSigningReady,
         signatureKeyId,
+        signatureAlgorithm,
         vapidEncrypted,
         vaultKdf,
       });
@@ -326,6 +355,44 @@ export class AccountDO extends DurableObject<Env> {
     }
     if (method === 'POST' && path === '/oidc/userinfo') {
       return resolveOidcUserInfo(s, await request.json());
+    }
+
+    if (method === 'GET' && path === '/flags') {
+      return internalJson({ overrides: getFeatureFlagOverrides(s) });
+    }
+    if (method === 'PUT' && path === '/flags') {
+      return setFeatureFlagOverrides(s, await request.json());
+    }
+
+    if (method === 'POST' && path === '/events/append') {
+      return handleAppendEvents(s, await request.json());
+    }
+    if (method === 'GET' && path === '/events/stream') {
+      return handleReadStream(s, url);
+    }
+    if (method === 'POST' && path === '/events/snapshot') {
+      return handleSaveSnapshot(s, await request.json());
+    }
+
+    if (method === 'GET' && path === '/workflows') {
+      return handleListWorkflows(s, url);
+    }
+    if (method === 'POST' && path === '/workflows') {
+      return handleSaveWorkflow(s, await request.json());
+    }
+
+    if (method === 'POST' && path === '/idempotency/begin') {
+      return beginIdempotency(s, await request.json());
+    }
+    if (method === 'POST' && path === '/idempotency/complete') {
+      return completeIdempotency(s, await request.json());
+    }
+    if (method === 'POST' && path === '/idempotency/abort') {
+      return abortIdempotency(s, await request.json());
+    }
+
+    if (method === 'POST' && path === '/anomaly/observe') {
+      return handleObserveAnomaly(s, await request.json());
     }
 
     return internalError(404, 'not_found', 'Unknown account operation');

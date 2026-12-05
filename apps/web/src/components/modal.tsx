@@ -116,7 +116,7 @@ export function Modal({
             : undefined
         }
         className={cn(
-          'surface-modal relative max-h-[92vh] w-full overflow-y-auto rounded-t-2xl border focus:outline-none sm:rounded-2xl',
+          'surface-modal relative max-h-[92vh] w-full overflow-y-auto overscroll-contain rounded-t-xl border pb-[env(safe-area-inset-bottom)] focus:outline-none sm:rounded-xl sm:pb-0',
           dismissedByDrag
             ? ''
             : closing
@@ -143,10 +143,10 @@ export function Modal({
           style={isMobile ? { touchAction: 'none' } : undefined}
         >
           <div>
-            <h2 id={titleId} className="font-display text-xl tracking-tight text-fg-primary">
+            <h2 id={titleId} className="font-display text-xl tracking-tight text-fg-primary text-balance">
               {title}
             </h2>
-            {description ? <p className="mt-1 text-sm text-fg-muted">{description}</p> : null}
+            {description ? <p className="mt-1 text-sm text-fg-muted text-pretty">{description}</p> : null}
           </div>
           <button
             type="button"
@@ -155,7 +155,7 @@ export function Modal({
             onClick={() => {
               if (dismissible) onClose();
             }}
-            className="rounded-md p-1 text-fg-subtle transition-[background-color,color,transform] duration-150 hover:bg-surface-hover hover:text-fg-primary active:scale-90 disabled:pointer-events-none disabled:opacity-40"
+            className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-fg-subtle transition-[background-color,color,transform] duration-150 hover:bg-surface-hover hover:text-fg-primary active:scale-90 disabled:pointer-events-none disabled:opacity-40"
             aria-label={t('common.close')}
           >
             <XIcon className="h-4 w-4" />

@@ -252,4 +252,116 @@ export function migrateAccountSchema(db: DoSql): void {
     )`,
   );
   db.exec(`CREATE INDEX IF NOT EXISTS owner_auth_proofs_expires ON owner_auth_proofs(expires_at)`);
+
+  db.runSchemaMigrations([
+    {
+      version: 1,
+      name: 'feature_flags_and_idempotency',
+      checksum: 'sha256:account-v1-flags-idempotency',
+      up: (tx) => {
+        tx.batch([
+          {
+            query: `CREATE TABLE IF NOT EXISTS feature_flags (
+              key TEXT PRIMARY KEY,
+              value_json TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            )`,
+          },
+          {
+            query: `CREATE TABLE IF NOT EXISTS idempotency_keys (
+              key TEXT PRIMARY KEY,
+              fingerprint TEXT NOT NULL,
+              status TEXT NOT NULL,
+              response_status INTEGER,
+              response_body TEXT,
+              response_content_type TEXT,
+              created_at TEXT NOT NULL,
+              expires_at TEXT NOT NULL
+            )`,
+          },
+          {
+            query: 'CREATE INDEX IF NOT EXISTS idempotency_keys_expires ON idempotency_keys(expires_at)',
+          },
+        ]);
+      },
+    },
+    {
+      version: 2,
+      name: 'event_sourcing_and_workflows',
+      checksum: 'sha256:account-v2-events-workflows',
+      up: (tx) => {
+        tx.batch([
+          {
+            query: `CREATE TABLE IF NOT EXISTS domain_events (
+              seq INTEGER PRIMARY KEY AUTOINCREMENT,
+              id TEXT NOT NULL UNIQUE,
+              aggregate_id TEXT NOT NULL,
+              aggregate_type TEXT NOT NULL,
+              aggregate_seq INTEGER NOT NULL,
+              event_type TEXT NOT NULL,
+              schema_version INTEGER NOT NULL,
+              payload_json TEXT NOT NULL,
+              metadata_json TEXT,
+              timestamp TEXT NOT NULL,
+              UNIQUE(aggregate_id, aggregate_seq)
+            )`,
+          },
+          {
+            query:
+              'CREATE INDEX IF NOT EXISTS domain_events_agg ON domain_events(aggregate_id, aggregate_seq ASC)',
+          },
+          {
+            query: `CREATE TABLE IF NOT EXISTS event_snapshots (
+              aggregate_id TEXT NOT NULL,
+              projection_name TEXT NOT NULL,
+              schema_version INTEGER NOT NULL,
+              last_seq INTEGER NOT NULL,
+              state_json TEXT NOT NULL,
+              created_at TEXT NOT NULL,
+              PRIMARY KEY(aggregate_id, projection_name)
+            )`,
+          },
+          {
+            query: `CREATE TABLE IF NOT EXISTS workflow_runs (
+              id TEXT PRIMARY KEY,
+              workflow_type TEXT NOT NULL,
+              status TEXT NOT NULL,
+              state_json TEXT NOT NULL,
+              next_retry_at TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            )`,
+          },
+          {
+            query: 'CREATE INDEX IF NOT EXISTS workflow_runs_status ON workflow_runs(status, updated_at)',
+          },
+        ]);
+      },
+    },
+    {
+      version: 3,
+      name: 'anomaly_signals',
+      checksum: 'sha256:account-v3-anomaly-signals',
+      up: (tx) => {
+        tx.batch([
+          {
+            query: `CREATE TABLE IF NOT EXISTS anomaly_signals (
+              id TEXT PRIMARY KEY,
+              actor_id TEXT NOT NULL,
+              event_type TEXT NOT NULL,
+              outcome TEXT NOT NULL,
+              ip TEXT,
+              user_agent TEXT,
+              token_id TEXT,
+              timestamp_ms INTEGER NOT NULL
+            )`,
+          },
+          {
+            query:
+              'CREATE INDEX IF NOT EXISTS anomaly_signals_ts ON anomaly_signals(timestamp_ms DESC)',
+          },
+        ]);
+      },
+    },
+  ]);
 }

@@ -294,7 +294,6 @@ export const WEB_WORKSPACE_JA: Record<WebWorkspaceKey, string> = {
   'sessions.title': 'アクティブなセッション',
   'sessions.desc':
     'このコンソールにサインイン中のブラウザセッションを管理します。アイドルまたは絶対期限で自動的に失効します。',
-  'sessions.countBadge': '{{count}} 件アクティブ',
   'sessions.revokeOthersBtn': '他のセッションをすべて失効',
   'sessions.unavailableTitle': 'アクティブセッションを取得できません',
   'sessions.empty': 'アクティブなセッションはありません。',

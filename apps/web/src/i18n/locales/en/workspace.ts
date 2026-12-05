@@ -294,7 +294,6 @@ export const WEB_WORKSPACE_EN = {
   'sessions.title': 'Active sessions',
   'sessions.desc':
     'Manage browser sessions signed in to this console. Sessions expire automatically after idle or absolute timeouts.',
-  'sessions.countBadge': '{{count}} active',
   'sessions.revokeOthersBtn': 'Revoke all other sessions',
   'sessions.unavailableTitle': 'Active sessions unavailable',
   'sessions.empty': 'No active sessions found.',

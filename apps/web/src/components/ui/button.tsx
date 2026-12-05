@@ -1,4 +1,5 @@
 import type { ButtonHTMLAttributes } from 'react';
+import { useDelayedPending } from '../../lib/interaction-craft';
 import { SpinnerIcon } from '../icons';
 
 export function cn(...values: Array<string | false | null | undefined>): string {
@@ -9,7 +10,7 @@ export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'quie
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 const buttonBase =
-  'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium transition-[background-color,border-color,color,transform,box-shadow,opacity] duration-150 ease-[var(--ease-snappy)] active:scale-[0.985] active:duration-[90ms] disabled:cursor-not-allowed disabled:opacity-55 disabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brass-300/60 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas';
+  'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium transition-[background-color,border-color,color,transform,box-shadow,opacity] duration-150 ease-[var(--ease-snappy)] active:scale-[0.985] active:duration-[90ms] disabled:cursor-not-allowed disabled:opacity-55 disabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brass-300/60 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas';
 
 const buttonVariants: Record<ButtonVariant, string> = {
   primary:
@@ -55,6 +56,7 @@ export function Button({
   disabled,
   ...props
 }: ButtonProps) {
+  const showSpinner = useDelayedPending(loading, 150);
   return (
     <button
       className={buttonClass(variant, size, className)}
@@ -62,7 +64,7 @@ export function Button({
       aria-busy={loading || undefined}
       {...props}
     >
-      {loading ? <Spinner className="h-3.5 w-3.5 shrink-0" /> : null}
+      {showSpinner ? <Spinner className="h-3.5 w-3.5 shrink-0" /> : null}
       {children}
     </button>
   );

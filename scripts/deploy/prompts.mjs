@@ -173,7 +173,10 @@ export async function promptInteractiveConfig(
 
     heading('Deployment Plan');
     console.log(`  Worker name:    ${c.bold(opts.workerName || defaults.workerName)}`);
-    console.log(`  R2 mail bucket: ${c.bold(opts.r2Bucket || defaults.r2Bucket)}`);
+    const effectiveR2Bucket = opts.r2Bucket || defaults.r2Bucket;
+    console.log(
+      `  R2 mail bucket: ${effectiveR2Bucket ? c.bold(effectiveR2Bucket) : c.dim('disabled (optional — pass --r2-bucket <name> to enable)')}`,
+    );
     console.log(
       `  App domain:     ${domain ? c.green(`https://${domain}`) + c.dim(' (+ *.workers.dev fallback)') : c.dim('*.workers.dev only')}`,
     );

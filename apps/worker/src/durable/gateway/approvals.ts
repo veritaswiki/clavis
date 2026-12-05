@@ -1,4 +1,5 @@
 import {
+  ApprovalMachine,
   verifyWebAuthnAssertion,
   verifyWebAuthnRegistrationClientData,
   type TrustWindowDTO,
@@ -390,9 +391,6 @@ export class ApprovalService {
     expireStaleApprovals(this.sql);
     const row = this.sql.one<ApprovalRow>('SELECT * FROM approval_requests WHERE id = ?', id);
     if (!row) return internalError(404, 'approval_not_found', 'Approval request not found');
-    if (row.status !== 'pending') {
-      return internalError(409, 'approval_already_resolved', `Approval is already ${row.status}`);
-    }
 
     const input = body as {
       decision: 'approve' | 'refuse';
@@ -407,6 +405,20 @@ export class ApprovalService {
         signature: string;
       };
     };
+
+    const fsmState = row.status === 'refused' ? 'denied' : row.status;
+    const fsmEvent = input.decision === 'refuse' ? 'deny' : 'approve';
+    const preCheck = ApprovalMachine.transition(fsmState, fsmEvent, {
+      actorAuthorized: true,
+      expired: row.status === 'expired',
+    });
+    if (!preCheck.ok) {
+      return internalError(
+        409,
+        'approval_already_resolved',
+        `Approval is already ${row.status} (${preCheck.detail})`,
+      );
+    }
 
     const now = nowIso();
     if (input.decision === 'refuse') {
@@ -447,12 +459,21 @@ export class ApprovalService {
       );
     }
 
-    // LOW-1: Re-check status synchronously after await verifyWebAuthnAssertion to prevent concurrent duplicate resolution / trust_windows
+    // LOW-1: Re-check status synchronously after await verifyWebAuthnAssertion via ApprovalMachine
     expireStaleApprovals(this.sql);
     const freshRow = this.sql.one<ApprovalRow>('SELECT * FROM approval_requests WHERE id = ?', id);
     if (!freshRow) return internalError(404, 'approval_not_found', 'Approval request not found');
-    if (freshRow.status !== 'pending') {
-      return internalError(409, 'approval_already_resolved', `Approval is already ${freshRow.status}`);
+    const freshState = freshRow.status === 'refused' ? 'denied' : freshRow.status;
+    const commitCheck = ApprovalMachine.transition(freshState, 'approve', {
+      actorAuthorized: true,
+      expired: freshRow.status === 'expired',
+    });
+    if (!commitCheck.ok) {
+      return internalError(
+        409,
+        'approval_already_resolved',
+        `Approval is already ${freshRow.status} (${commitCheck.detail})`,
+      );
     }
 
     const windowMinutes =

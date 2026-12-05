@@ -85,7 +85,11 @@ export async function runDryRunDeploy({
   mailDomain,
 }) {
   heading('4. Dry-Run Verification');
-  info(`Would verify/create R2 bucket: ${r2Bucket}`);
+  if (r2Bucket) {
+    info(`Would verify/create R2 bucket: ${r2Bucket}`);
+  } else {
+    info('R2 archival bucket: disabled (optional — pass --r2-bucket <name> to enable)');
+  }
   info(
     'Would inspect existing Worker secrets and provision ONLY missing keys (GATEWAY_KEK, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT)',
   );
@@ -109,20 +113,32 @@ export async function runDryRunDeploy({
   heading('Dry-Run Summary');
   ok('Preflight, ephemeral domain config, and Worker bundle dry-run all succeeded.');
   console.log(`  Worker:        ${workerName}`);
-  console.log(`  R2 bucket:     ${r2Bucket}`);
+  console.log(
+    `  R2 bucket:     ${r2Bucket || '(disabled — optional, pass --r2-bucket <name> to enable)'}`,
+  );
   console.log(`  Custom domain: ${customDomain ? `https://${customDomain}` : '(none — *.workers.dev)'}`);
   console.log(`  Mail domain:   ${mailDomain || '(configure in /setup)'}`);
   console.log('  Live changes:  none (--dry-run)');
   writeGitHubStepSummary({
     dryRun: true,
     workerName,
-    r2Bucket,
+    r2Bucket: r2Bucket || null,
     customDomain: customDomain || null,
     mailDomain: mailDomain || null,
   });
 }
 
+function isR2AuthError(output) {
+  return /Authentication error|code:\s*10000|Unauthorized|Missing.*permission/i.test(output || '');
+}
+
 export function provisionR2Bucket({ root, wrangler, deployEnv, r2Bucket, accountId }) {
+  if (!r2Bucket) {
+    info(
+      'R2 archival bucket not configured (optional) — skipping R2 provisioning (pass --r2-bucket <name> to enable)',
+    );
+    return;
+  }
   heading('4. Provisioning R2 Mail Bucket');
   const listRes = runCapture(root, wrangler.cmd, [...wrangler.prefix, 'r2', 'bucket', 'list'], {
     env: deployEnv,
@@ -130,6 +146,12 @@ export function provisionR2Bucket({ root, wrangler, deployEnv, r2Bucket, account
   const listCombined = `${listRes.stdout}\n${listRes.stderr}`;
   if (listRes.status !== 0 && isR2NotEnabledError(listCombined)) {
     throw new DeployAbortError(formatR2ActivationGuide(accountId));
+  }
+  if (listRes.status !== 0 && isR2AuthError(listCombined)) {
+    warn(
+      `API token lacks R2 Admin permission; skipping R2 bucket auto-creation for "${r2Bucket}" and proceeding to Worker deploy.`,
+    );
+    return;
   }
   const existingBuckets = listRes.status === 0 ? parseR2BucketNames(listRes.stdout) : [];
   if (existingBuckets.includes(r2Bucket)) {
@@ -148,6 +170,10 @@ export function provisionR2Bucket({ root, wrangler, deployEnv, r2Bucket, account
     ok(`R2 bucket "${r2Bucket}" is ready`);
   } else if (isR2NotEnabledError(combined)) {
     throw new DeployAbortError(formatR2ActivationGuide(accountId));
+  } else if (isR2AuthError(combined)) {
+    warn(
+      `API token lacks R2 Admin permission; skipping R2 bucket auto-creation for "${r2Bucket}" and proceeding to Worker deploy.`,
+    );
   } else {
     throw new DeployAbortError(`Failed to create R2 bucket "${r2Bucket}":\n${combined.trim()}`);
   }

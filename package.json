@@ -34,6 +34,7 @@
     "dev": "pnpm build:web && wrangler dev",
     "deploy": "node scripts/deploy.mjs",
     "deploy:raw": "pnpm build && wrangler deploy",
+    "deploy:site": "wrangler deploy --config site/wrangler.jsonc",
     "typecheck": "pnpm -r typecheck",
     "test:deploy": "node --test scripts/deploy.test.mjs",
     "test:scripts": "node --test scripts/deploy.test.mjs scripts/check-arch.test.mjs",

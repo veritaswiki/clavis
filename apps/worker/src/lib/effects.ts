@@ -1,7 +1,13 @@
-import type { IdentityDTO, RealtimeEvent } from '@clavis/shared';
+import {
+  redactObject,
+  runSaga,
+  type IdentityDTO,
+  type RealtimeEvent,
+  type WorkflowStep,
+} from '@clavis/shared';
 import type { Env } from '../env';
 import { getAccountStub, getIdentityStub, getRealtimeStub } from './account';
-import { DOError, doDelete, doPost } from './do';
+import { createDoLockGuard, DOError, doDelete, doPost, withDoLock } from './do';
 import { ApiError } from './http';
 
 /**
@@ -17,13 +23,17 @@ export async function recordAudit(
     actor?: string;
     detail: Record<string, unknown>;
     ip?: string | null;
+    traceId?: string;
   },
 ): Promise<void> {
   try {
+    const sanitizedDetail = redactObject(
+      input.traceId ? { ...input.detail, traceId: input.traceId } : input.detail,
+    );
     await doPost(getAccountStub(env), '/audit', {
       event: input.event,
       actor: input.actor ?? 'owner',
-      detail: input.detail,
+      detail: sanitizedDetail,
       ...(input.ip !== undefined ? { ip: input.ip } : {}),
     });
   } catch {
@@ -65,16 +75,24 @@ export interface ProvisionIdentityAttempt {
   aliasLocalPart: string;
 }
 
+interface ProvisionSagaContext {
+  created: IdentityDTO | null;
+}
+
 /**
- * Canonical 3-attempt identity provisioning saga shared by `/api/v1/identities`
- * and SimpleLogin/Addy.io alias compatibility:
- *   AccountDO POST /identities -> IdentityDO POST /init (with compensating DELETE on failure)
- *   -> optional audit + RealtimeDO broadcast.
+ * Canonical 3-attempt identity provisioning Saga (#20, #28) shared by
+ * `/api/v1/identities` and SimpleLogin/Addy.io alias compatibility:
+ *   1. AccountDO POST /identities (compensate: AccountDO DELETE /identities/:id)
+ *   2. IdentityDO POST /init (enforcing AccountDO -> IdentityDO lock order)
+ *   3. RealtimeDO broadcast (best-effort)
  */
 export async function provisionIdentity(
   env: Env,
   input: {
-    buildAttempt: (attempt: number, lastConflict: 'alias_taken' | 'identity_exists' | null) => ProvisionIdentityAttempt;
+    buildAttempt: (
+      attempt: number,
+      lastConflict: 'alias_taken' | 'identity_exists' | null,
+    ) => ProvisionIdentityAttempt;
     retryOnIdentityExists?: boolean;
     audit?: { actor: string; ip: string | null; detail?: Record<string, unknown> };
   },
@@ -82,37 +100,76 @@ export async function provisionIdentity(
   let lastConflict: 'alias_taken' | 'identity_exists' | null = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const payload = input.buildAttempt(attempt, lastConflict);
-    try {
-      const created = await doPost<IdentityDTO>(getAccountStub(env), '/identities', {
-        ...payload,
-        ...(input.audit ? { audit: input.audit } : {}),
-      });
-      try {
-        await doPost(getIdentityStub(env, created.id), '/init', { identity: created });
-      } catch (error) {
-        await doDelete(getAccountStub(env), `/identities/${encodeURIComponent(created.id)}`).catch(
-          () => undefined,
-        );
-        throw error;
-      }
-      await broadcastRealtime(env, { type: 'identity.updated', identity: created });
-      return created;
-    } catch (error) {
-      if (error instanceof DOError && error.status === 409 && error.code === 'alias_taken') {
-        lastConflict = 'alias_taken';
-        continue;
-      }
-      if (
-        input.retryOnIdentityExists &&
-        error instanceof DOError &&
-        error.status === 409 &&
-        error.code === 'identity_exists'
-      ) {
-        lastConflict = 'identity_exists';
-        continue;
-      }
-      throw error;
+    const lockGuard = createDoLockGuard();
+
+    const steps: readonly WorkflowStep<ProvisionSagaContext, any>[] = [
+      {
+        name: 'create_account_identity',
+        execute: async (ctx) => {
+          const created = await withDoLock(lockGuard, 'AccountDO', () =>
+            doPost<IdentityDTO>(getAccountStub(env), '/identities', {
+              ...payload,
+              ...(input.audit ? { audit: input.audit } : {}),
+            }),
+          );
+          ctx.created = created;
+          return created;
+        },
+        compensate: async (_ctx, created: IdentityDTO) => {
+          await doDelete(
+            getAccountStub(env),
+            `/identities/${encodeURIComponent(created.id)}`,
+          ).catch(() => undefined);
+        },
+      },
+      {
+        name: 'init_identity_do',
+        execute: async (ctx) => {
+          const created = ctx.created!;
+          await withDoLock(lockGuard, 'IdentityDO', () =>
+            doPost(getIdentityStub(env, created.id), '/init', { identity: created }),
+          );
+          return { initialized: true };
+        },
+      },
+      {
+        name: 'broadcast_realtime',
+        execute: async (ctx) => {
+          const created = ctx.created!;
+          await withDoLock(lockGuard, 'RealtimeDO', () =>
+            broadcastRealtime(env, { type: 'identity.updated', identity: created }),
+          );
+          return { broadcast: true };
+        },
+      },
+    ];
+
+    const sagaResult = await runSaga<ProvisionSagaContext>(
+      `provision-identity:${payload.id}:attempt-${attempt}`,
+      steps,
+      { created: null },
+      { compensationRetries: 2 },
+    );
+
+    if (sagaResult.ok && sagaResult.state.context.created) {
+      return sagaResult.state.context.created;
     }
+
+    const error = sagaResult.cause;
+    if (error instanceof DOError && error.status === 409 && error.code === 'alias_taken') {
+      lastConflict = 'alias_taken';
+      continue;
+    }
+    if (
+      input.retryOnIdentityExists &&
+      error instanceof DOError &&
+      error.status === 409 &&
+      error.code === 'identity_exists'
+    ) {
+      lastConflict = 'identity_exists';
+      continue;
+    }
+    throw error ?? new ApiError(500, 'provision_failed', 'Identity provisioning failed');
   }
   throw new ApiError(503, 'alias_generation_failed', 'Could not allocate a unique alias; try again');
 }

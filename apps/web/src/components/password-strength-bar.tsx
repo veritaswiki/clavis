@@ -49,7 +49,7 @@ export function PasswordStrengthBar({
           </div>
         ))}
       </div>
-      <div className="flex items-center justify-between gap-2 text-[11px]">
+      <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
         <span className="text-fg-subtle">
           {t('password.entropy', {
             label: strengthLabels[info.score] ?? info.label,

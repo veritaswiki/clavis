@@ -241,6 +241,17 @@ describe('SHA-512 tamper-evident audit hash chain & security contracts', () => {
 
     const empty = await verifyAuditHashChain([]);
     expect(empty).toEqual({
+      ok: false,
+      checkedCount: 0,
+      headSeq: 0,
+      headHash: AUDIT_CHAIN_GENESIS_HASH,
+      genesisVerified: false,
+      brokenAtSeq: null,
+      reason: 'empty_chain',
+    });
+
+    const emptyAllowed = await verifyAuditHashChain([], { allowEmpty: true });
+    expect(emptyAllowed).toEqual({
       ok: true,
       checkedCount: 0,
       headSeq: 0,

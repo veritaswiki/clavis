@@ -8,6 +8,7 @@ import type { AuthInjectionMode, ServiceCredentialDTO } from './types';
  */
 
 export interface GatewayServicePreset {
+  slug?: string;
   name: string;
   group: string;
   domains: readonly string[];
@@ -79,6 +80,7 @@ type KeyCaptureTuple = readonly [
 const KEY_CAPTURE_SPECS: readonly KeyCaptureTuple[] = [
   ['OpenAI', ['api.openai.com'], 'OPENAI_API_KEY', 'bearer', /\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{24,}\b/g, 98],
   ['Anthropic', ['api.anthropic.com'], 'ANTHROPIC_API_KEY', 'header', /\bsk-ant-(?:api\d{2}|admin\d{2})-[A-Za-z0-9_-]{24,}\b/g, 98, 'x-api-key'],
+  ['Google Gemini', ['generativelanguage.googleapis.com'], 'GEMINI_API_KEY', 'header', /\bAIza[0-9A-Za-z_-]{35}\b/g, 97, 'x-goog-api-key'],
   ['GitHub', ['api.github.com'], 'GITHUB_TOKEN', 'bearer', /\b(?:ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{36,})\b/g, 97],
   ['Cloudflare', ['api.cloudflare.com'], 'CLOUDFLARE_API_TOKEN', 'bearer', /\bcf_(?:pat|api)_[A-Za-z0-9_-]{24,}\b/g, 95],
   ['Tailscale', ['api.tailscale.com'], 'TAILSCALE_API_KEY', 'bearer', /\btskey-(?:api|auth|client)-[A-Za-z0-9_-]{20,}\b/g, 96],
@@ -91,17 +93,18 @@ const KEY_CAPTURE_SPECS: readonly KeyCaptureTuple[] = [
 
 const GATEWAY_CONSOLE_META: readonly Pick<
   GatewayServicePreset,
-  'group' | 'methods' | 'probeUrl' | 'featured'
+  'slug' | 'group' | 'methods' | 'probeUrl' | 'featured'
 >[] = [
-  { group: 'llm', methods: ['GET', 'POST'], probeUrl: 'https://api.openai.com/v1/models', featured: true },
-  { group: 'llm', methods: ['GET', 'POST'], probeUrl: 'https://api.anthropic.com/v1/models', featured: true },
-  { group: 'code', methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], probeUrl: 'https://api.github.com/user', featured: true },
-  { group: 'infra', methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], probeUrl: 'https://api.cloudflare.com/client/v4/user/tokens/verify', featured: true },
-  { group: 'infra', methods: ['GET', 'POST', 'PUT', 'DELETE'], probeUrl: 'https://api.tailscale.com/api/v2/tailnet/-/devices', featured: true },
-  { group: 'work', methods: ['POST'], probeUrl: 'https://api.linear.app/graphql', featured: true },
-  { group: 'payments', methods: ['GET', 'POST', 'DELETE'], probeUrl: 'https://api.stripe.com/v1/account' },
-  { group: 'work', methods: ['GET', 'POST'], probeUrl: 'https://slack.com/api/auth.test' },
-  { group: 'mail', methods: ['GET', 'POST'], probeUrl: 'https://api.resend.com/domains' },
+  { slug: 'openai', group: 'llm', methods: ['GET', 'POST'], probeUrl: 'https://api.openai.com/v1/models', featured: true },
+  { slug: 'anthropic', group: 'llm', methods: ['GET', 'POST'], probeUrl: 'https://api.anthropic.com/v1/models', featured: true },
+  { slug: 'google-gemini', group: 'llm', methods: ['GET', 'POST'], probeUrl: 'https://generativelanguage.googleapis.com/v1beta/models', featured: true },
+  { slug: 'github', group: 'code', methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], probeUrl: 'https://api.github.com/user', featured: true },
+  { slug: 'cloudflare', group: 'infra', methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], probeUrl: 'https://api.cloudflare.com/client/v4/user/tokens/verify', featured: true },
+  { slug: 'tailscale', group: 'infra', methods: ['GET', 'POST', 'PUT', 'DELETE'], probeUrl: 'https://api.tailscale.com/api/v2/tailnet/-/devices', featured: true },
+  { slug: 'linear', group: 'work', methods: ['POST'], probeUrl: 'https://api.linear.app/graphql', featured: true },
+  { slug: 'stripe', group: 'payments', methods: ['GET', 'POST', 'DELETE'], probeUrl: 'https://api.stripe.com/v1/account' },
+  { slug: 'slack', group: 'work', methods: ['GET', 'POST'], probeUrl: 'https://slack.com/api/auth.test' },
+  { slug: 'resend', group: 'mail', methods: ['GET', 'POST'], probeUrl: 'https://api.resend.com/domains' },
 ];
 
 export const GATEWAY_SERVICE_PRESETS: readonly GatewayServicePreset[] = /*#__PURE__*/ KEY_CAPTURE_SPECS.map(

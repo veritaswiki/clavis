@@ -40,6 +40,28 @@ export function Badge({
 }
 
 /**
+ * Compact keyboard shortcut hint badge for information scent.
+ */
+export function Kbd({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <kbd
+      className={cn(
+        'inline-flex h-5 min-w-5 items-center justify-center rounded border border-edge bg-surface-sunken px-1.5 font-mono text-[10px] font-medium leading-none text-fg-subtle',
+        className,
+      )}
+    >
+      {children}
+    </kbd>
+  );
+}
+
+/**
  * Apple-style sliding segmented control with GPU-composited pill indicator.
  * Interruptible mid-flight and respects prefers-reduced-motion automatically.
  */
@@ -104,7 +126,7 @@ export function SegmentedControl<T extends string>({
           }}
         />
       ) : null}
-      {options.map((opt) => {
+      {options.map((opt, index) => {
         const active = opt.value === value;
         return (
           <button
@@ -112,11 +134,31 @@ export function SegmentedControl<T extends string>({
             ref={registerItem(opt.value)}
             type="button"
             role={itemRole}
+            tabIndex={active ? 0 : -1}
             aria-selected={role === 'tablist' ? active : undefined}
             aria-checked={role === 'radiogroup' ? active : undefined}
             onClick={() => onChange(opt.value)}
+            onKeyDown={(event) => {
+              let nextIdx = -1;
+              if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+                nextIdx = (index + 1) % options.length;
+              } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+                nextIdx = (index - 1 + options.length) % options.length;
+              } else if (event.key === 'Home') {
+                nextIdx = 0;
+              } else if (event.key === 'End') {
+                nextIdx = options.length - 1;
+              }
+              if (nextIdx >= 0) {
+                event.preventDefault();
+                const target = options[nextIdx];
+                if (target) onChange(target.value);
+                const buttons = containerRef.current?.querySelectorAll<HTMLButtonElement>('button[role]');
+                buttons?.[nextIdx]?.focus();
+              }
+            }}
             className={cn(
-              'relative z-10 inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition-colors duration-150 ease-[var(--ease-apple)] active:scale-[0.985]',
+              'relative z-10 inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition-colors duration-150 ease-[var(--ease-apple)] active:scale-[0.985]',
               fullWidth && 'flex-1 sm:flex-initial',
               padClass,
               active ? 'text-fg-primary' : 'text-fg-muted hover:text-fg-primary',
@@ -154,7 +196,7 @@ export function ProgressBar({
 }) {
   const clamped = Math.max(0, Math.min(100, percent));
   const fillClass = {
-    brass: 'bg-gradient-to-r from-brass-500 to-brass-300',
+    brass: 'bg-brass-300',
     green: 'bg-mint-400',
     amber: 'bg-amber-400',
     red: 'bg-coral-400',
@@ -201,15 +243,15 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        'animate-panel-swap flex flex-col items-center justify-center rounded-2xl border border-dashed border-edge bg-surface-subtle px-6 py-14 text-center',
+        'animate-panel-swap flex flex-col items-center justify-center rounded-xl border border-dashed border-edge bg-surface-subtle px-6 py-12 text-center',
         className,
       )}
     >
-      <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-brass-300/25 bg-brass-300/[0.08] text-brass-300 shadow-[0_0_24px_-10px_var(--color-brass-300)]">
+      <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl border border-edge bg-surface-panel text-brass-300">
         {icon ?? <KeyIcon className="h-5 w-5" />}
       </div>
-      <h3 className="font-display text-xl tracking-tight text-fg-primary">{title}</h3>
-      <p className="mt-2 max-w-sm text-sm leading-relaxed text-fg-muted">{description}</p>
+      <h3 className="font-display text-xl tracking-tight text-fg-primary text-balance">{title}</h3>
+      <p className="mt-2 max-w-sm text-sm leading-relaxed text-fg-muted text-pretty">{description}</p>
       {action ? <div className="mt-6">{action}</div> : null}
     </div>
   );
@@ -249,7 +291,7 @@ export function SkeletonRow({ className }: { className?: string }) {
     <div
       aria-hidden="true"
       className={cn(
-        'surface-card flex items-center gap-3.5 rounded-2xl border p-4',
+        'surface-card flex items-center gap-3.5 rounded-xl border p-4',
         className,
       )}
     >
@@ -273,7 +315,7 @@ export function SkeletonCard({
   return (
     <div
       aria-hidden="true"
-      className={cn('surface-card rounded-2xl border p-5', className)}
+      className={cn('surface-card rounded-xl border p-5', className)}
     >
       <div className="flex items-center gap-3">
         <Skeleton className="h-10 w-10 shrink-0 rounded-xl" />

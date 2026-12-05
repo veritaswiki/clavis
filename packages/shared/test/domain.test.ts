@@ -1,15 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildCloudflareTokenTemplateUrl,
   buildDeployCommand,
-  composeSubdomainHostname,
   isWorkersDevHost,
   normalizeCustomDomain,
   normalizeMailDomain,
   parseCustomDomain,
   parseMailDomain,
   suggestMailDomainFromAppDomain,
-  suggestSubdomainPrefixForZone,
 } from '../src/domain';
 
 describe('custom app domain validation & canonicalization', () => {
@@ -147,49 +144,5 @@ describe('custom app domain validation & canonicalization', () => {
     ).toBe('pnpm run deploy -- --domain clavis.example.com --mail-domain example.com');
     // Invalid inputs are safely omitted rather than producing shell-injectable commands.
     expect(buildDeployCommand({ customDomain: 'bad; rm -rf /' })).toBe('pnpm run deploy');
-  });
-
-  it('composes subdomain hostnames cleanly and generates Cloudflare token template URLs', () => {
-    const sub = composeSubdomainHostname('clavis', 'cardo.wiki');
-    expect(sub.ok).toBe(true);
-    if (sub.ok) expect(sub.value.hostname).toBe('clavis.cardo.wiki');
-
-    const nested = composeSubdomainHostname('  Vault.EU ', 'Example.COM');
-    expect(nested.ok).toBe(true);
-    if (nested.ok) expect(nested.value.hostname).toBe('vault.eu.example.com');
-
-    const apexEmpty = composeSubdomainHostname('', 'cardo.wiki');
-    expect(apexEmpty.ok).toBe(true);
-    if (apexEmpty.ok) expect(apexEmpty.value.hostname).toBe('cardo.wiki');
-
-    const apexAt = composeSubdomainHostname('@', 'cardo.wiki');
-    expect(apexAt.ok).toBe(true);
-    if (apexAt.ok) expect(apexAt.value.hostname).toBe('cardo.wiki');
-
-    const fullEcho = composeSubdomainHostname('clavis.cardo.wiki', 'cardo.wiki');
-    expect(fullEcho.ok).toBe(true);
-    if (fullEcho.ok) expect(fullEcho.value.hostname).toBe('clavis.cardo.wiki');
-
-    expect(composeSubdomainHostname('bad_label', 'cardo.wiki').ok).toBe(false);
-    expect(composeSubdomainHostname('*.evil', 'cardo.wiki').ok).toBe(false);
-
-    expect(suggestSubdomainPrefixForZone('cardo.wiki')).toBe('clavis');
-    expect(suggestSubdomainPrefixForZone('clavis.wiki')).toBe('app');
-    expect(suggestSubdomainPrefixForZone('CLAVIS.example.com.')).toBe('app');
-
-    const url = new URL(buildCloudflareTokenTemplateUrl());
-    expect(url.origin).toBe('https://dash.cloudflare.com');
-    expect(url.pathname).toBe('/');
-    expect(url.searchParams.get('to')).toBe('/:account/api-tokens');
-    const keys = JSON.parse(url.searchParams.get('permissionGroupKeys') ?? '[]') as Array<{
-      key: string;
-      type: string;
-    }>;
-    // Canonical Cloudflare permission group IDs (Account API Token template)
-    expect(keys.some((k) => k.key === 'c8fed203ed3043cba015a93ad1616f1f' && k.type === 'read')).toBe(true); // Zone Read
-    expect(keys.some((k) => k.key === '3030687196b94b638145a3953da2b699' && k.type === 'edit')).toBe(true); // Zone Settings Write
-    expect(keys.some((k) => k.key === 'e086da7e2179491d91ee5f35b3ca210a' && k.type === 'edit')).toBe(true); // Workers Scripts Write
-    expect(keys.some((k) => k.key === '79b3ec0d10ce4148a8f8bdc0cc5f97f2' && k.type === 'edit')).toBe(true); // Email Routing Rules Write
-    expect(keys.some((k) => k.key === '5df633d6b41c42bcaf5b4a62b9d14b64' && k.type === 'edit')).toBe(true); // Email Sending Write
   });
 });

@@ -14,7 +14,7 @@ import { useRouter } from '../lib/router';
 import { useSession } from '../lib/session';
 import { useToast } from '../lib/toast';
 import { useOptimisticToggle } from '../lib/use-optimistic-toggle';
-import { MailIcon, PlusIcon, ShieldIcon, SparkIcon, VaultIcon } from '../components/icons';
+import { KeyIcon, PlusIcon } from '../components/icons';
 import { IdentityCard } from '../components/identity-card';
 import { MxPendingBanner } from '../components/mx-pending-banner';
 import {
@@ -24,6 +24,7 @@ import {
 } from '../components/dashboard-modals';
 import { ConfirmModal } from '../components/modal';
 import {
+  AnimatedNumber,
   Button,
   Card,
   EmptyState,
@@ -31,7 +32,6 @@ import {
   SearchInput,
   SegmentedControl,
   SkeletonCard,
-  Stat,
 } from '../components/ui';
 
 type StatusFilter = 'all' | 'active' | 'paused' | 'revoked';
@@ -287,42 +287,67 @@ export function DashboardPage() {
 
       <MxPendingBanner />
 
-      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat
-          label={t('dash.statAliases')}
-          value={identities.length}
-          hint={t('dash.statActiveHint', { count: stats.active })}
-          icon={<ShieldIcon className="h-4 w-4" />}
-        />
-        <Stat
-          label={t('dash.statMessages')}
-          value={stats.messages}
-          hint={t('dash.statMessagesHint')}
-          icon={<MailIcon className="h-4 w-4" />}
-        />
-        <Stat
-          label={t('dash.statVault')}
-          value={stats.vault}
-          hint={t('dash.statVaultHint')}
-          icon={<VaultIcon className="h-4 w-4" />}
-        />
-        <Stat
-          label={t('dash.statDomain')}
-          value={
+      <section
+        aria-label={t('dash.eyebrow')}
+        className="mb-6 grid grid-cols-2 overflow-hidden rounded-xl border border-edge bg-surface-panel lg:grid-cols-4"
+      >
+        <div className="border-b border-r border-edge-subtle px-4 py-3.5 lg:border-b-0">
+          <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-fg-subtle">
+            {t('dash.statAliases')}
+          </div>
+          <div className="mt-1.5 font-display text-2xl leading-none tracking-tight text-fg-primary tabular-nums sm:text-[1.75rem]">
+            <AnimatedNumber value={identities.length} />
+          </div>
+          <div className="mt-1.5 text-xs text-fg-subtle tabular-nums">
+            {t('dash.statActiveHint', { count: stats.active })}
+          </div>
+        </div>
+        <div className="border-b border-edge-subtle px-4 py-3.5 lg:border-b-0 lg:border-r">
+          <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-fg-subtle">
+            {t('dash.statMessages')}
+          </div>
+          <div className="mt-1.5 font-display text-2xl leading-none tracking-tight text-fg-primary tabular-nums sm:text-[1.75rem]">
+            <AnimatedNumber value={stats.messages} />
+          </div>
+          <div className="mt-1.5 text-xs text-fg-subtle">{t('dash.statMessagesHint')}</div>
+        </div>
+        <div className="border-r border-edge-subtle px-4 py-3.5">
+          <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-fg-subtle">
+            {t('dash.statVault')}
+          </div>
+          <div className="mt-1.5 font-display text-2xl leading-none tracking-tight text-fg-primary tabular-nums sm:text-[1.75rem]">
+            <AnimatedNumber value={stats.vault} />
+          </div>
+          <div className="mt-1.5 text-xs text-fg-subtle">{t('dash.statVaultHint')}</div>
+        </div>
+        <div className="min-w-0 px-4 py-3.5">
+          <div className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-fg-subtle">
+            {t('dash.statDomain')}
+          </div>
+          <div
+            className="mt-1.5 truncate font-mono text-sm leading-7 text-brass-200 sm:text-base"
+            title={session?.setup.domain ?? undefined}
+          >
+            {session?.setup.domain ?? t('common.notSet')}
+          </div>
+          <div className="mt-1.5 flex items-center gap-1.5 text-xs text-fg-subtle">
             <span
-              className="block truncate font-mono text-sm leading-7 text-brass-200 sm:text-lg"
-              title={session?.setup.domain ?? undefined}
-            >
-              {session?.setup.domain ?? t('common.notSet')}
+              aria-hidden="true"
+              className={
+                session?.setup.domainMxOk
+                  ? 'h-1.5 w-1.5 shrink-0 rounded-full bg-mint-400'
+                  : 'h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300'
+              }
+            />
+            <span className="truncate">
+              {session?.setup.domainMxOk ? t('dash.statMxOk') : t('dash.statMxPending')}
             </span>
-          }
-          hint={session?.setup.domainMxOk ? t('dash.statMxOk') : t('dash.statMxPending')}
-          icon={<SparkIcon className="h-4 w-4" />}
-        />
-      </div>
+          </div>
+        </div>
+      </section>
 
       {identities.length > 0 ? (
-        <Card className="mb-6 flex flex-col gap-3 p-2.5 sm:flex-row sm:items-center">
+        <Card className="mb-6 flex flex-col gap-2.5 p-2 sm:flex-row sm:items-center">
           <SearchInput
             inputRef={searchInputRef}
             value={query}
@@ -351,7 +376,7 @@ export function DashboardPage() {
         </div>
       ) : filtered.length === 0 ? (
         <EmptyState
-          icon={<SparkIcon className="h-5 w-5" />}
+          icon={<KeyIcon className="h-5 w-5" />}
           title={identities.length === 0 ? t('dash.emptyFirstTitle') : t('dash.emptyMatchTitle')}
           description={
             identities.length === 0 ? t('dash.emptyFirstDesc') : t('dash.emptyMatchDesc')
@@ -392,21 +417,25 @@ export function DashboardPage() {
         </div>
       )}
 
-      {/* Show onboarding explanation only before the user has created aliases */}
+      {/* Show 3-step onboarding checklist only before the user has created aliases */}
       {!loading && identities.length === 0 ? (
-        <div className="mt-8 grid gap-3 md:grid-cols-3">
+        <ol className="mt-6 grid divide-y divide-edge-subtle overflow-hidden rounded-xl border border-edge bg-surface-panel md:grid-cols-3 md:divide-x md:divide-y-0">
           {[
-            { icon: ShieldIcon, title: t('dash.pillar1Title'), text: t('dash.pillar1Text') },
-            { icon: MailIcon, title: t('dash.pillar2Title'), text: t('dash.pillar2Text') },
-            { icon: VaultIcon, title: t('dash.pillar3Title'), text: t('dash.pillar3Text') },
+            { step: '01', title: t('dash.pillar1Title'), text: t('dash.pillar1Text') },
+            { step: '02', title: t('dash.pillar2Title'), text: t('dash.pillar2Text') },
+            { step: '03', title: t('dash.pillar3Title'), text: t('dash.pillar3Text') },
           ].map((item) => (
-            <div key={item.title} className="rounded-xl border border-edge-subtle bg-surface-subtle p-4">
-              <item.icon className="h-4 w-4 text-brass-300" />
-              <div className="mt-2 text-sm text-fg-secondary">{item.title}</div>
-              <p className="mt-1 text-xs leading-relaxed text-fg-subtle">{item.text}</p>
-            </div>
+            <li key={item.step} className="p-4">
+              <div className="flex items-baseline gap-2">
+                <span className="font-mono text-[11px] font-semibold text-brass-300 tabular-nums">
+                  {item.step}
+                </span>
+                <span className="text-sm font-medium text-fg-primary">{item.title}</span>
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-fg-subtle">{item.text}</p>
+            </li>
           ))}
-        </div>
+        </ol>
       ) : null}
 
       <CreateAliasModal

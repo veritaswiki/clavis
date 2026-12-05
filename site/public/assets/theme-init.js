@@ -11,7 +11,6 @@
   const resolved = saved === 'light' || saved === 'dark' ? saved : 'dark';
   const root = document.documentElement;
   root.dataset.theme = resolved;
-  root.style.colorScheme = resolved;
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
     meta.setAttribute('content', resolved === 'light' ? '#f7f6f2' : '#07080b');

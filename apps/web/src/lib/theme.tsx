@@ -10,25 +10,29 @@ import {
 } from 'react';
 import { prefersReducedMotion } from '@clavis/shared/browser';
 
-export type ThemeMode = 'dark' | 'light';
+export type ThemeMode = 'dark' | 'light' | 'gemini-neon';
 export type ThemePreference = 'system' | ThemeMode;
 
 interface ThemeValue {
   theme: ThemeMode;
   preference: ThemePreference;
+  setPreference: (next: ThemePreference) => void;
   cycleTheme: () => void;
 }
 
 export const THEME_STORAGE_KEY = 'clavis:theme';
 const THEME_COLOR_DARK = '#07080b';
 const THEME_COLOR_LIGHT = '#f7f6f2';
+const THEME_COLOR_NEON = '#04060e';
 const ThemeContext = createContext<ThemeValue | null>(null);
 
 export function resolveThemeMode(
   preference: ThemePreference,
   systemPrefersLight: boolean,
 ): ThemeMode {
-  if (preference === 'light' || preference === 'dark') return preference;
+  if (preference === 'light' || preference === 'dark' || preference === 'gemini-neon') {
+    return preference;
+  }
   return systemPrefersLight ? 'light' : 'dark';
 }
 
@@ -36,7 +40,7 @@ function readPreference(): ThemePreference {
   if (typeof window === 'undefined') return 'system';
   try {
     const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (stored === 'light' || stored === 'dark') return stored;
+    if (stored === 'light' || stored === 'dark' || stored === 'gemini-neon') return stored;
   } catch {
     // ignore storage errors
   }
@@ -50,17 +54,22 @@ function readSystemLight(): boolean {
 }
 
 /**
- * Applies the resolved `'light' | 'dark'` theme attribute to `<html>` so `styles.css`
- * only needs a single `:root[data-theme='light']` source of truth (ADR-005).
+ * Applies the resolved `'light' | 'dark' | 'gemini-neon'` theme attribute to `<html>`
+ * so `styles.css` keeps a single `[data-theme]` source of truth (ADR-005).
  */
 export function applyResolvedThemeToDom(theme: ThemeMode): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   root.dataset.theme = theme;
-  root.style.colorScheme = theme;
+  root.style.colorScheme = theme === 'light' ? 'light' : 'dark';
   const metaTheme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.content = theme === 'light' ? THEME_COLOR_LIGHT : THEME_COLOR_DARK;
+    metaTheme.content =
+      theme === 'light'
+        ? THEME_COLOR_LIGHT
+        : theme === 'gemini-neon'
+          ? THEME_COLOR_NEON
+          : THEME_COLOR_DARK;
   }
 }
 
@@ -113,15 +122,25 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     }
   }, [preference, theme, triggerThemeCrossfade]);
 
+  const setPreference = useCallback((next: ThemePreference) => {
+    setPreferenceState(next);
+  }, []);
+
   const cycleTheme = useCallback(() => {
     setPreferenceState((prev) =>
-      prev === 'system' ? 'light' : prev === 'light' ? 'dark' : 'system',
+      prev === 'system'
+        ? 'light'
+        : prev === 'light'
+          ? 'dark'
+          : prev === 'dark'
+            ? 'gemini-neon'
+            : 'system',
     );
   }, []);
 
   const value = useMemo(
-    () => ({ theme, preference, cycleTheme }),
-    [theme, preference, cycleTheme],
+    () => ({ theme, preference, setPreference, cycleTheme }),
+    [theme, preference, setPreference, cycleTheme],
   );
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

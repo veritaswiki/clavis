@@ -2,11 +2,15 @@ import {
   utf8,
   type AuditCheckpointPayloadDTO,
   type HybridAuditPublicKeyDTO,
+  type HybridSigAlgorithm,
 } from '@clavis/shared';
 import {
-  generateHybridAuditSigningKeypair,
+  CNSA2_SIG_ALGORITHM,
+  generateCnsa2SigningKeypair,
   PQ_HYBRID_SIG_ALGORITHM,
+  signCnsa2Payload,
   signHybridAuditPayload,
+  verifyCnsa2Payload,
   verifyHybridAuditPayload,
   type HybridAuditPrivateKey,
   type HybridAuditSigningKeypair,
@@ -20,6 +24,11 @@ const AUDIT_PQ_PRIV_META_KEY = 'audit_pq_signing_key_v1';
 const AUDIT_PQ_PUB_META_KEY = 'audit_pq_signing_pub_v1';
 const AUDIT_PQ_MANAGED_WRAP_META_KEY = 'audit_pq_signing_wrap_key_v1';
 const AUDIT_PQ_WRAP_DOMAIN_SEP = 'clavis:audit-pq-signing:v1';
+
+const SUPPORTED_SIG_ALGORITHMS = new Set<HybridSigAlgorithm>([
+  CNSA2_SIG_ALGORITHM,
+  PQ_HYBRID_SIG_ALGORITHM,
+]);
 
 const inFlightByStore = new WeakMap<AccountStore, Promise<HybridAuditSigningKeypair>>();
 
@@ -39,6 +48,10 @@ function auditSigningPrivateAad(keyId: string): Uint8Array<ArrayBuffer> {
   return utf8(`clavis:audit-pq-signing-priv:v1:${keyId}`);
 }
 
+function isSupportedSigAlgorithm(value: unknown): value is HybridSigAlgorithm {
+  return typeof value === 'string' && SUPPORTED_SIG_ALGORITHMS.has(value as HybridSigAlgorithm);
+}
+
 function parsePublicKey(raw: string | null): HybridAuditPublicKeyDTO | null {
   if (!raw) return null;
   try {
@@ -46,7 +59,7 @@ function parsePublicKey(raw: string | null): HybridAuditPublicKeyDTO | null {
     if (
       typeof parsed.keyId === 'string' &&
       parsed.keyId.length > 0 &&
-      parsed.algorithm === PQ_HYBRID_SIG_ALGORITHM &&
+      isSupportedSigAlgorithm(parsed.algorithm) &&
       typeof parsed.ecdsaSpkiB64u === 'string' &&
       typeof parsed.mlDsaPubB64u === 'string' &&
       typeof parsed.createdAt === 'string'
@@ -84,13 +97,13 @@ async function loadExistingSigningKeypair(
   if (
     !privateKey ||
     privateKey.keyId !== publicKey.keyId ||
-    privateKey.algorithm !== PQ_HYBRID_SIG_ALGORITHM
+    privateKey.algorithm !== publicKey.algorithm
   ) {
     throw new Error('Decrypted audit PQ signing private key does not match public key metadata');
   }
   return {
     keyId: publicKey.keyId,
-    algorithm: PQ_HYBRID_SIG_ALGORITHM,
+    algorithm: publicKey.algorithm,
     publicKey,
     privateKey,
   };
@@ -106,7 +119,8 @@ async function resolveOrGenerateSigningKeypair(
     return loadExistingSigningKeypair(store, wrap, storedPub, storedPriv);
   }
 
-  const generated = await generateHybridAuditSigningKeypair();
+  // Provision NSA CNSA Suite 2.0 (ECDSA-P384 + ML-DSA-87) by default for all fresh instances.
+  const generated = await generateCnsa2SigningKeypair();
   const wrappedPriv = await wrap.wrapCombined(
     utf8(JSON.stringify(generated.privateKey)),
     auditSigningPrivateAad(generated.keyId),
@@ -134,8 +148,10 @@ async function resolveOrGenerateSigningKeypair(
 }
 
 /**
- * Load or auto-provision the persistent AccountDO `ECDSA-P256+ML-DSA-65`
- * hybrid audit checkpoint signing keypair (private key encrypted at rest).
+ * Load or auto-provision the persistent AccountDO NSA CNSA Suite 2.0
+ * (`ECDSA-P384+ML-DSA-87`) hybrid audit checkpoint signing keypair (private key
+ * encrypted at rest), while remaining backward-compatible with persisted v1
+ * (`ECDSA-P256+ML-DSA-65`) keys.
  */
 export async function ensureHybridAuditSigningKeypair(
   store: AccountStore,
@@ -188,14 +204,20 @@ export async function signAuditCheckpointResponse(
     return internalError(400, 'invalid_checkpoint', 'Audit checkpoint payload is invalid');
   }
   const keypair = await ensureHybridAuditSigningKeypair(store);
-  const signature = await signHybridAuditPayload(body, keypair.privateKey);
-  const selfVerified = await verifyHybridAuditPayload(body, signature, keypair.publicKey);
+  const isCnsa2 = keypair.algorithm === CNSA2_SIG_ALGORITHM;
+  const signature = isCnsa2
+    ? await signCnsa2Payload(body, keypair.privateKey)
+    : await signHybridAuditPayload(body, keypair.privateKey);
+  const selfVerified = isCnsa2
+    ? await verifyCnsa2Payload(body, signature, keypair.publicKey)
+    : await verifyHybridAuditPayload(body, signature, keypair.publicKey);
   if (!selfVerified) {
     return internalError(500, 'signature_self_check_failed', 'Hybrid audit signature self-check failed');
   }
   return internalJson({
     signature,
     publicKey: keypair.publicKey,
+    algorithm: keypair.algorithm,
     verified: true,
   });
 }

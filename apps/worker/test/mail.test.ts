@@ -1,5 +1,7 @@
+import { createExecutionContext } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { env } from './helpers';
+import worker from '../src';
+import { env, TEST_ORIGIN } from './helpers';
 import {
   buildEmail,
   createIdentity,
@@ -77,7 +79,7 @@ describe('inbound mail processing', () => {
     expect(detail.textBody).toContain('482913');
 
     const rawKey = `mail/${identity.id}/${message.id}.eml`;
-    const raw = await env.MAIL_BUCKET.get(rawKey);
+    const raw = await env.MAIL_BUCKET!.get(rawKey);
     expect(raw).not.toBeNull();
     const rawText = await raw!.text();
     expect(rawText).toContain('482913');
@@ -183,7 +185,7 @@ describe('inbound mail processing', () => {
     );
     expect(list.items).toHaveLength(1);
     expect(list.items[0].readAt).toBeNull();
-    const r2Objects = await env.MAIL_BUCKET.list({ prefix: `mail/${identity.id}/` });
+    const r2Objects = await env.MAIL_BUCKET!.list({ prefix: `mail/${identity.id}/` });
     expect(r2Objects.objects).toHaveLength(1);
 
     const read = await api(`/api/v1/mail/${list.items[0].id}/read?identityId=${identity.id}`, {
@@ -360,7 +362,7 @@ describe('inbound mail processing', () => {
     expect((await readJson<{ archivedAt: string | null }>(unarchRes)).archivedAt).toBeNull();
 
     // Verify 3 R2 objects exist (.eml, .html, .images.html) before delete
-    const beforeR2 = await env.MAIL_BUCKET.list({ prefix: `mail/${identity.id}/${id}` });
+    const beforeR2 = await env.MAIL_BUCKET!.list({ prefix: `mail/${identity.id}/${id}` });
     expect(beforeR2.objects.length).toBe(3);
 
     // Permanent delete removes metadata, R2 objects, and decrements identity messageCount
@@ -372,7 +374,7 @@ describe('inbound mail processing', () => {
     const delBody = await readJson<{ ok: boolean; r2ObjectsDeleted: number; messageCount: number }>(delRes);
     expect(delBody).toMatchObject({ ok: true, r2ObjectsDeleted: 3, messageCount: 0 });
 
-    const afterR2 = await env.MAIL_BUCKET.list({ prefix: `mail/${identity.id}/${id}` });
+    const afterR2 = await env.MAIL_BUCKET!.list({ prefix: `mail/${identity.id}/${id}` });
     expect(afterR2.objects).toHaveLength(0);
 
     const identAfter = await readJson<{ messageCount: number; lastReceivedAt: string | null }>(
@@ -515,7 +517,62 @@ describe('inbound mail processing', () => {
       await api(`/api/v1/mail?identityId=${identity.id}&view=all`, { cookie }),
     );
     expect(remaining.items).toHaveLength(0);
-    const r2After = await env.MAIL_BUCKET.list({ prefix: `mail/${identity.id}/` });
+    const r2After = await env.MAIL_BUCKET!.list({ prefix: `mail/${identity.id}/` });
     expect(r2After.objects).toHaveLength(0);
+  });
+
+  it('degrades gracefully when MAIL_BUCKET is not bound (no R2)', async () => {
+    const { cookie } = await seedOwner();
+    const identity = await createIdentity(cookie);
+    const envWithoutR2 = { ...env, MAIL_BUCKET: undefined };
+
+    const message = buildEmail({
+      to: identity.alias,
+      from: 'noreply@github.com',
+      fromName: 'GitHub',
+      subject: 'Your verification code is 739104',
+      html: '<p>Your code is <b>739104</b>.</p>',
+      messageId: '<no-r2-1@github.com>',
+    });
+
+    // Inbound delivery and duplicate delivery must both succeed without R2
+    await worker.email(message, envWithoutR2, createExecutionContext());
+    await worker.email(message, envWithoutR2, createExecutionContext());
+
+    const fetchNoR2 = (path: string, method = 'GET') =>
+      worker.fetch(
+        new Request(`${TEST_ORIGIN}${path}`, {
+          method,
+          headers: { origin: TEST_ORIGIN, cookie },
+        }),
+        envWithoutR2,
+        createExecutionContext(),
+      );
+
+    const listRes = await fetchNoR2(`/api/v1/mail?identityId=${identity.id}`);
+    expect(listRes.status).toBe(200);
+    const list = await readJson<{
+      items: Array<{ id: string; otp: { code: string; confidence: number } | null; hasHtml: boolean }>;
+    }>(listRes);
+    expect(list.items).toHaveLength(1);
+    expect(list.items[0].otp?.code).toBe('739104');
+    expect(list.items[0].hasHtml).toBe(false);
+
+    const id = list.items[0].id;
+    const bodyRes = await fetchNoR2(`/api/v1/mail/${id}/body?identityId=${identity.id}`);
+    expect(bodyRes.status).toBe(200);
+    const body = await readJson<{ html: string | null; text: string }>(bodyRes);
+    expect(body.html).toBeNull();
+    expect(body.text).toContain('739104');
+
+    const rawRes = await fetchNoR2(`/api/v1/mail/${id}/raw?identityId=${identity.id}`);
+    expect(rawRes.status).toBe(503);
+    const rawErr = await readJson<{ error: { code: string } }>(rawRes);
+    expect(rawErr.error.code).toBe('r2_not_configured');
+
+    const delRes = await fetchNoR2(`/api/v1/mail/${id}?identityId=${identity.id}`, 'DELETE');
+    expect(delRes.status).toBe(200);
+    const delBody = await readJson<{ ok: boolean; r2ObjectsDeleted: number; messageCount: number }>(delRes);
+    expect(delBody).toMatchObject({ ok: true, r2ObjectsDeleted: 0, messageCount: 0 });
   });
 });

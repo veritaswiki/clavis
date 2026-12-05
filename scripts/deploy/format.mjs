@@ -48,7 +48,7 @@ export function formatHandoverFailureRecovery({
 export function formatGitHubStepSummary({
   dryRun = false,
   workerName = 'clavis',
-  r2Bucket = 'clavis-mail',
+  r2Bucket = null,
   customDomain = null,
   workersDevUrl = null,
   mailDomain = null,
@@ -79,7 +79,9 @@ export function formatGitHubStepSummary({
     lines.push(`| \`workers.dev\` URL | [${workersDevUrl}](${workersDevUrl}) |`);
   }
   lines.push(`| Mail Domain | ${mailDomain ? `\`${mailDomain}\`` : '_(configure in `/setup`)_'} |`);
-  lines.push(`| R2 Mail Bucket | \`${r2Bucket}\` |`);
+  lines.push(
+    `| R2 Mail Bucket | ${r2Bucket ? `\`${r2Bucket}\`` : '_(disabled — optional, pass `--r2-bucket <name>` to enable)_'} |`,
+  );
 
   if (!dryRun) {
     const secretParts = [];

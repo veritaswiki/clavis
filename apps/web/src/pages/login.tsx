@@ -97,21 +97,20 @@ export function LoginPage() {
 
   return (
     <StandaloneLayout showFooterBrand>
-      <div className="surface-modal animate-rise w-full max-w-5xl overflow-hidden rounded-3xl border backdrop-blur-sm lg:grid lg:grid-cols-[1.05fr_0.95fr]">
-        <div className="relative hidden flex-col justify-between overflow-hidden border-r border-edge-subtle p-9 lg:flex">
-          <div className="absolute -left-24 -top-24 h-72 w-72 rounded-full bg-brass-300/[0.07] blur-3xl" />
+      <div className="surface-card animate-rise w-full max-w-5xl overflow-hidden rounded-xl border lg:grid lg:grid-cols-[1.05fr_0.95fr]">
+        <div className="relative hidden flex-col justify-between overflow-hidden border-r border-edge-subtle bg-surface-sunken/40 p-9 lg:flex">
           <div>
             <Wordmark />
-            <h1 className="mt-14 max-w-sm font-display text-4xl leading-[1.1] text-fg-primary">
+            <h1 className="mt-14 max-w-sm font-display text-4xl leading-[1.1] tracking-[-0.022em] text-fg-primary text-balance">
               {t('login.heroTitle')}
             </h1>
-            <p className="mt-4 max-w-sm text-sm leading-relaxed text-fg-muted">
+            <p className="mt-4 max-w-sm text-sm leading-relaxed text-fg-muted text-pretty">
               {t('login.heroDesc')}
             </p>
           </div>
 
           <div className="relative mt-10 space-y-3">
-            <div className="rounded-2xl border border-edge bg-surface-sunken p-4">
+            <div className="rounded-xl border border-edge bg-surface-sunken p-4">
               <div className="flex items-center gap-2 text-xs text-fg-secondary">
                 <KeyIcon className="h-4 w-4 text-brass-300" />
                 {t('login.previewTitle')}
@@ -126,7 +125,7 @@ export function LoginPage() {
                 {t('login.previewBound')}
               </div>
             </div>
-            <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.2em] text-fg-subtle">
+            <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-fg-subtle">
               <LockIcon className="h-3 w-3" />
               {t('login.previewFooter')}
             </div>
@@ -194,8 +193,10 @@ export function LoginPage() {
                 <Field label={t('login.emailLabel')} htmlFor="login-email">
                   <Input
                     id="login-email"
+                    name="email"
                     type="email"
                     autoComplete="username"
+                    spellCheck={false}
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
                     placeholder="you@example.com"

@@ -1,0 +1,442 @@
+import { useCallback, useEffect, useState } from 'react';
+
+export type LocalEntityType = 'vault' | 'mail' | 'gateway' | 'identity';
+export type LocalMutationOp = 'create' | 'update' | 'delete' | 'toggle';
+
+export interface CachedRecord<T = unknown> {
+  key: string;
+  value: T;
+  revision: number;
+  updatedAt: number;
+}
+
+export interface QueuedMutation<TPayload = unknown> {
+  id: string;
+  entityType: LocalEntityType;
+  entityId: string;
+  operation: LocalMutationOp;
+  payload: TPayload;
+  baseRevision: number;
+  createdAt: number;
+  attempts: number;
+  lastError?: string;
+}
+
+export interface EnqueueMutationInput<TPayload = unknown> {
+  id?: string;
+  entityType: LocalEntityType;
+  entityId: string;
+  operation: LocalMutationOp;
+  payload: TPayload;
+  baseRevision?: number;
+}
+
+export interface ConflictCandidate {
+  revision?: number;
+  updatedAt?: string | number | null;
+}
+
+export interface ConflictResolution<T extends ConflictCandidate> {
+  winner: 'local' | 'remote';
+  value: T;
+  conflicted: boolean;
+}
+
+export type ConflictStrategy = 'revision-lww' | 'remote-wins' | 'local-wins';
+
+function toEpochMs(value: string | number | null | undefined): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.length > 0) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
+/**
+ * Deterministic conflict resolution between local optimistic state and remote
+ * server state: compares monotonic `revision` first, breaking ties with LWW
+ * (`updatedAt` timestamp).
+ */
+export function resolveConflict<T extends ConflictCandidate>(
+  local: T,
+  remote: T,
+  strategy: ConflictStrategy = 'revision-lww',
+): ConflictResolution<T> {
+  const localRev = typeof local.revision === 'number' ? local.revision : 0;
+  const remoteRev = typeof remote.revision === 'number' ? remote.revision : 0;
+  const localTs = toEpochMs(local.updatedAt);
+  const remoteTs = toEpochMs(remote.updatedAt);
+  const conflicted = localRev !== remoteRev || localTs !== remoteTs;
+
+  if (strategy === 'remote-wins') {
+    return { winner: 'remote', value: remote, conflicted };
+  }
+  if (strategy === 'local-wins') {
+    return { winner: 'local', value: local, conflicted };
+  }
+
+  if (localRev !== remoteRev) {
+    return localRev > remoteRev
+      ? { winner: 'local', value: local, conflicted }
+      : { winner: 'remote', value: remote, conflicted };
+  }
+  if (localTs !== remoteTs) {
+    return localTs > remoteTs
+      ? { winner: 'local', value: local, conflicted }
+      : { winner: 'remote', value: remote, conflicted };
+  }
+  return { winner: 'remote', value: remote, conflicted: false };
+}
+
+export interface LocalStoreBackend {
+  cacheGet<T>(key: string): Promise<CachedRecord<T> | null>;
+  cachePut<T>(record: CachedRecord<T>): Promise<void>;
+  cacheDelete(key: string): Promise<void>;
+  cacheClear(): Promise<void>;
+  mutationPut(mutation: QueuedMutation): Promise<void>;
+  mutationList(): Promise<QueuedMutation[]>;
+  mutationDelete(id: string): Promise<void>;
+  mutationClear(): Promise<void>;
+}
+
+/**
+ * In-memory backend used automatically in SSR, restricted browsing contexts,
+ * and deterministic unit tests where `indexedDB` is absent.
+ */
+export function createMemoryBackend(): LocalStoreBackend {
+  const cache = new Map<string, CachedRecord>();
+  const mutations = new Map<string, QueuedMutation>();
+  return {
+    async cacheGet<T>(key: string) {
+      return (cache.get(key) as CachedRecord<T> | undefined) ?? null;
+    },
+    async cachePut<T>(record: CachedRecord<T>) {
+      cache.set(record.key, record);
+    },
+    async cacheDelete(key: string) {
+      cache.delete(key);
+    },
+    async cacheClear() {
+      cache.clear();
+    },
+    async mutationPut(mutation: QueuedMutation) {
+      mutations.set(mutation.id, mutation);
+    },
+    async mutationList() {
+      return [...mutations.values()].sort((a, b) => a.createdAt - b.createdAt);
+    },
+    async mutationDelete(id: string) {
+      mutations.delete(id);
+    },
+    async mutationClear() {
+      mutations.clear();
+    },
+  };
+}
+
+function createIndexedDbBackend(dbName: string): LocalStoreBackend {
+  const CACHE_STORE = 'cache';
+  const MUTATIONS_STORE = 'mutations';
+  let dbPromise: Promise<IDBDatabase> | null = null;
+
+  const openDb = (): Promise<IDBDatabase> => {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(dbName, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(CACHE_STORE)) {
+          db.createObjectStore(CACHE_STORE, { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains(MUTATIONS_STORE)) {
+          db.createObjectStore(MUTATIONS_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error ?? new Error('Failed to open IndexedDB'));
+    });
+    return dbPromise;
+  };
+
+  const runTx = async <T>(
+    storeName: string,
+    mode: IDBTransactionMode,
+    fn: (store: IDBObjectStore) => IDBRequest<T>,
+  ): Promise<T> => {
+    const db = await openDb();
+    return new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(storeName, mode);
+      const req = fn(tx.objectStore(storeName));
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error ?? new Error('IndexedDB transaction failed'));
+    });
+  };
+
+  return {
+    async cacheGet<T>(key: string) {
+      const result = await runTx<CachedRecord<T> | undefined>(CACHE_STORE, 'readonly', (s) =>
+        s.get(key),
+      );
+      return result ?? null;
+    },
+    async cachePut<T>(record: CachedRecord<T>) {
+      await runTx(CACHE_STORE, 'readwrite', (s) => s.put(record));
+    },
+    async cacheDelete(key: string) {
+      await runTx(CACHE_STORE, 'readwrite', (s) => s.delete(key));
+    },
+    async cacheClear() {
+      await runTx(CACHE_STORE, 'readwrite', (s) => s.clear());
+    },
+    async mutationPut(mutation: QueuedMutation) {
+      await runTx(MUTATIONS_STORE, 'readwrite', (s) => s.put(mutation));
+    },
+    async mutationList() {
+      const all = await runTx<QueuedMutation[]>(MUTATIONS_STORE, 'readonly', (s) => s.getAll());
+      return all.sort((a, b) => a.createdAt - b.createdAt);
+    },
+    async mutationDelete(id: string) {
+      await runTx(MUTATIONS_STORE, 'readwrite', (s) => s.delete(id));
+    },
+    async mutationClear() {
+      await runTx(MUTATIONS_STORE, 'readwrite', (s) => s.clear());
+    },
+  };
+}
+
+export interface ReplayMutationResult {
+  status: 'ok' | 'conflict' | 'retryable-error' | 'fatal-error';
+  remoteRevision?: number;
+  error?: string;
+}
+
+export interface ReplayQueueSummary {
+  replayed: number;
+  conflicts: number;
+  failed: number;
+  remaining: number;
+}
+
+export interface LocalStore {
+  cacheGet: <T>(key: string) => Promise<CachedRecord<T> | null>;
+  cachePut: <T>(key: string, value: T, revision?: number) => Promise<CachedRecord<T>>;
+  cacheDelete: (key: string) => Promise<void>;
+  cacheClear: () => Promise<void>;
+  enqueueMutation: <TPayload>(input: EnqueueMutationInput<TPayload>) => Promise<QueuedMutation<TPayload>>;
+  listQueuedMutations: () => Promise<QueuedMutation[]>;
+  getQueueCount: () => Promise<number>;
+  removeMutation: (id: string) => Promise<void>;
+  clearQueue: () => Promise<void>;
+  replayQueue: (
+    executor: (mutation: QueuedMutation) => Promise<ReplayMutationResult | void>,
+    options?: { maxAttempts?: number },
+  ) => Promise<ReplayQueueSummary>;
+  subscribe: (listener: () => void) => () => void;
+}
+
+function makeMutationId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `mut_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Creates a local-first cache + offline mutation queue backed by IndexedDB
+ * (with automatic in-memory fallback when IndexedDB is unavailable).
+ */
+export function createLocalStore(options?: {
+  dbName?: string;
+  backend?: LocalStoreBackend;
+}): LocalStore {
+  const backend: LocalStoreBackend =
+    options?.backend ??
+    (typeof indexedDB !== 'undefined'
+      ? createIndexedDbBackend(options?.dbName ?? 'clavis-local-v1')
+      : createMemoryBackend());
+
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch {
+        // Keep subscribers isolated.
+      }
+    }
+  };
+
+  return {
+    cacheGet: (key) => backend.cacheGet(key),
+    async cachePut<T>(key: string, value: T, revision = 0): Promise<CachedRecord<T>> {
+      const existing = await backend.cacheGet<T>(key);
+      const next: CachedRecord<T> = {
+        key,
+        value,
+        revision: Math.max(revision, existing?.revision ?? 0),
+        updatedAt: Date.now(),
+      };
+      await backend.cachePut(next);
+      return next;
+    },
+    cacheDelete: (key) => backend.cacheDelete(key),
+    cacheClear: () => backend.cacheClear(),
+
+    async enqueueMutation<TPayload>(
+      input: EnqueueMutationInput<TPayload>,
+    ): Promise<QueuedMutation<TPayload>> {
+      const mutation: QueuedMutation<TPayload> = {
+        id: input.id ?? makeMutationId(),
+        entityType: input.entityType,
+        entityId: input.entityId,
+        operation: input.operation,
+        payload: input.payload,
+        baseRevision: input.baseRevision ?? 0,
+        createdAt: Date.now(),
+        attempts: 0,
+      };
+      await backend.mutationPut(mutation);
+      notify();
+      return mutation;
+    },
+
+    listQueuedMutations: () => backend.mutationList(),
+
+    async getQueueCount(): Promise<number> {
+      const items = await backend.mutationList();
+      return items.length;
+    },
+
+    async removeMutation(id: string): Promise<void> {
+      await backend.mutationDelete(id);
+      notify();
+    },
+
+    async clearQueue(): Promise<void> {
+      await backend.mutationClear();
+      notify();
+    },
+
+    async replayQueue(executor, opts): Promise<ReplayQueueSummary> {
+      const maxAttempts = opts?.maxAttempts ?? 5;
+      const queued = await backend.mutationList();
+      let replayed = 0;
+      let conflicts = 0;
+      let failed = 0;
+
+      for (const item of queued) {
+        try {
+          const outcome = (await executor(item)) ?? { status: 'ok' as const };
+          if (outcome.status === 'ok') {
+            await backend.mutationDelete(item.id);
+            replayed += 1;
+          } else if (outcome.status === 'conflict') {
+            const resolution = resolveConflict(
+              { revision: item.baseRevision, updatedAt: item.createdAt },
+              { revision: outcome.remoteRevision ?? item.baseRevision + 1, updatedAt: Date.now() },
+              'revision-lww',
+            );
+            conflicts += 1;
+            if (resolution.winner === 'remote') {
+              await backend.mutationDelete(item.id);
+            } else {
+              await backend.mutationPut({
+                ...item,
+                attempts: item.attempts + 1,
+                lastError: outcome.error ?? 'Revision conflict',
+              });
+            }
+          } else if (outcome.status === 'fatal-error' || item.attempts + 1 >= maxAttempts) {
+            await backend.mutationDelete(item.id);
+            failed += 1;
+          } else {
+            await backend.mutationPut({
+              ...item,
+              attempts: item.attempts + 1,
+              lastError: outcome.error ?? 'Retryable replay error',
+            });
+            failed += 1;
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (item.attempts + 1 >= maxAttempts) {
+            await backend.mutationDelete(item.id);
+          } else {
+            await backend.mutationPut({
+              ...item,
+              attempts: item.attempts + 1,
+              lastError: message,
+            });
+          }
+          failed += 1;
+        }
+      }
+
+      const remaining = (await backend.mutationList()).length;
+      notify();
+      return { replayed, conflicts, failed, remaining };
+    },
+
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+export const localStore: LocalStore = createLocalStore();
+
+export function readNavigatorOnline(): boolean {
+  if (typeof navigator === 'undefined' || typeof navigator.onLine !== 'boolean') return true;
+  return navigator.onLine;
+}
+
+/**
+ * Tracks browser online/offline connectivity reactively with SSR-safe defaults.
+ */
+export function useOnlineStatus(): boolean {
+  const [online, setOnline] = useState<boolean>(readNavigatorOnline);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onOnline = () => setOnline(true);
+    const onOffline = () => setOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  return online;
+}
+
+/**
+ * Subscribes to the shared local-first offline mutation queue count & online state.
+ */
+export function useLocalQueueStatus(store: LocalStore = localStore) {
+  const online = useOnlineStatus();
+  const [pendingCount, setPendingCount] = useState(0);
+
+  const refresh = useCallback(async () => {
+    try {
+      const count = await store.getQueueCount();
+      setPendingCount(count);
+    } catch {
+      // Ignore storage errors in restricted contexts.
+    }
+  }, [store]);
+
+  useEffect(() => {
+    void refresh();
+    return store.subscribe(() => {
+      void refresh();
+    });
+  }, [refresh, store]);
+
+  return { online, pendingCount, refresh };
+}

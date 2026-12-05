@@ -27,16 +27,19 @@ export interface AuditLedgerChainStatusDTO {
   reason: string | null;
 }
 
+export type HybridKemAlgorithm = 'ECDH-P256+ML-KEM-768' | 'ECDH-P384+ML-KEM-1024';
+export type HybridSigAlgorithm = 'ECDSA-P256+ML-DSA-65' | 'ECDSA-P384+ML-DSA-87';
+
 export interface HybridAuditPublicKeyDTO {
   keyId: string;
-  algorithm: 'ECDSA-P256+ML-DSA-65';
+  algorithm: HybridSigAlgorithm;
   ecdsaSpkiB64u: string;
   mlDsaPubB64u: string;
   createdAt: string;
 }
 
 export interface HybridAuditSignatureDTO {
-  algorithm: 'ECDSA-P256+ML-DSA-65';
+  algorithm: HybridSigAlgorithm;
   keyId: string;
   ecdsaSigB64u: string;
   mlDsaSigB64u: string;
@@ -55,7 +58,7 @@ export interface AuditCheckpointPayloadDTO {
 export interface AuditVerificationDTO {
   verified: boolean;
   hashAlgorithm: 'SHA-512';
-  signatureAlgorithm: 'ECDSA-P256+ML-DSA-65';
+  signatureAlgorithm: HybridSigAlgorithm;
   accountLedger: AuditLedgerChainStatusDTO;
   gatewayLedger: AuditLedgerChainStatusDTO;
   checkpoint: AuditCheckpointPayloadDTO;
@@ -86,8 +89,8 @@ export interface SecurityPostureDTO {
     kekVersion: 'v2-hkdf-sha512' | 'v1';
     kekRotationReady: boolean;
     vapidEncrypted: boolean;
-    pqKemAlgorithm: 'ECDH-P256+ML-KEM-768';
-    pqSigAlgorithm: 'ECDSA-P256+ML-DSA-65';
+    pqKemAlgorithm: HybridKemAlgorithm;
+    pqSigAlgorithm: HybridSigAlgorithm;
   };
   auth: {
     hostCookiePrefix: boolean;

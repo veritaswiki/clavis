@@ -20,13 +20,13 @@ import {
   KeyIcon,
   LockIcon,
   MailIcon,
+  MonitorIcon,
   RefreshIcon,
   SettingsIcon,
   ShieldIcon,
-  SparkIcon,
   VaultIcon,
 } from '../components/icons';
-import { MxCheckCallout } from '../components/clavis-widgets';
+import { MxCheckCallout, ThemeSelector } from '../components/clavis-widgets';
 import { ActiveSessionsCard } from '../components/active-sessions-card';
 import { ChangePasswordCard } from '../components/change-password-card';
 import { CustomDomainCard } from '../components/custom-domain-card';
@@ -209,7 +209,7 @@ export function SettingsPage() {
               ) : null}
             </div>
             <p className="mt-1 text-xs leading-relaxed text-fg-subtle">{t('settings.domainDesc')}</p>
-            <form className="mt-4 flex flex-wrap items-center gap-2 sm:flex-nowrap" onSubmit={saveDomain}>
+            <form className="mt-4 flex flex-wrap items-center gap-2.5 sm:flex-nowrap" onSubmit={saveDomain}>
               <Input
                 value={domain}
                 onChange={(event) => setDomain(event.target.value)}
@@ -217,17 +217,23 @@ export function SettingsPage() {
                 aria-label={t('settings.domainAria')}
                 className="min-w-[180px] flex-1 font-mono sm:min-w-0"
               />
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2.5">
                 <Button
                   type="button"
                   variant="secondary"
+                  className="min-h-[44px] sm:min-h-0"
                   onClick={verify}
                   loading={verifying}
                   disabled={!cleanedDomain || savingDomain}
                 >
                   {t('settings.checkMx')}
                 </Button>
-                <Button type="submit" loading={savingDomain} disabled={!cleanedDomain}>
+                <Button
+                  type="submit"
+                  className="min-h-[44px] sm:min-h-0"
+                  loading={savingDomain}
+                  disabled={!cleanedDomain}
+                >
                   {t('common.save')}
                 </Button>
               </div>
@@ -344,7 +350,7 @@ export function SettingsPage() {
                           </span>
                           <span className="font-mono text-[10px] text-fg-subtle">{entry.event}</span>
                         </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-fg-subtle">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-fg-subtle tabular-nums">
                           <span>{formatDateTime(entry.createdAt, locale)}</span>
                           <span>· {entry.actor}</span>
                           {entry.ip ? <span>· {entry.ip}</span> : null}
@@ -360,35 +366,48 @@ export function SettingsPage() {
 
         <div className="space-y-4 xl:sticky xl:top-6 xl:self-start">
           <Card className="p-5">
-            <div className="text-[10px] uppercase tracking-[0.18em] text-fg-subtle">
+            <div className="flex items-center gap-2 text-xs font-medium text-fg-secondary">
+              <MonitorIcon className="h-3.5 w-3.5 text-brass-300" />
+              {t('theme.settingsTitle')}
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-fg-subtle">
+              {t('theme.settingsDesc')}
+            </p>
+            <div className="mt-3">
+              <ThemeSelector />
+            </div>
+          </Card>
+
+          <Card className="p-5">
+            <div className="text-xs font-medium text-fg-secondary">
               {t('settings.instanceHeading')}
             </div>
-            <div className="mt-3 space-y-2.5 text-xs">
+            <div className="mt-3 divide-y divide-edge-subtle text-xs">
               <KeyValueRow
                 label={t('settings.rowOwner')}
                 value={session?.owner?.email ?? '—'}
-                className="gap-3"
+                className="gap-3 py-2 first:pt-0 last:pb-0"
               />
               <KeyValueRow
                 label={t('settings.rowDomain')}
                 value={session?.setup.domain ?? '—'}
                 mono
                 valueClassName="text-fg-secondary"
-                className="gap-3"
+                className="gap-3 py-2 first:pt-0 last:pb-0"
               />
               <KeyValueRow
                 label={t('settings.rowVersion')}
                 value={CLAVIS_VERSION}
                 mono
                 valueClassName="text-fg-secondary"
-                className="gap-3"
+                className="gap-3 py-2 first:pt-0 last:pb-0"
               />
               <KeyValueRow
                 label={t('settings.rowWorker')}
                 value={window.location.host}
                 mono
                 valueClassName="text-fg-secondary"
-                className="gap-3"
+                className="gap-3 py-2 first:pt-0 last:pb-0"
               />
             </div>
           </Card>
@@ -398,7 +417,7 @@ export function SettingsPage() {
               <ShieldIcon className="h-4 w-4 text-brass-300" />
               {t('settings.securityModelTitle')}
             </div>
-            <div className="mt-3 space-y-3 text-[11px] leading-relaxed text-fg-subtle">
+            <div className="mt-3 space-y-2.5 text-xs leading-relaxed text-fg-subtle">
               <p>
                 <span className="text-fg-secondary">{t('settings.secVaultTitle')}</span>{' '}
                 {t('settings.secVaultBody')}
@@ -418,8 +437,8 @@ export function SettingsPage() {
             {t('settings.selfHostedBody')}
           </Callout>
 
-          <div className="flex items-center gap-2 px-1 text-[10px] text-fg-subtle">
-            <SparkIcon className="h-3.5 w-3.5" />
+          <div className="flex items-center gap-2 px-1 text-[11px] text-fg-subtle">
+            <ShieldIcon className="h-3.5 w-3.5 shrink-0" />
             {t('settings.licenseNote')}
           </div>
         </div>

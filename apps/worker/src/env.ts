@@ -1,3 +1,11 @@
+import type {
+  FeatureFlagEvaluator,
+  PriorityLane,
+  TrafficPlane,
+  WorkloadKind,
+} from '@clavis/shared';
+import type { makeDefaultClavisLayer } from '@clavis/shared/effect';
+
 /** Optional Cloudflare Secrets Store binding (`secrets_store_secrets` in wrangler.jsonc). */
 export interface SecretsStoreSecret {
   get(): Promise<string>;
@@ -9,7 +17,8 @@ export interface Env {
   REALTIME: DurableObjectNamespace;
   VAULT: DurableObjectNamespace;
   GATEWAY: DurableObjectNamespace;
-  MAIL_BUCKET: R2Bucket;
+  /** Optional R2 bucket for raw .eml archival, HTML mail bodies, and encrypted Bitwarden attachments. */
+  MAIL_BUCKET?: R2Bucket;
   SEND_EMAIL?: SendEmail;
   ASSETS?: Fetcher;
   GATEWAY_KEK?: string | SecretsStoreSecret;
@@ -24,6 +33,8 @@ export interface Env {
   CUSTOM_DOMAIN?: string;
   /** Optional deploy-time default mail routing domain (e.g. `example.com`). */
   MAIL_DOMAIN?: string;
+  /** Optional JSON or comma-separated feature flag overrides (e.g. `{"chaos_fault_injection":true}`). */
+  CLAVIS_FEATURE_FLAGS?: string;
   ENVIRONMENT?: string;
 }
 
@@ -35,8 +46,30 @@ export interface AuthContext {
   label: string | null;
 }
 
+export interface StructuredLogger {
+  debug(message: string, fields?: Record<string, unknown>): void;
+  info(message: string, fields?: Record<string, unknown>): void;
+  warn(message: string, fields?: Record<string, unknown>): void;
+  error(message: string, fields?: Record<string, unknown>): void;
+}
+
+export interface WorkerRequestContext {
+  readonly traceId: string;
+  readonly spanId: string;
+  readonly requestId: string;
+  readonly traceparent: string;
+  readonly plane: TrafficPlane;
+  readonly priority: PriorityLane;
+  readonly workload: WorkloadKind;
+  readonly startedAtMs: number;
+  readonly logger: StructuredLogger;
+  readonly flags: FeatureFlagEvaluator;
+  readonly effectLayer: ReturnType<typeof makeDefaultClavisLayer>;
+}
+
 export interface AppVariables {
   auth: AuthContext;
+  requestContext: WorkerRequestContext;
 }
 
 export type AppEnv = {

@@ -288,8 +288,10 @@ vault.delete('/:id', async (c) => {
       removedR2Keys?: string[];
     }>(getVaultStub(c.env), `/native/items/${encodeURIComponent(id)}?${qs.toString()}`),
   );
-  for (const r2Key of result.removedR2Keys ?? []) {
-    await c.env.MAIL_BUCKET.delete(r2Key).catch(() => undefined);
+  if (c.env.MAIL_BUCKET) {
+    for (const r2Key of result.removedR2Keys ?? []) {
+      await c.env.MAIL_BUCKET.delete(r2Key).catch(() => undefined);
+    }
   }
   await syncIdentityVaultCount(c.env, identity.id, result.count);
   await broadcastVaultChange(c.env, result.revision, id, result.bwSynced);

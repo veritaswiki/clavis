@@ -1,28 +1,38 @@
 import { Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import {
+  evaluateAllFeatureFlags,
+  FEATURE_FLAGS,
   HOST_SESSION_COOKIE,
+  isFeatureFlagKey,
+  parseFeatureFlagOverrides,
   SESSION_IDLE_TTL_SECONDS,
   SESSION_TTL_SECONDS,
   type AuditCheckpointPayloadDTO,
   type AuditLedgerChainStatusDTO,
   type AuditVerificationDTO,
+  type FeatureFlagOverride,
+  type FeatureFlagOverrides,
   type HybridAuditPublicKeyDTO,
   type HybridAuditSignatureDTO,
+  type HybridSigAlgorithm,
   type SecurityPostureCheckDTO,
   type SecurityPostureDTO,
   type VaultKeyDTO,
 } from '@clavis/shared';
 import { AUDIT_CHAIN_HASH_ALGORITHM } from '@clavis/shared/audit-chain';
 import {
-  PQ_HYBRID_KEM_ALGORITHM,
-  PQ_HYBRID_SIG_ALGORITHM,
+  CNSA2_KEM_ALGORITHM,
+  CNSA2_SIG_ALGORITHM,
+  CNSA2_SUITE_SPEC,
   verifyHybridAuditPayload,
 } from '@clavis/shared/pq';
 import type { AppEnv } from '../env';
 import { getAccountStub, getGatewayStub, getVaultStub } from '../lib/account';
-import { doJson, doPost } from '../lib/do';
-import { isHttpsRequest } from '../lib/http';
+import { requireAuthZ } from '../lib/authz-pdp';
+import { doJson, doPost, doPut } from '../lib/do';
+import { recordAudit } from '../lib/effects';
+import { apiError, isHttpsRequest, safeJsonObject } from '../lib/http';
 import { nowIso } from '../lib/ids';
 import { getKekPosture } from '../lib/kek-wrap';
 import { requireAuth, requireWeb } from '../middleware';
@@ -32,6 +42,7 @@ interface AccountSecuritySummary {
   accountChainedEntries: number;
   hybridSigningReady: boolean;
   signatureKeyId: string | null;
+  signatureAlgorithm?: HybridSigAlgorithm | null;
   vapidEncrypted: boolean;
   vaultKdf: string | null;
 }
@@ -42,7 +53,7 @@ interface GatewaySecuritySummary {
 }
 
 /**
- * Live Security Posture & Post-Quantum Signed SHA-512 Audit Verification routes.
+ * Live Security Posture, Feature Flags, & Post-Quantum Signed SHA-512 Audit Verification routes.
  */
 export const securityRoutes = new Hono<AppEnv>();
 export const auditVerifyRoutes = new Hono<AppEnv>();
@@ -65,6 +76,9 @@ securityRoutes.get('/posture', requireAuth, requireWeb, async (c) => {
 
   const vaultKdf = nativeVaultKey?.kdf?.name ?? accountSummary.vaultKdf ?? null;
   const hostCookiePrefix = https && Boolean(getCookie(c, HOST_SESSION_COOKIE));
+  const activeSigAlgorithm: HybridSigAlgorithm =
+    accountSummary.signatureAlgorithm ?? CNSA2_SIG_ALGORITHM;
+  const cnsa2Compliant = activeSigAlgorithm === CNSA2_SIG_ALGORITHM;
 
   const checks: SecurityPostureCheckDTO[] = [
     {
@@ -79,7 +93,7 @@ securityRoutes.get('/posture', requireAuth, requireWeb, async (c) => {
       category: 'pqc',
       status: 'pass',
       summaryKey: 'posture.pqc_hybrid_kem_ready',
-      detail: { algorithm: PQ_HYBRID_KEM_ALGORITHM },
+      detail: { algorithm: CNSA2_KEM_ALGORITHM, suite: CNSA2_SUITE_SPEC.suite },
     },
     {
       id: 'pqc-hybrid-audit-sig',
@@ -89,8 +103,25 @@ securityRoutes.get('/posture', requireAuth, requireWeb, async (c) => {
         ? 'posture.pqc_hybrid_audit_sig_ready'
         : 'posture.pqc_hybrid_audit_sig_pending',
       detail: {
-        algorithm: PQ_HYBRID_SIG_ALGORITHM,
+        algorithm: activeSigAlgorithm,
+        cnsa2Compliant,
         ...(accountSummary.signatureKeyId ? { keyId: accountSummary.signatureKeyId } : {}),
+      },
+    },
+    {
+      id: 'pqc-cnsa2-suite',
+      category: 'pqc',
+      status: cnsa2Compliant ? 'pass' : 'info',
+      summaryKey: cnsa2Compliant
+        ? 'posture.pqc_hybrid_audit_sig_ready'
+        : 'posture.pqc_hybrid_audit_sig_pending',
+      detail: {
+        suite: CNSA2_SUITE_SPEC.suite,
+        kem: CNSA2_KEM_ALGORITHM,
+        sig: activeSigAlgorithm,
+        symmetric: CNSA2_SUITE_SPEC.symmetricCipher,
+        hash: AUDIT_CHAIN_HASH_ALGORITHM,
+        compliant: cnsa2Compliant,
       },
     },
     {
@@ -160,7 +191,7 @@ securityRoutes.get('/posture', requireAuth, requireWeb, async (c) => {
     },
   ];
 
-  const posture: SecurityPostureDTO = {
+  const posture: SecurityPostureDTO & { cnsa2: typeof CNSA2_SUITE_SPEC & { compliant: boolean } } = {
     generatedAt: nowIso(),
     tls: {
       protocol: tlsProtocol,
@@ -175,8 +206,8 @@ securityRoutes.get('/posture', requireAuth, requireWeb, async (c) => {
       kekVersion: kekPosture.kekVersion,
       kekRotationReady: kekPosture.kekRotationReady,
       vapidEncrypted: accountSummary.vapidEncrypted,
-      pqKemAlgorithm: PQ_HYBRID_KEM_ALGORITHM,
-      pqSigAlgorithm: PQ_HYBRID_SIG_ALGORITHM,
+      pqKemAlgorithm: CNSA2_KEM_ALGORITHM,
+      pqSigAlgorithm: activeSigAlgorithm,
     },
     auth: {
       hostCookiePrefix,
@@ -195,10 +226,88 @@ securityRoutes.get('/posture', requireAuth, requireWeb, async (c) => {
       signatureKeyId: accountSummary.signatureKeyId,
     },
     checks,
+    cnsa2: {
+      ...CNSA2_SUITE_SPEC,
+      compliant: cnsa2Compliant,
+    },
   };
 
   return c.json(posture);
 });
+
+securityRoutes.get(
+  '/flags',
+  requireAuth,
+  requireWeb,
+  requireAuthZ('flags:read', 'flags'),
+  async (c) => {
+    const envOverrides = parseFeatureFlagOverrides(c.env.CLAVIS_FEATURE_FLAGS);
+    const stored = await doJson<{ overrides: FeatureFlagOverrides }>(
+      getAccountStub(c.env),
+      '/flags',
+    );
+    const merged: FeatureFlagOverrides = { ...envOverrides, ...stored.overrides };
+    const effective = evaluateAllFeatureFlags({ environment: c.env.ENVIRONMENT }, merged);
+    return c.json({
+      flags: effective,
+      definitions: FEATURE_FLAGS,
+      envOverrides,
+      overrides: stored.overrides,
+    });
+  },
+);
+
+securityRoutes.put(
+  '/flags',
+  requireAuth,
+  requireWeb,
+  requireAuthZ('flags:write', 'flags'),
+  async (c) => {
+    const body = await safeJsonObject(c);
+    const rawOverrides = body.overrides;
+    if (!rawOverrides || typeof rawOverrides !== 'object' || Array.isArray(rawOverrides)) {
+      return apiError(c, 400, 'invalid_flags', 'Request body must include an "overrides" object');
+    }
+
+    const sanitized: Record<string, boolean | FeatureFlagOverride | null> = {};
+    for (const [k, v] of Object.entries(rawOverrides as Record<string, unknown>)) {
+      if (!isFeatureFlagKey(k)) {
+        return apiError(c, 400, 'unknown_feature_flag', `Unknown feature flag: ${k}`);
+      }
+      if (v === null || typeof v === 'boolean') {
+        sanitized[k] = v;
+      } else if (v && typeof v === 'object' && !Array.isArray(v)) {
+        sanitized[k] = v as FeatureFlagOverride;
+      } else {
+        return apiError(c, 400, 'invalid_flag_value', `Invalid override value for flag: ${k}`);
+      }
+    }
+
+    const updated = await doPut<{ overrides: FeatureFlagOverrides; updatedAt: string }>(
+      getAccountStub(c.env),
+      '/flags',
+      { overrides: sanitized, replace: body.replace === true },
+    );
+
+    const envOverrides = parseFeatureFlagOverrides(c.env.CLAVIS_FEATURE_FLAGS);
+    const merged: FeatureFlagOverrides = { ...envOverrides, ...updated.overrides };
+    const effective = evaluateAllFeatureFlags({ environment: c.env.ENVIRONMENT }, merged);
+
+    await recordAudit(c.env, {
+      event: 'security.flags_updated',
+      actor: 'owner',
+      detail: { updatedKeys: Object.keys(sanitized), replace: body.replace === true },
+      ip: c.req.header('cf-connecting-ip') ?? null,
+      traceId: c.get('requestContext')?.traceId,
+    });
+
+    return c.json({
+      flags: effective,
+      overrides: updated.overrides,
+      updatedAt: updated.updatedAt,
+    });
+  },
+);
 
 auditVerifyRoutes.get('/verify', requireAuth, requireWeb, async (c) => {
   const [accountLedger, gatewayLedger] = await Promise.all([
@@ -219,6 +328,7 @@ auditVerifyRoutes.get('/verify', requireAuth, requireWeb, async (c) => {
   const signed = await doPost<{
     signature: HybridAuditSignatureDTO;
     publicKey: HybridAuditPublicKeyDTO;
+    algorithm?: HybridSigAlgorithm;
   }>(getAccountStub(c.env), '/audit/sign-checkpoint', checkpoint);
 
   const signatureValid = await verifyHybridAuditPayload(
@@ -230,7 +340,7 @@ auditVerifyRoutes.get('/verify', requireAuth, requireWeb, async (c) => {
   const response: AuditVerificationDTO = {
     verified: accountLedger.ok && gatewayLedger.ok && signatureValid,
     hashAlgorithm: AUDIT_CHAIN_HASH_ALGORITHM,
-    signatureAlgorithm: PQ_HYBRID_SIG_ALGORITHM,
+    signatureAlgorithm: signed.publicKey.algorithm,
     accountLedger,
     gatewayLedger,
     checkpoint,

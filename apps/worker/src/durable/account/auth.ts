@@ -19,6 +19,7 @@ import {
   signPasskeyDeleteProofWithSecret,
   verifyPasskeyDeleteProofWithSecret,
 } from '../../lib/owner-auth-proof';
+import { observeAccountAnomaly } from './anomaly-guard';
 import { recordAudit } from './audit-ledger';
 import {
   getMeta,
@@ -187,6 +188,14 @@ export async function loginOwner(
   if (!valid || !owner) {
     store.rateLimiter.recordFailure(`login:${ip}`, SESSION_LIMIT);
     await recordAudit(store, 'auth.login_failed', 'anonymous', { email: email ?? 'invalid' }, ip);
+    await observeAccountAnomaly(store, {
+      actorId: 'anonymous',
+      eventType: 'auth.login',
+      outcome: 'failure',
+      ip,
+      userAgent: sanitizeUserAgent(body.userAgent),
+      timestampMs: Date.now(),
+    });
     return internalError(401, 'invalid_credentials', 'Invalid email or passphrase');
   }
 
@@ -196,6 +205,7 @@ export async function loginOwner(
   const sessionId = crypto.randomUUID();
   const now = nowIso();
   const expiresAt = futureIso(SESSION_TTL_SECONDS);
+  const ua = sanitizeUserAgent(body.userAgent);
   store.db.exec(
     `INSERT INTO sessions (token_hash, id, scope, created_at, expires_at, last_used_at, ip, user_agent, reauthenticated_at)
      VALUES (?, ?, 'web', ?, ?, ?, ?, ?, ?)`,
@@ -205,10 +215,19 @@ export async function loginOwner(
     expiresAt,
     now,
     ip,
-    sanitizeUserAgent(body.userAgent),
+    ua,
     now,
   );
   await recordAudit(store, 'auth.login', 'owner', {}, ip);
+  await observeAccountAnomaly(store, {
+    actorId: owner.id,
+    eventType: 'auth.login',
+    outcome: 'success',
+    ip,
+    userAgent: ua,
+    tokenId: sessionId,
+    timestampMs: Date.now(),
+  });
   return internalJson({ token, expiresAt, email: owner.email, ownerId: owner.id });
 }
 

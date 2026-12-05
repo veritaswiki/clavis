@@ -105,36 +105,39 @@ async function processInbound(message: ForwardableEmailMessage, env: Env): Promi
 
   const keys = mailR2Keys(identity.id, id);
   const rawKey = keys.raw;
-  const htmlKey = html ? keys.html : null;
-  const imagesKey = html ? keys.imagesHtml : null;
+  const bucket = env.MAIL_BUCKET;
+  const htmlKey = bucket && html ? keys.html : null;
+  const imagesKey = bucket && html ? keys.imagesHtml : null;
   const receivedAt = nowIso();
 
-  if (html) {
-    const [blocked, withImages] = await Promise.all([
-      sanitizeEmailHtml(html, { allowRemoteImages: false }),
-      sanitizeEmailHtml(html, { allowRemoteImages: true }),
-    ]);
-    if (htmlKey) {
-      await env.MAIL_BUCKET.put(htmlKey, blocked, {
-        httpMetadata: { contentType: 'text/html; charset=utf-8' },
-      });
+  if (bucket) {
+    if (html) {
+      const [blocked, withImages] = await Promise.all([
+        sanitizeEmailHtml(html, { allowRemoteImages: false }),
+        sanitizeEmailHtml(html, { allowRemoteImages: true }),
+      ]);
+      if (htmlKey) {
+        await bucket.put(htmlKey, blocked, {
+          httpMetadata: { contentType: 'text/html; charset=utf-8' },
+        });
+      }
+      if (imagesKey) {
+        await bucket.put(imagesKey, withImages, {
+          httpMetadata: { contentType: 'text/html; charset=utf-8' },
+        });
+      }
     }
-    if (imagesKey) {
-      await env.MAIL_BUCKET.put(imagesKey, withImages, {
-        httpMetadata: { contentType: 'text/html; charset=utf-8' },
-      });
-    }
-  }
 
-  await env.MAIL_BUCKET.put(rawKey, raw, {
-    httpMetadata: { contentType: 'message/rfc822' },
-    customMetadata: {
-      from: fromAddress,
-      to: recipient,
-      trust,
-      receivedAt,
-    },
-  });
+    await bucket.put(rawKey, raw, {
+      httpMetadata: { contentType: 'message/rfc822' },
+      customMetadata: {
+        from: fromAddress,
+        to: recipient,
+        trust,
+        receivedAt,
+      },
+    });
+  }
 
   const record: InboundMailRecord = {
     id,
@@ -158,7 +161,7 @@ async function processInbound(message: ForwardableEmailMessage, env: Env): Promi
     imagesKey,
     size: raw.byteLength,
     snippet: makeSnippet(text, subject),
-    hasHtml: Boolean(html),
+    hasHtml: Boolean(bucket && html),
     textBody: text,
   };
 
@@ -170,8 +173,10 @@ async function processInbound(message: ForwardableEmailMessage, env: Env): Promi
   }>(identityStub, '/mail', { message: record });
   if (inserted.duplicate) {
     // Clean up freshly written R2 objects so duplicate deliveries never orphan storage.
-    const orphanKeys = [rawKey, ...(htmlKey ? [htmlKey] : []), ...(imagesKey ? [imagesKey] : [])];
-    await Promise.all(orphanKeys.map((k) => env.MAIL_BUCKET.delete(k).catch(() => undefined)));
+    if (bucket) {
+      const orphanKeys = [rawKey, ...(htmlKey ? [htmlKey] : []), ...(imagesKey ? [imagesKey] : [])];
+      await Promise.all(orphanKeys.map((k) => bucket.delete(k).catch(() => undefined)));
+    }
     return;
   }
 

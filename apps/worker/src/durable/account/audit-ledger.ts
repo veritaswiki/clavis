@@ -1,4 +1,4 @@
-import type { AuditLedgerChainStatusDTO } from '@clavis/shared';
+import { redactObject, type AuditLedgerChainStatusDTO } from '@clavis/shared';
 import { createKeyedAsyncQueue } from '@clavis/shared/async';
 import {
   AUDIT_CHAIN_GENESIS_HASH,
@@ -35,7 +35,7 @@ export async function recordAudit(
     const seq = (head?.seq ?? 0) + 1;
     const prevHash = head?.entry_hash ?? AUDIT_CHAIN_GENESIS_HASH;
     const id = crypto.randomUUID();
-    const detailJson = JSON.stringify(detail);
+    const detailJson = JSON.stringify(redactObject(detail));
     const createdAt = nowIso();
     const entryHash = await computeAuditEntryHash({
       seq,
@@ -100,7 +100,10 @@ export async function verifyAccountAuditLedger(
     entryHash: row.entry_hash ?? '',
   }));
 
-  const res = await verifyAuditHashChain(entries, { requireGenesis: true });
+  const res = await verifyAuditHashChain(entries, {
+    requireGenesis: true,
+    allowEmpty: chainedRows.length === 0,
+  });
   return {
     ledger: 'account',
     ok: res.ok,

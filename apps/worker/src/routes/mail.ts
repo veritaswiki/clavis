@@ -50,7 +50,7 @@ mail.get('/:id/body', async (c) => {
   await requireIdentity(c, identityId);
   const detail = await getMailDetail(c.env, identityId, c.req.param('id'));
   const images = c.req.query('images') === '1' || c.req.query('images') === 'true';
-  if (!detail.hasHtml) {
+  if (!detail.hasHtml || !c.env.MAIL_BUCKET) {
     return c.json({ html: null, text: detail.textBody, imagesBlocked: !images });
   }
   const key = images && detail.imagesKey ? detail.imagesKey : detail.htmlKey;
@@ -67,6 +67,13 @@ mail.get('/:id/body', async (c) => {
 mail.get('/:id/raw', async (c) => {
   const identityId = requireIdentityId(c);
   await requireIdentity(c, identityId);
+  if (!c.env.MAIL_BUCKET) {
+    throw new ApiError(
+      503,
+      'r2_not_configured',
+      'Raw email archival requires an R2 bucket (MAIL_BUCKET binding). Deploy with --r2-bucket or add r2_buckets to wrangler.jsonc.',
+    );
+  }
   const detail = await getMailDetail(c.env, identityId, c.req.param('id'));
   const object = await c.env.MAIL_BUCKET.get(detail.r2Key);
   if (!object) throw new ApiError(404, 'mail_raw_missing', 'The raw message is unavailable');
@@ -83,6 +90,13 @@ mail.get('/:id/raw', async (c) => {
 mail.get('/:id/attachments/:index', async (c) => {
   const identityId = requireIdentityId(c);
   await requireIdentity(c, identityId);
+  if (!c.env.MAIL_BUCKET) {
+    throw new ApiError(
+      503,
+      'r2_not_configured',
+      'Email attachment downloads require an R2 bucket (MAIL_BUCKET binding). Deploy with --r2-bucket or add r2_buckets to wrangler.jsonc.',
+    );
+  }
   const rawIndex = c.req.param('index');
   if (!/^\d+$/.test(rawIndex)) {
     throw new ApiError(400, 'invalid_attachment_index', 'Attachment index must be a non-negative integer');
@@ -133,7 +147,7 @@ mail.get('/:id', async (c) => {
   } = await getMailDetail(c.env, identityId, c.req.param('id'));
 
   let attachments: MailAttachmentDTO[] = detail.attachments ?? [];
-  if (!attachmentsIndexed && attachments.length === 0) {
+  if (!attachmentsIndexed && attachments.length === 0 && c.env.MAIL_BUCKET) {
     const object = await c.env.MAIL_BUCKET.get(r2Key);
     if (object) {
       const parsed = await parseAttachmentsFromRawEmail(await object.arrayBuffer());

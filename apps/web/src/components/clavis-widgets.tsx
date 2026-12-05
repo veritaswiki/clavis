@@ -1,7 +1,8 @@
 import type { MxCheck, TrustLevel } from '@clavis/shared/types';
 import { monogram, statusLabel, trustLabel } from '../lib/format';
 import { useI18n } from '../lib/i18n';
-import { useTheme } from '../lib/theme';
+import { useImpactFrame } from '../lib/interaction-craft';
+import { useTheme, type ThemePreference } from '../lib/theme';
 import { useCopyFeedback } from '../lib/use-copy-feedback';
 import {
   CheckIcon,
@@ -15,7 +16,7 @@ import {
   SunIcon,
 } from './icons';
 import { buttonClass, cn } from './ui/button';
-import { Badge, Callout, type BadgeTone } from './ui/feedback';
+import { Badge, Callout, SegmentedControl, type BadgeTone } from './ui/feedback';
 
 export function StatusPill({ status }: { status: string }) {
   const { locale } = useI18n();
@@ -99,6 +100,7 @@ export function CopyButton({
   const resolvedLabel = label ?? t('common.copy');
   const resolvedCopiedLabel = copiedLabel ?? t('common.copied');
   const { copied, copy } = useCopyFeedback(1600);
+  const impact = useImpactFrame(110);
 
   const surfaceClass =
     variant === 'secondary'
@@ -106,14 +108,15 @@ export function CopyButton({
       : variant === 'ghost'
         ? buttonClass('ghost', 'sm', className)
         : cn(
-            'inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-fg-muted transition-[background-color,color,transform] duration-150 ease-[var(--ease-snappy)] hover:bg-surface-hover hover:text-fg-primary active:scale-[0.96]',
+            'inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs text-fg-muted transition-[background-color,color,transform] duration-150 ease-[var(--ease-snappy)] hover:bg-surface-hover hover:text-fg-primary active:scale-[0.96]',
             className,
           );
 
   return (
     <button
       type="button"
-      className={cn(surfaceClass, copied && 'text-mint-300')}
+      {...impact.dataAttr}
+      className={cn(surfaceClass, copied && 'text-mint-300', impact.className)}
       onClick={(event) => {
         event.stopPropagation();
         const cleanSubject = toastLabel
@@ -126,7 +129,10 @@ export function CopyButton({
           toastMessage: sensitive
             ? t('common.clearsIn30s', { message: cleanSubject })
             : cleanSubject,
-          onCopied,
+          onCopied: () => {
+            impact.trigger();
+            onCopied?.();
+          },
         });
       }}
       aria-label={resolvedLabel}
@@ -151,8 +157,8 @@ export function CopyButton({
 }
 
 /**
- * Unified 3-state appearance control (System / Light / Dark) used identically
- * across desktop sidebar, mobile header, mobile drawer, and standalone auth pages.
+ * Unified 4-state appearance control (System / Light / Dark / Gemini Neon) used
+ * identically across desktop sidebar, mobile header, mobile drawer, and standalone pages.
  */
 export function ThemeControl({
   compact = false,
@@ -168,21 +174,30 @@ export function ThemeControl({
       ? t('theme.system')
       : preference === 'light'
         ? t('theme.light')
-        : t('theme.dark');
+        : preference === 'gemini-neon'
+          ? t('theme.geminiNeon')
+          : t('theme.dark');
   const nextLabel =
     preference === 'system'
       ? t('theme.light')
       : preference === 'light'
         ? t('theme.dark')
-        : t('theme.system');
-  const resolvedThemeLabel = theme === 'light' ? t('theme.light') : t('theme.dark');
+        : preference === 'dark'
+          ? t('theme.geminiNeon')
+          : t('theme.system');
+  const resolvedThemeLabel =
+    theme === 'light'
+      ? t('theme.light')
+      : theme === 'gemini-neon'
+        ? t('theme.geminiNeon')
+        : t('theme.dark');
 
   return (
     <button
       type="button"
       onClick={cycleTheme}
       className={cn(
-        'interactive-lift inline-flex items-center gap-1.5 rounded-lg border border-edge bg-surface-subtle text-xs font-medium text-fg-secondary hover:border-edge-strong hover:text-fg-primary',
+        'interactive-lift inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-edge bg-surface-subtle text-xs font-medium text-fg-secondary hover:border-edge-strong hover:text-fg-primary',
         compact ? 'h-8 px-2' : 'h-8 px-2.5 text-[11px]',
         className,
       )}
@@ -214,6 +229,14 @@ export function ThemeControl({
               : '-rotate-45 scale-75 opacity-0',
           )}
         />
+        <SparkIcon
+          className={cn(
+            'absolute inset-0 h-3.5 w-3.5 text-brass-300 transition-[opacity,transform] duration-200 ease-[var(--ease-spring)]',
+            preference === 'gemini-neon'
+              ? 'rotate-0 scale-100 opacity-100'
+              : 'rotate-45 scale-75 opacity-0',
+          )}
+        />
       </span>
       {!compact ? (
         <span>
@@ -227,6 +250,30 @@ export function ThemeControl({
         </span>
       )}
     </button>
+  );
+}
+
+/** Direct 4-option segmented theme picker for Settings (System / Light / Dark / Gemini Neon). */
+export function ThemeSelector({ className }: { className?: string }) {
+  const { t } = useI18n();
+  const { preference, setPreference } = useTheme();
+  const options: Array<{ value: ThemePreference; label: string }> = [
+    { value: 'system', label: t('theme.auto') },
+    { value: 'light', label: t('theme.light') },
+    { value: 'dark', label: t('theme.dark') },
+    { value: 'gemini-neon', label: t('theme.geminiNeon') },
+  ];
+  return (
+    <SegmentedControl
+      options={options}
+      value={preference}
+      onChange={setPreference}
+      ariaLabel={t('theme.selectorAria')}
+      role="radiogroup"
+      size="xs"
+      fullWidth
+      className={className}
+    />
   );
 }
 
@@ -294,7 +341,7 @@ export function MxCheckCallout({
       {showChecklist && !mx.cloudflare ? (
         <div className="rounded-xl border border-edge-subtle bg-surface-subtle p-4 text-xs leading-relaxed text-fg-muted">
           <div className="mb-2 flex items-center gap-2 font-medium text-fg-primary">
-            <SparkIcon className="h-3.5 w-3.5 text-brass-300" />
+            <ShieldIcon className="h-3.5 w-3.5 text-brass-300" />
             {t('mx.checklistTitle')}
           </div>
           <ol className="list-decimal space-y-1 pl-4">
@@ -313,7 +360,7 @@ export function Avatar({ name, className }: { name: string; className?: string }
   return (
     <div
       className={cn(
-        'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-brass-300/20 bg-gradient-to-br from-brass-300/20 to-brass-500/[0.04] font-mono text-xs font-semibold text-brass-200',
+        'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-edge-accent bg-surface-subtle font-mono text-xs font-semibold text-brass-200',
         className,
       )}
       aria-hidden="true"
@@ -327,11 +374,11 @@ export function LogoMark({ className }: { className?: string }) {
   return (
     <div
       className={cn(
-        'flex h-9 w-9 items-center justify-center rounded-xl border border-brass-300/30 bg-gradient-to-br from-brass-200/25 via-brass-300/10 to-transparent text-brass-200 shadow-[0_0_30px_-12px_rgba(221,175,94,0.6)]',
+        'flex h-9 w-9 items-center justify-center rounded-xl border border-edge-accent bg-surface-subtle text-brass-300',
         className,
       )}
     >
-      <KeyIcon className="h-[18px] w-[18px]" strokeWidth={1.9} />
+      <KeyIcon className="h-[18px] w-[18px]" strokeWidth={1.85} />
     </div>
   );
 }

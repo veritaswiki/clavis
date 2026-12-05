@@ -22,7 +22,16 @@
     "./types": "./src/types.ts",
     "./vault": "./src/vault.ts",
     "./pq": "./src/pq.ts",
-    "./audit-chain": "./src/audit-chain.ts"
+    "./audit-chain": "./src/audit-chain.ts",
+    "./effect": "./src/effect.ts",
+    "./redaction": "./src/redaction.ts",
+    "./state-machine": "./src/state-machine.ts",
+    "./workflow": "./src/workflow.ts",
+    "./feature-flags": "./src/feature-flags.ts",
+    "./resilience": "./src/resilience.ts",
+    "./event-sourcing": "./src/event-sourcing.ts",
+    "./anomaly": "./src/anomaly.ts",
+    "./invariants": "./src/invariants.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -32,6 +41,7 @@
   "dependencies": {
     "@noble/hashes": "^2.4.0",
     "@noble/post-quantum": "0.7.1",
+    "effect": "^4.2.0",
     "tldts": "7.6.4"
   },
   "devDependencies": {

@@ -1,4 +1,4 @@
-/** Custom domain DNS verification, MX/DKIM checks, and Cloudflare One-Click Connect contracts. */
+/** Custom domain DNS verification and MX/DKIM check contracts. */
 
 export interface SendingDkimCheck {
   /** Whether the DNS query completed cleanly. */
@@ -63,47 +63,4 @@ export interface CustomDomainSettingsDTO {
   deployCommand: string;
   /** Latest DNS / HTTPS reachability verification snapshot, if run. */
   verification: CustomDomainDnsCheckDTO | null;
-}
-
-export interface CloudflareZoneOptionDTO {
-  id: string;
-  name: string;
-  accountId: string;
-  accountName: string;
-  emailRoutingEnabled: boolean;
-}
-
-export interface CloudflareWorkerOptionDTO {
-  id: string;
-  accountId: string;
-}
-
-export interface CloudflareDiscoverResponseDTO {
-  zones: CloudflareZoneOptionDTO[];
-  workers: CloudflareWorkerOptionDTO[];
-  suggestedWorkerName: string;
-}
-
-export type CloudflareConnectStepName =
-  | 'custom_domain'
-  | 'email_routing'
-  | 'email_catch_all'
-  | 'email_sending'
-  | 'clavis_settings';
-
-export type CloudflareConnectStepStatus = 'ok' | 'skipped' | 'warning' | 'error';
-
-export interface CloudflareConnectStepDTO {
-  step: CloudflareConnectStepName;
-  status: CloudflareConnectStepStatus;
-  detail: string;
-}
-
-export interface CloudflareConnectResponseDTO {
-  ok: boolean;
-  customDomain: string;
-  customOrigin: string;
-  mailDomain: string;
-  workerName: string;
-  steps: CloudflareConnectStepDTO[];
 }

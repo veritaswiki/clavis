@@ -24,13 +24,15 @@ export const IdentityCard = memo(function IdentityCard({
   const { locale, t } = useI18n();
 
   return (
-    <Card className="cv-row group relative overflow-hidden p-5 transition-[border-color,box-shadow] duration-150 ease-[var(--ease-apple)] hover:border-edge-strong">
+    <Card className="cv-row group relative p-5 transition-colors duration-150 ease-[var(--ease-apple)] hover:border-edge-strong">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <Avatar name={identity.site} />
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="truncate font-display text-xl text-fg-primary">{identity.label}</h3>
+              <h3 className="truncate text-base font-semibold leading-[1.32] tracking-[-0.012em] text-fg-primary">
+                {identity.label}
+              </h3>
               <StatusPill status={identity.status} />
             </div>
             <a
@@ -45,8 +47,8 @@ export const IdentityCard = memo(function IdentityCard({
         </div>
       </div>
 
-      <div className="mt-4 flex items-center gap-2 rounded-lg border border-edge bg-surface-sunken px-3 py-2 transition-colors duration-150 hover:border-edge-strong">
-        <code className="min-w-0 flex-1 select-all truncate font-mono text-[12px] text-brass-200">
+      <div className="mt-3.5 flex items-center gap-2 rounded-lg border border-edge bg-surface-sunken px-3 py-2 transition-colors duration-150 hover:border-edge-strong">
+        <code className="min-w-0 flex-1 select-all font-mono text-[12px] text-brass-200 [overflow-wrap:anywhere]">
           {identity.alias}
         </code>
         <CopyButton
@@ -56,33 +58,33 @@ export const IdentityCard = memo(function IdentityCard({
         />
       </div>
 
-      <div className="mt-4 grid grid-cols-3 gap-2 text-[11px]">
-        <div>
-          <div className="text-fg-subtle">{t('dash.received')}</div>
+      <div className="mt-3.5 grid grid-cols-3 gap-3 border-t border-edge-subtle pt-3 text-xs">
+        <div className="min-w-0">
+          <div className="text-[11px] text-fg-subtle">{t('dash.received')}</div>
           <div className="mt-0.5 font-medium text-fg-secondary tabular-nums">
             {formatCount(identity.messageCount, locale)}
           </div>
         </div>
-        <div>
-          <div className="text-fg-subtle">{t('dash.lastMail')}</div>
-          <div className="mt-0.5 font-medium text-fg-secondary">
+        <div className="min-w-0">
+          <div className="text-[11px] text-fg-subtle">{t('dash.lastMail')}</div>
+          <div className="mt-0.5 truncate font-medium text-fg-secondary tabular-nums">
             {formatRelative(identity.lastReceivedAt, locale)}
           </div>
         </div>
-        <div>
-          <div className="text-fg-subtle">{t('dash.vault')}</div>
+        <div className="min-w-0">
+          <div className="text-[11px] text-fg-subtle">{t('dash.vault')}</div>
           <div className="mt-0.5 font-medium text-fg-secondary tabular-nums">
             {identity.vaultItemCount}
           </div>
         </div>
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-1.5 border-t border-edge-subtle pt-3 sm:flex sm:flex-wrap sm:items-center">
+      <div className="mt-3 grid grid-cols-2 gap-1.5 border-t border-edge-subtle pt-3 sm:flex sm:flex-wrap sm:items-center">
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          className="justify-start px-2 sm:justify-center"
+          className="min-h-[36px] justify-start px-2.5 sm:min-h-[32px] sm:justify-center sm:px-2"
           onClick={() => onOpenMail(identity)}
         >
           <MailIcon className="h-3.5 w-3.5" />
@@ -92,7 +94,7 @@ export const IdentityCard = memo(function IdentityCard({
           type="button"
           variant="ghost"
           size="sm"
-          className="justify-start px-2 sm:justify-center"
+          className="min-h-[36px] justify-start px-2.5 sm:min-h-[32px] sm:justify-center sm:px-2"
           onClick={() => onOpenTrace(identity)}
         >
           <SearchIcon className="h-3.5 w-3.5" />
@@ -103,7 +105,7 @@ export const IdentityCard = memo(function IdentityCard({
             type="button"
             variant="ghost"
             size="sm"
-            className="justify-start px-2 sm:justify-center"
+            className="min-h-[36px] justify-start px-2.5 sm:min-h-[32px] sm:justify-center sm:px-2"
             onClick={() => onToggleStatus(identity)}
             disabled={busy}
           >
@@ -120,14 +122,14 @@ export const IdentityCard = memo(function IdentityCard({
             type="button"
             variant="ghost"
             size="sm"
-            className="justify-start px-2 text-fg-subtle hover:bg-coral-500/10 hover:text-coral-300 sm:ml-auto sm:justify-center"
+            className="min-h-[36px] justify-start px-2.5 text-fg-subtle hover:bg-coral-500/10 hover:text-coral-300 sm:ml-auto sm:min-h-[32px] sm:justify-center sm:px-2"
             onClick={() => onRequestRevoke(identity)}
           >
             <BanIcon className="h-3.5 w-3.5" />
             {t('common.revoke')}
           </Button>
         ) : (
-          <span className="col-span-2 text-right text-[10px] uppercase tracking-wide text-coral-400/75 sm:col-span-1 sm:ml-auto">
+          <span className="col-span-2 text-right font-mono text-[10px] uppercase tracking-wide text-coral-300 sm:col-span-1 sm:ml-auto">
             {t('dash.permDisabled')}
           </span>
         )}

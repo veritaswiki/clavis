@@ -6,10 +6,11 @@
     <title>Documentation — Clavis</title>
     <meta
       name="description"
-      content="Complete Clavis documentation: Cloudflare one-click deploy, Email Routing privacy, Remote MCP for Claude Code / Codex / Cursor / Antigravity, URL path policies, WebCrypto HMAC & AWS SigV4 signing, Varlock, extensions, Bitwarden sync, and OIDC IdP."
+      content="Complete Clavis operator documentation: zero-R2 Cloudflare one-click deploy, Email Routing privacy, Remote MCP for Claude Code / Codex / Cursor / Antigravity, URL path policies, WebCrypto HMAC & AWS SigV4 signing, Varlock, extensions, Bitwarden sync, and OIDC IdP."
     />
     <meta name="theme-color" content="#07080b" />
     <link rel="canonical" href="https://clavis.wiki/docs/" />
+    <link rel="alternate" hreflang="zh-CN" href="https://clavis.wiki/docs/zh/" />
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Clavis" />
@@ -17,7 +18,7 @@
     <meta property="og:title" content="Documentation — Clavis" />
     <meta
       property="og:description"
-      content="Deploy Clavis on Cloudflare, configure Remote MCP, enforce edge path policies & HMAC/SigV4 signing, connect Varlock, and pair Chrome or Firefox."
+      content="Deploy Clavis on Cloudflare with zero R2 required, configure Remote MCP, enforce edge path policies & HMAC/SigV4 signing, connect Varlock, and pair Chrome or Firefox."
     />
     <meta property="og:image" content="https://clavis.wiki/assets/og-image.png" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -30,17 +31,17 @@
     <header class="site-header">
       <div class="container nav-inner">
         <a class="brand" href="/" aria-label="Clavis Home">
-          <img class="brand-mark" src="/assets/favicon.svg" alt="" width="30" height="30" />
+          <img class="brand-mark" src="/assets/favicon.svg" alt="" width="28" height="28" />
           <span class="brand-wordmark">Clavis</span>
           <span class="brand-tag">Docs</span>
         </a>
 
         <nav class="nav-links" aria-label="Primary">
-          <a href="/#features">Features</a>
+          <a href="/#architecture">Architecture</a>
+          <a href="/#features">Capabilities</a>
           <a href="/#ai-custody">AI Custody</a>
-          <a href="/#varlock">Varlock</a>
           <a href="/docs/" aria-current="page">Docs</a>
-          <a href="/privacy/">Privacy</a>
+          <a class="nav-link-zh" href="/docs/zh/" hreflang="zh-CN">中文部署指南</a>
           <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
         </nav>
 
@@ -82,10 +83,11 @@
     <div id="mobile-drawer" class="mobile-drawer" hidden>
       <nav aria-label="Mobile navigation">
         <a href="/">Home</a>
-        <a href="/#features">Features</a>
+        <a href="/#architecture">Architecture</a>
+        <a href="/#features">Capabilities</a>
         <a href="/#ai-custody">AI Custody</a>
-        <a href="/#varlock">Varlock</a>
-        <a href="/docs/" aria-current="page">Docs</a>
+        <a href="/docs/" aria-current="page">Operator Docs (EN)</a>
+        <a href="/docs/zh/" hreflang="zh-CN">中文图文部署指南</a>
         <a href="/privacy/">Privacy</a>
         <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
       </nav>
@@ -93,12 +95,12 @@
 
     <div class="page-hero">
       <div class="container">
-        <span class="section-kicker">Clavis v0.2 · Documentation</span>
+        <span class="section-kicker">Clavis v0.2 · Operator Reference</span>
         <h1>Self-Hosting &amp; Operator Reference</h1>
         <p>
-          Everything required to deploy Clavis on your Cloudflare account, configure domain email
-          routing, connect AI agents over Remote MCP, enforce edge signing &amp; path policies, and
-          pair desktop or mobile clients.
+          Everything required to deploy Clavis on your Cloudflare account with zero manual secrets
+          and zero R2 prerequisite, configure domain email routing, connect AI agents over Remote
+          MCP, enforce edge signing and path policies, and pair desktop or mobile clients.
         </p>
       </div>
     </div>
@@ -108,86 +110,88 @@
         <aside class="docs-sidebar" aria-label="Documentation sections">
           <p class="docs-sidebar-title">On this page</p>
           <ul class="docs-toc">
-            <li><a href="#quickstart" class="is-active">Quickstart &amp; Deploy</a></li>
-            <li><a href="#email-routing">Email Routing &amp; Privacy</a></li>
-            <li><a href="#remote-mcp">Remote MCP Setup</a></li>
-            <li><a href="#path-policies-signing">Path Policies &amp; Edge Signing</a></li>
-            <li><a href="#varlock">Varlock Integration</a></li>
-            <li><a href="#extensions">Chrome &amp; Firefox Extensions</a></li>
-            <li><a href="#vault-oidc">Bitwarden Sync &amp; OIDC IdP</a></li>
+            <li><a href="#quickstart" class="is-active"><span class="toc-num">01</span><span>Quickstart &amp; Deploy</span></a></li>
+            <li><a href="#email-routing"><span class="toc-num">02</span><span>Email Routing &amp; Privacy</span></a></li>
+            <li><a href="#remote-mcp"><span class="toc-num">03</span><span>Remote MCP Setup</span></a></li>
+            <li><a href="#path-policies-signing"><span class="toc-num">04</span><span>Path Policies &amp; Signing</span></a></li>
+            <li><a href="#varlock"><span class="toc-num">05</span><span>Varlock Integration</span></a></li>
+            <li><a href="#extensions"><span class="toc-num">06</span><span>Browser Extensions</span></a></li>
+            <li><a href="#vault-oidc"><span class="toc-num">07</span><span>Bitwarden Sync &amp; OIDC</span></a></li>
           </ul>
+          <div class="docs-sidebar-links">
+            <a href="/docs/zh/" hreflang="zh-CN">中文图文部署指南 →</a>
+            <a href="/privacy/">Privacy Policy →</a>
+            <a href="/">Back to Home →</a>
+          </div>
         </aside>
 
         <article class="prose">
           <details class="docs-mobile-toc">
             <summary>Jump to section</summary>
             <ul>
-              <li><a href="#quickstart">Quickstart &amp; Cloudflare Deploy</a></li>
-              <li><a href="#email-routing">Email Routing &amp; Privacy</a></li>
-              <li><a href="#remote-mcp">Remote MCP Setup</a></li>
-              <li><a href="#path-policies-signing">URL Path Policies &amp; Edge Signing</a></li>
-              <li><a href="#varlock">Varlock Integration</a></li>
-              <li><a href="#extensions">Chrome &amp; Firefox Extensions</a></li>
-              <li><a href="#vault-oidc">Bitwarden Mobile Sync &amp; OIDC IdP</a></li>
+              <li><a href="#quickstart">01 · Quickstart &amp; Cloudflare Deploy</a></li>
+              <li><a href="#email-routing">02 · Email Routing &amp; Privacy</a></li>
+              <li><a href="#remote-mcp">03 · Remote MCP Setup</a></li>
+              <li><a href="#path-policies-signing">04 · URL Path Policies &amp; Edge Signing</a></li>
+              <li><a href="#varlock">05 · Varlock Integration</a></li>
+              <li><a href="#extensions">06 · Chrome &amp; Firefox Extensions</a></li>
+              <li><a href="#vault-oidc">07 · Bitwarden Mobile Sync &amp; OIDC IdP</a></li>
             </ul>
           </details>
+
+          <div class="guide-banner">
+            <div class="guide-banner-text">
+              <span class="guide-banner-title">寻找中文零基础手把手教程？</span>
+              <span class="guide-banner-desc">
+                含 6 张真实控制台截图、三种部署路径、CNSA 2.0 审计验证与 8 项常见报错排查。
+              </span>
+            </div>
+            <a class="btn btn-primary btn-sm" href="/docs/zh/" hreflang="zh-CN">
+              打开中文图文部署指南
+            </a>
+          </div>
 
           <!-- 1. Quickstart & Cloudflare Deploy -->
           <section id="quickstart">
             <h2>1. Quickstart &amp; Cloudflare Deploy</h2>
             <p>
-              Clavis runs inside your own Cloudflare account using a single Worker, 5 SQLite-backed
-              Durable Objects (<code>AccountDO</code>, <code>IdentityDO</code>,
-              <code>VaultDO</code>, <code>GatewayDO</code>, <code>RealtimeDO</code>), and one R2
-              bucket (<code>clavis-mail</code>). No manual API tokens or secrets are required for a
-              fresh deploy: wrapping keys and Web Push VAPID keys are generated inside isolated
-              Durable Object SQLite on first use.
+              Clavis runs inside your own Cloudflare account using a single Worker and 5
+              SQLite-backed Durable Objects (<code>AccountDO</code>, <code>IdentityDO</code>,
+              <code>VaultDO</code>, <code>GatewayDO</code>, <code>RealtimeDO</code>). No manual API
+              tokens, no manual secrets, and <strong>no Cloudflare R2 activation</strong> are
+              required for a fresh deploy: wrapping keys and Web Push VAPID keys are generated
+              inside isolated Durable Object SQLite on first use.
             </p>
 
-            <h3>Option A — One-Click Deploy to Cloudflare</h3>
-            <div class="callout callout-warn">
-              <span class="callout-title">Step 1 (5 seconds, one-time): Activate Free R2 Before Deploying</span>
+            <div class="callout callout-mint">
+              <span class="callout-title">Zero R2 required by default (zero Error 10042)</span>
               <p>
-                Cloudflare does not allow automated deploy buttons or APIs to opt a brand-new account
-                into R2 storage (skipping this triggers error <code>10042</code>). If you have never
-                used Cloudflare R2 before:
+                Root <code>wrangler.jsonc</code> ships with zero R2 bucket bindings so brand-new
+                Cloudflare Free Plan accounts deploy in one click without adding a billing card or
+                hitting <code>R2 Error 10042</code>. Enable optional R2 raw <code>.eml</code>
+                archival anytime later via <code>--r2-bucket clavis-mail</code>.
               </p>
-              <ol class="callout-steps">
-                <li>
-                  Open
-                  <a
-                    href="https://dash.cloudflare.com/?to=/:account/r2/overview"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  ><strong>Cloudflare Dashboard → R2 Object Storage</strong></a>
-                  (direct deep link to your account).
-                </li>
-                <li>
-                  Click <strong>Activate R2</strong> (10 GB/month free tier; requires a card or PayPal on file).
-                </li>
-                <li>
-                  Return here and click <strong>Deploy to Cloudflare</strong> below — Cloudflare will
-                  auto-create the <code>clavis-mail</code> bucket and all 5 Durable Objects.
-                </li>
-              </ol>
             </div>
+
+            <h3>Option A — One-Click Deploy to Cloudflare</h3>
             <p>
-              <strong>Step 2:</strong> Click
+              Click
               <a
                 href="https://deploy.workers.cloudflare.com/?url=https://github.com/veritaswiki/clavis"
                 target="_blank"
                 rel="noopener noreferrer"
-              >Deploy to Cloudflare</a>
-              to clone Clavis into your GitHub/GitLab account, auto-provision R2 and all 5 Durable
-              Objects from root <code>wrangler.jsonc</code>, and deploy via Workers Builds on the
-              <strong>$0 Workers Free Tier</strong>.
+              ><strong>Deploy to Cloudflare</strong></a>
+              to clone Clavis into your GitHub account, auto-provision all 5 SQLite Durable Objects
+              from root <code>wrangler.jsonc</code>, and deploy via Workers Builds on the
+              <strong>$0 Workers Free Tier</strong>. Leave all environment variables and secrets
+              empty during setup — Clavis bootstraps its own keys inside your Durable Object.
             </p>
 
             <h3>Option B — Local Turnkey CLI</h3>
             <div class="code-block">
               <div class="code-head">
-                <span class="code-title">Terminal — Guided deploy with custom domain</span>
-                <button type="button" class="copy-btn" data-copy-target="doc-deploy-cli">
+                <span class="code-title">Terminal — Guided zero-R2 deploy (optional domain &amp; R2 flags)</span>
+                <button type="button" class="copy-btn" data-copy-target="doc-deploy-cli" aria-label="Copy guided deploy CLI commands">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="9" y="9" width="13" height="13" rx="2" />
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -199,7 +203,10 @@
 cd clavis
 pnpm install
 
-<span class="tok-c"># Interactive deploy wizard (provisions R2, secrets, custom domain)</span>
+<span class="tok-c"># Zero-R2 interactive deploy wizard (auto-detects Cloudflare account)</span>
+pnpm run deploy
+
+<span class="tok-c"># Deploy and bind a custom domain in one step</span>
 pnpm run deploy -- --domain clavis.example.com
 
 <span class="tok-c"># Preview changes safely without touching live Cloudflare</span>
@@ -210,24 +217,58 @@ pnpm run deploy -- --domain clavis.example.com --dry-run --yes</code></pre>
             <ol>
               <li>
                 Open <code>https://&lt;your-worker-url&gt;/setup</code> immediately after deploy.
-                Use the built-in <strong>Connect your Cloudflare domain &amp; mail</strong> card to
-                pick a domain in your Cloudflare account, customize your subdomain prefix (e.g.
-                <code>clavis.example.com</code>), and auto-configure Custom Domain DNS/TLS, Email
-                Routing Catch-all, and native Email Sending (with 7-day <code>Email preview</code>
-                disabled) using an ephemeral in-memory token — then jump straight to
-                <code>https://clavis.example.com/setup</code>.
+                No Cloudflare API token, API key, or R2 credential is requested on this page.
               </li>
               <li>
-                Enter your owner email, mail domain (pre-filled automatically), and master vault
-                passphrase. Owner initialization executes inside a single SQLite transaction and
-                permanently locks after creation (<code>409 Conflict</code> on repeat calls).
+                Enter your owner email (for console login), mail domain (e.g.
+                <code>example.com</code> — editable anytime later), and a strong passphrase
+                (≥ 12 chars, locally hashed via Argon2id 64 MiB for zero-knowledge vault encryption).
+                Owner initialization executes inside a single SQLite transaction and permanently locks
+                after creation (<code>409 Conflict</code> on repeat calls).
               </li>
               <li>
-                Optionally enroll a WebAuthn Passkey (Touch ID / Face ID / YubiKey) directly on your
-                custom domain, or switch domains anytime later under
-                <strong>Settings → Custom app domain</strong>.
+                When ready to bind your own hostname (e.g. <code>clavis.example.com</code>), add the
+                Custom Domain manually in <strong>Cloudflare Dashboard → Workers &amp; Pages →
+                clavis → Settings → Domains &amp; Routes</strong>, verify DNS under
+                <strong>Settings → Custom app domain</strong>, and enroll a WebAuthn Passkey
+                (Touch ID / Face ID / YubiKey) on your custom origin.
               </li>
             </ol>
+
+            <h3 id="optional-r2">Optional: Enable Raw <code>.eml</code> &amp; HTML Archival (Cloudflare R2)</h3>
+            <p>
+              All core capabilities (aliases, inbox metadata, OTP extraction, zero-knowledge vault,
+              AI custody gateway, and CNSA 2.0 audit ledger) run purely on SQLite Durable Objects.
+              If you want long-term archival of large raw <code>.eml</code> attachments in R2:
+            </p>
+            <ol>
+              <li>
+                Open
+                <a
+                  href="https://dash.cloudflare.com/?to=/:account/r2/overview"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                ><strong>Cloudflare Dashboard → R2 Object Storage</strong></a>
+                and activate R2 (10 GB/month free tier; requires a payment method on file).
+              </li>
+              <li>
+                Redeploy with an explicit bucket name (or uncomment <code>r2_buckets</code> in
+                <code>wrangler.jsonc</code>):
+              </li>
+            </ol>
+            <div class="code-block">
+              <div class="code-head">
+                <span class="code-title">Terminal — Opt-in R2 raw mail bucket</span>
+                <button type="button" class="copy-btn" data-copy-target="doc-optional-r2" aria-label="Copy R2 opt-in deploy command">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="13" height="13" rx="2" />
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                  </svg>
+                  <span data-copy-label>Copy</span>
+                </button>
+              </div>
+              <pre><code id="doc-optional-r2">pnpm run deploy -- --r2-bucket clavis-mail</code></pre>
+            </div>
 
             <h3>Optional: Cloudflare Secrets Store <code>GATEWAY_KEK</code> Hardening</h3>
             <p>
@@ -240,7 +281,7 @@ pnpm run deploy -- --domain clavis.example.com --dry-run --yes</code></pre>
             <div class="code-block">
               <div class="code-head">
                 <span class="code-title">wrangler.jsonc — Optional Secrets Store binding</span>
-                <button type="button" class="copy-btn" data-copy-target="doc-secrets-store">
+                <button type="button" class="copy-btn" data-copy-target="doc-secrets-store" aria-label="Copy Secrets Store wrangler.jsonc snippet">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="9" y="9" width="13" height="13" rx="2" />
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -303,9 +344,9 @@ pnpm run deploy -- --domain clavis.example.com --dry-run --yes</code></pre>
                 stay blocked until you click <em>Load remote images</em>.
               </li>
               <li>
-                Mail &amp; R2 retention defaults to <code>0</code> (keep forever). Enable automatic
-                daily purge (Worker Cron <code>0 3 * * *</code>) under
-                <strong>Settings → Mail &amp; R2 retention</strong>.
+                Mail retention (and optional R2 archival purge when enabled) defaults to
+                <code>0</code> (keep forever). Enable automatic daily purge (Worker Cron
+                <code>0 3 * * *</code>) under <strong>Settings → Mail &amp; R2 retention</strong>.
               </li>
             </ul>
 
@@ -323,7 +364,7 @@ pnpm run deploy -- --domain clavis.example.com --dry-run --yes</code></pre>
             </div>
 
             <p>
-              Agent-created mail drafts send natively through Cloudflare’s <code>SEND_EMAIL</code>
+              Agent-created mail drafts send natively through Cloudflare's <code>SEND_EMAIL</code>
               binding (Workers Free allows verified destination addresses; Workers Paid includes
               3,000 arbitrary-recipient emails/month), with optional Resend, Postmark, or SendGrid
               fallback configured inside AI Gateway Services — or export as <code>.eml</code>.
@@ -392,7 +433,7 @@ pnpm run deploy -- --domain clavis.example.com --dry-run --yes</code></pre>
                 <div class="code-block">
                   <div class="code-head">
                     <span class="code-title">Claude Code — CLI registration or .mcp.json</span>
-                    <button type="button" class="copy-btn" data-copy-target="mcp-claude-code">
+                    <button type="button" class="copy-btn" data-copy-target="mcp-claude-code" aria-label="Copy Claude Code MCP command">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <rect x="9" y="9" width="13" height="13" rx="2" />
                         <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -409,7 +450,7 @@ pnpm run deploy -- --domain clavis.example.com --dry-run --yes</code></pre>
                 <div class="code-block">
                   <div class="code-head">
                     <span class="code-title">Codex — ~/.codex/config.toml</span>
-                    <button type="button" class="copy-btn" data-copy-target="mcp-codex-code">
+                    <button type="button" class="copy-btn" data-copy-target="mcp-codex-code" aria-label="Copy Codex MCP config">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <rect x="9" y="9" width="13" height="13" rx="2" />
                         <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -427,7 +468,7 @@ bearer_token_env_var = <span class="tok-s">"CLAVIS_TOKEN"</span></code></pre>
                 <div class="code-block">
                   <div class="code-head">
                     <span class="code-title">Cursor — ~/.cursor/mcp.json</span>
-                    <button type="button" class="copy-btn" data-copy-target="mcp-cursor-code">
+                    <button type="button" class="copy-btn" data-copy-target="mcp-cursor-code" aria-label="Copy Cursor MCP config">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <rect x="9" y="9" width="13" height="13" rx="2" />
                         <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -453,7 +494,7 @@ bearer_token_env_var = <span class="tok-s">"CLAVIS_TOKEN"</span></code></pre>
                 <div class="code-block">
                   <div class="code-head">
                     <span class="code-title">Antigravity — mcp_config.json</span>
-                    <button type="button" class="copy-btn" data-copy-target="mcp-agy-code">
+                    <button type="button" class="copy-btn" data-copy-target="mcp-agy-code" aria-label="Copy Antigravity MCP config">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <rect x="9" y="9" width="13" height="13" rx="2" />
                         <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -545,7 +586,7 @@ bearer_token_env_var = <span class="tok-s">"CLAVIS_TOKEN"</span></code></pre>
             <div class="code-block">
               <div class="code-head">
                 <span class="code-title">Edge Signing — HMAC-SHA256 &amp; AWS SigV4</span>
-                <button type="button" class="copy-btn" data-copy-target="doc-edge-signing">
+                <button type="button" class="copy-btn" data-copy-target="doc-edge-signing" aria-label="Copy HMAC and AWS SigV4 config">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="9" y="9" width="13" height="13" rx="2" />
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -597,7 +638,7 @@ bearer_token_env_var = <span class="tok-s">"CLAVIS_TOKEN"</span></code></pre>
             <div class="code-block">
               <div class="code-head">
                 <span class="code-title">Terminal — Authenticate CLI &amp; export .env.schema</span>
-                <button type="button" class="copy-btn" data-copy-target="doc-varlock-cmd">
+                <button type="button" class="copy-btn" data-copy-target="doc-varlock-cmd" aria-label="Copy Varlock CLI export commands">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="9" y="9" width="13" height="13" rx="2" />
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -612,7 +653,7 @@ varlock proxy run -- &lt;your-command&gt;</code></pre>
             <div class="code-block">
               <div class="code-head">
                 <span class="code-title">.env.schema — Plugin header</span>
-                <button type="button" class="copy-btn" data-copy-target="doc-varlock-schema">
+                <button type="button" class="copy-btn" data-copy-target="doc-varlock-schema" aria-label="Copy Varlock .env.schema plugin header">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="9" y="9" width="13" height="13" rx="2" />
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -649,7 +690,7 @@ varlock proxy run -- &lt;your-command&gt;</code></pre>
             <div class="code-block">
               <div class="code-head">
                 <span class="code-title">Terminal — Build Chromium &amp; Firefox MV3 packages</span>
-                <button type="button" class="copy-btn" data-copy-target="doc-ext-build">
+                <button type="button" class="copy-btn" data-copy-target="doc-ext-build" aria-label="Copy extension build commands">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="9" y="9" width="13" height="13" rx="2" />
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -758,6 +799,7 @@ pnpm package:extension         <span class="tok-c"># Release zips + SHA256SUMS.t
           </div>
           <nav class="footer-links" aria-label="Footer">
             <a href="/">Home</a>
+            <a href="/docs/zh/" hreflang="zh-CN">中文部署指南</a>
             <a href="/privacy/">Privacy</a>
             <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
             <a

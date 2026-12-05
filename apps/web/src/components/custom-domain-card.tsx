@@ -13,7 +13,6 @@ import { useSession } from '../lib/session';
 import { useToast } from '../lib/toast';
 import { translateWeb, type WebTranslationKey } from '../i18n';
 import { CopyButton } from './clavis-widgets';
-import { CloudflareConnectCard } from './cloudflare-connect-card';
 import {
   ArrowUpRightIcon,
   CheckIcon,
@@ -366,18 +365,6 @@ export function CustomDomainCard({ onAuditChange }: { onAuditChange: () => void 
                 </Callout>
               </div>
             ) : null}
-
-            <div className="mt-4">
-              <CloudflareConnectCard
-                mode="settings"
-                defaultOpen={Boolean(settings?.onWorkersDev && !settings?.customDomain)}
-                onConnected={async () => {
-                  await load();
-                  await refresh();
-                  onAuditChange();
-                }}
-              />
-            </div>
 
             <div className="mt-4 rounded-xl border border-edge bg-surface-subtle p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">

@@ -33,7 +33,10 @@
       "new_sqlite_classes": ["GatewayDO"]
     }
   ],
-  "r2_buckets": [{ "binding": "MAIL_BUCKET", "bucket_name": "clavis-mail" }],
+  // Optional: enable R2 for raw .eml archival, HTML mail bodies, and encrypted Bitwarden attachments.
+  // Omitted by default so fresh Cloudflare accounts can deploy with zero R2 activation (avoids Error 10042).
+  // To enable later, activate R2 in the Cloudflare Dashboard and uncomment (or pass `--r2-bucket clavis-mail`):
+  // "r2_buckets": [{ "binding": "MAIL_BUCKET", "bucket_name": "clavis-mail" }],
   "send_email": [{ "name": "SEND_EMAIL" }],
   "triggers": {
     "crons": ["0 3 * * *"]

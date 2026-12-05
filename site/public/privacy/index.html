@@ -30,16 +30,17 @@
     <header class="site-header">
       <div class="container nav-inner">
         <a class="brand" href="/" aria-label="Clavis Home">
-          <img class="brand-mark" src="/assets/favicon.svg" alt="" width="30" height="30" />
+          <img class="brand-mark" src="/assets/favicon.svg" alt="" width="28" height="28" />
           <span class="brand-wordmark">Clavis</span>
           <span class="brand-tag">Privacy</span>
         </a>
 
         <nav class="nav-links" aria-label="Primary">
-          <a href="/#features">Features</a>
+          <a href="/#architecture">Architecture</a>
+          <a href="/#features">Capabilities</a>
           <a href="/#ai-custody">AI Custody</a>
-          <a href="/#varlock">Varlock</a>
           <a href="/docs/">Docs</a>
+          <a class="nav-link-zh" href="/docs/zh/" hreflang="zh-CN">中文部署指南</a>
           <a href="/privacy/" aria-current="page">Privacy</a>
           <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
         </nav>
@@ -82,10 +83,11 @@
     <div id="mobile-drawer" class="mobile-drawer" hidden>
       <nav aria-label="Mobile navigation">
         <a href="/">Home</a>
-        <a href="/#features">Features</a>
+        <a href="/#architecture">Architecture</a>
+        <a href="/#features">Capabilities</a>
         <a href="/#ai-custody">AI Custody</a>
-        <a href="/#varlock">Varlock</a>
-        <a href="/docs/">Docs</a>
+        <a href="/docs/">Operator Docs (EN)</a>
+        <a href="/docs/zh/" hreflang="zh-CN">中文图文部署指南</a>
         <a href="/privacy/" aria-current="page">Privacy</a>
         <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
       </nav>
@@ -125,9 +127,9 @@
           <h2>1. No Developer Server &amp; Self-Hosted Trust Boundary</h2>
           <p>
             Clavis is open-source software that you deploy into your own Cloudflare account
-            (Cloudflare Workers, SQLite Durable Objects, R2 storage, and Email Routing). Neither
-            Clavis nor MateOrg operates a hosted relay, sync server, license server, or telemetry
-            collector.
+            (Cloudflare Workers, SQLite Durable Objects, Email Routing, and optional R2 storage).
+            Neither Clavis nor MateOrg operates a hosted relay, sync server, license server, or
+            telemetry collector.
           </p>
           <p>
             All network traffic from the Clavis web console, Chrome extension, Firefox add-on, CLI,
@@ -268,10 +270,11 @@
           <ul>
             <li>
               <strong>Inbound email:</strong> Cloudflare Email Routing delivers alias mail to your
-              Worker, which stores raw <code>.eml</code> and sanitized HTML in your own R2 bucket
-              and metadata/OTPs in your own Durable Objects. As the Cloudflare account owner, you
-              can inspect stored mail — Clavis protects vault credentials zero-knowledge, while
-              your Cloudflare account forms the inbox trust boundary.
+              Worker, which stores metadata and OTPs in your own SQLite Durable Objects and
+              optionally archives raw <code>.eml</code> and sanitized HTML in your own R2 bucket
+              when enabled. As the Cloudflare account owner, you can inspect stored mail — Clavis
+              protects vault credentials zero-knowledge, while your Cloudflare account forms the
+              inbox trust boundary.
             </li>
             <li>
               <strong>Outbound email privacy:</strong> Cloudflare Email Sending enables
@@ -285,7 +288,7 @@
               individual messages, aliases, or credentials in the Clavis console, enable automatic
               daily Cron retention purges under <strong>Settings → Mail &amp; R2 retention</strong>,
               disconnect/uninstall the extension to wipe browser storage, or delete the Worker,
-              Durable Objects, and R2 bucket in Cloudflare to permanently erase all data.
+              Durable Objects, and optional R2 bucket in Cloudflare to permanently erase all data.
             </li>
           </ul>
         </section>
@@ -342,6 +345,7 @@
           <nav class="footer-links" aria-label="Footer">
             <a href="/">Home</a>
             <a href="/docs/">Docs</a>
+            <a href="/docs/zh/" hreflang="zh-CN">中文部署指南</a>
             <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
             <a
               href="https://github.com/veritaswiki/clavis/blob/main/SECURITY.md"

@@ -41,11 +41,17 @@ export const TLDTS_PSL_MARKERS = Object.freeze([
 
 export const PQC_LEAK_MARKERS = Object.freeze([
   'ml_kem768',
+  'ml_kem1024',
   'ml_dsa65',
+  'ml_dsa87',
   'clv2:pq-hybrid-mlkem768',
+  'clavis-cnsa2-kem-v1',
+  'clavis-cnsa2-sig-v1',
   'clv2:audit-checkpoint:v1:',
   'ECDH-P256+ML-KEM-768',
+  'ECDH-P384+ML-KEM-1024',
   'ECDSA-P256+ML-DSA-65',
+  'ECDSA-P384+ML-DSA-87',
   'SampleNTT: unaligned block',
   'RejNTTPoly: unaligned block',
 ]);

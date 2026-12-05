@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { resolveBuildSteps } from './build.mjs';
+import { evaluateWranglerWhoami } from './deploy.mjs';
 import { DeployAbortError, withEphemeralWranglerConfig } from './deploy/io.mjs';
 import {
   cloudflareApiFetch,
@@ -111,6 +112,18 @@ test('buildEphemeralWranglerConfig injects custom_domain route and vars without 
   const base = parseJsonc(readFileSync(join(ROOT, 'wrangler.jsonc'), 'utf8'));
   const snapshot = JSON.stringify(base);
 
+  // Default wrangler.jsonc omits r2_buckets so fresh Cloudflare accounts never hit R2 Error 10042.
+  assert.equal(base.r2_buckets, undefined, 'default wrangler.jsonc must omit r2_buckets');
+
+  const withoutR2 = buildEphemeralWranglerConfig(base, {
+    workerName: 'clavis-no-r2',
+  });
+  assert.equal(
+    withoutR2.r2_buckets,
+    undefined,
+    'ephemeral config must omit r2_buckets when --r2-bucket is not specified',
+  );
+
   const generated = buildEphemeralWranglerConfig(
     {
       ...base,
@@ -130,7 +143,9 @@ test('buildEphemeralWranglerConfig injects custom_domain route and vars without 
   assert.equal(generated.account_id, '0123456789abcdef0123456789abcdef');
   assert.equal(generated.workers_dev, true);
   assert.deepEqual(generated.routes, [{ pattern: 'clavis.example.com', custom_domain: true }]);
-  assert.equal(generated.r2_buckets[0].bucket_name, 'custom-mail-bucket');
+  assert.deepEqual(generated.r2_buckets, [
+    { binding: 'MAIL_BUCKET', bucket_name: 'custom-mail-bucket' },
+  ]);
   assert.equal(generated.vars.APP_DOMAIN, 'clavis.example.com');
   assert.equal(generated.vars.MAIL_DOMAIN, 'example.com');
   assert.equal(generated.vars.CLOUDFLARE_API_TOKEN, undefined);
@@ -233,12 +248,24 @@ test('scripts/deploy.mjs --help and --dry-run work cleanly and clean up ephemera
   });
   assert.equal(dryRun.status, 0, `dry-run failed:\n${dryRun.stdout}\n${dryRun.stderr}`);
   assert.match(dryRun.stdout, /custom_domain: true/);
+  assert.match(dryRun.stdout, /R2 archival bucket: disabled \(optional/);
   assert.match(dryRun.stdout, /Dry-Run Summary/);
   assert.equal(
     existsSync(join(ROOT, '.wrangler.deploy.jsonc')),
     false,
     'ephemeral deploy config must be cleaned up automatically',
   );
+
+  // Explicit --r2-bucket opts into R2 bucket provisioning in dry-run
+  const r2DryRunArgs = [...dryRunArgs, '--r2-bucket', 'custom-mail-bucket'];
+  const r2DryRun = spawnSync(process.execPath, r2DryRunArgs, {
+    cwd: ROOT,
+    encoding: 'utf8',
+    env: { ...process.env, CLOUDFLARE_API_TOKEN: '', CLOUDFLARE_ACCOUNT_ID: '' },
+  });
+  assert.equal(r2DryRun.status, 0, `r2 dry-run failed:\n${r2DryRun.stdout}\n${r2DryRun.stderr}`);
+  assert.match(r2DryRun.stdout, /Would verify\/create R2 bucket: custom-mail-bucket/);
+  assert.match(r2DryRun.stdout, /R2 bucket:\s+custom-mail-bucket/);
 
   // Non-interactive live invocation without --yes or --dry-run must refuse safely
   const guarded = spawnSync(process.execPath, [join(ROOT, 'scripts/deploy.mjs')], {
@@ -291,6 +318,13 @@ test('CI environment detection, secret masking, and Job Summary formatting', () 
   assert.match(liveSummary, /`GATEWAY_KEK`, `VAPID_PRIVATE_KEY`/);
   assert.match(liveSummary, /https:\/\/clavis\.example\.com\/setup/);
   assert.match(liveSummary, /Email preview/);
+
+  const noR2Summary = formatGitHubStepSummary({
+    dryRun: true,
+    workerName: 'clavis',
+    r2Bucket: null,
+  });
+  assert.match(noR2Summary, /R2 Mail Bucket \| _\(disabled — optional/);
 });
 
 test('scripts/deploy.mjs supports WORKERS_CI=1 and writes GITHUB_STEP_SUMMARY on dry-run', () => {
@@ -911,4 +945,93 @@ test('apps/web/public/_headers enforces bank-grade security headers on Workers S
   assert.match(content, /X-Frame-Options:\s*DENY/);
   assert.match(content, /Cross-Origin-Opener-Policy:\s*same-origin/);
   assert.match(content, /Cross-Origin-Resource-Policy:\s*same-origin/);
+});
+
+test('evaluateWranglerWhoami detects unauthenticated Wrangler 4.x exit code 0 and verifies parsed accounts', () => {
+  // Regression: Wrangler 4.x exits with code 0 when unauthenticated
+  const wrangler4Unauth = evaluateWranglerWhoami({
+    status: 0,
+    stdout:
+      'Getting User settings...\nYou are not authenticated. Please run `wrangler login`.\nTo deploy without logging in, run a command like `wrangler deploy --temporary`.\n',
+    stderr: '',
+  });
+  assert.equal(wrangler4Unauth.authenticated, false);
+  assert.deepEqual(wrangler4Unauth.accounts, []);
+
+  // Status 0 with no parseable account IDs must also be treated as unauthenticated
+  const emptyZero = evaluateWranglerWhoami({ status: 0, stdout: 'Getting User settings...\n', stderr: '' });
+  assert.equal(emptyZero.authenticated, false);
+  assert.deepEqual(emptyZero.accounts, []);
+
+  // Non-zero exit must be treated as unauthenticated even if stdout contains an account ID
+  const nonZero = evaluateWranglerWhoami({
+    status: 1,
+    stdout: '│ Personal Cloud │ 0123456789abcdef0123456789abcdef │',
+    stderr: 'Authentication error',
+  });
+  assert.equal(nonZero.authenticated, false);
+
+  // Valid authenticated output with status 0 and account table
+  const authed = evaluateWranglerWhoami({
+    status: 0,
+    stdout:
+      'You are logged in with an OAuth Token.\n│ Personal Cloud │ 0123456789abcdef0123456789abcdef │\n',
+    stderr: '',
+  });
+  assert.equal(authed.authenticated, true);
+  assert.deepEqual(authed.accounts, [
+    { name: 'Personal Cloud', id: '0123456789abcdef0123456789abcdef' },
+  ]);
+
+  // CLI regression in isolated unauthenticated HOME:
+  // 1) --dry-run --yes must report offline mode (NOT "Cloudflare authentication detected")
+  // 2) non-interactive live --yes must fail fast with "Cloudflare authentication required"
+  const fakeHome = mkdtempSync(join(tmpdir(), 'clavis-unauth-home-'));
+  try {
+    const unauthEnv = {
+      ...process.env,
+      HOME: fakeHome,
+      XDG_CONFIG_HOME: join(fakeHome, '.config'),
+      CLOUDFLARE_API_TOKEN: '',
+      CLOUDFLARE_ACCOUNT_ID: '',
+      WORKERS_CI: '',
+    };
+    const dryRunArgs = [join(ROOT, 'scripts/deploy.mjs'), '--dry-run', '--yes'];
+    if (existsSync(join(ROOT, 'apps/web/dist/index.html'))) {
+      dryRunArgs.push('--skip-build');
+    }
+    const dryRun = spawnSync(process.execPath, dryRunArgs, {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: unauthEnv,
+    });
+    assert.equal(dryRun.status, 0, `unauth dry-run failed:\n${dryRun.stdout}\n${dryRun.stderr}`);
+    assert.match(dryRun.stdout, /No Cloudflare login detected — continuing offline/);
+    assert.doesNotMatch(dryRun.stdout, /Cloudflare authentication detected/);
+
+    const liveFail = spawnSync(
+      process.execPath,
+      [join(ROOT, 'scripts/deploy.mjs'), '--yes', '--skip-build'],
+      {
+        cwd: ROOT,
+        encoding: 'utf8',
+        env: unauthEnv,
+      },
+    );
+    assert.notEqual(liveFail.status, 0);
+    assert.match(liveFail.stderr, /Cloudflare authentication required/);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('package.json deploy:site script and deploy.yml deploy_site input stay aligned', () => {
+  const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkg.scripts?.['deploy:site'], 'wrangler deploy --config site/wrangler.jsonc');
+
+  const yaml = readFileSync(join(ROOT, '.github/workflows/deploy.yml'), 'utf8');
+  assert.match(yaml, /^\s+deploy_site:\n[\s\S]*?\btype:\s*boolean\n[\s\S]*?\bdefault:\s*false/m);
+  assert.match(yaml, /if:\s*inputs\.deploy_site == true/);
+  assert.match(yaml, /pnpm run deploy:site/);
+  assert.match(yaml, /site\/wrangler\.jsonc --dry-run/);
 });

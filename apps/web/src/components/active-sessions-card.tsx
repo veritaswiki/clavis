@@ -4,6 +4,7 @@ import type { ActiveSessionDTO } from '@clavis/shared/types';
 import { api } from '../lib/api';
 import { formatDateTime, formatRelative } from '../lib/format';
 import { useI18n } from '../lib/i18n';
+import { useHitstop } from '../lib/interaction-craft';
 import { useToast } from '../lib/toast';
 import { LogOutIcon, MonitorIcon, RefreshIcon } from './icons';
 import { ConfirmModal } from './modal';
@@ -75,8 +76,9 @@ export function ActiveSessionsCard({
   onAuditChange,
   initialSessions = null,
 }: ActiveSessionsCardProps) {
-  const { locale, t } = useI18n();
+  const { locale, t, tp } = useI18n();
   const toast = useToast();
+  const hitstop = useHitstop(45);
   const [sessions, setSessions] = useState<ActiveSessionDTO[]>(initialSessions ?? []);
   const [loading, setLoading] = useState(initialSessions === null);
   const [refreshing, setRefreshing] = useState(false);
@@ -137,7 +139,7 @@ export function ActiveSessionsCard({
   const handleRevokeOthers = async () => {
     setRevokingOthers(true);
     try {
-      const result = await api.revokeOtherSessions(includeExtensions);
+      const result = await hitstop.execute(() => api.revokeOtherSessions(includeExtensions));
       setSessions((prev) => prev.filter((item) => item.current));
       setPanicOpen(false);
       setIncludeExtensions(false);
@@ -175,7 +177,7 @@ export function ActiveSessionsCard({
               <h2 className="font-display text-xl text-fg-primary">{t('sessions.title')}</h2>
               {!loading && !loadError ? (
                 <Badge tone="neutral" className="tabular-nums">
-                  {t('sessions.countBadge', { count: sortedSessions.length })}
+                  {tp('sessions', sortedSessions.length)}
                 </Badge>
               ) : null}
             </div>

@@ -297,7 +297,6 @@ export const WEB_WORKSPACE_ES: Record<WebWorkspaceKey, string> = {
   'sessions.title': 'Sesiones activas',
   'sessions.desc':
     'Administra las sesiones de navegador conectadas a esta consola. Caducan automáticamente por inactividad o límite absoluto.',
-  'sessions.countBadge': '{{count}} activas',
   'sessions.revokeOthersBtn': 'Revocar todas las demás sesiones',
   'sessions.unavailableTitle': 'Sesiones activas no disponibles',
   'sessions.empty': 'No se encontraron sesiones activas.',

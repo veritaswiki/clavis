@@ -361,7 +361,10 @@ export class QuotasAuditStore {
       entryHash: row.entry_hash ?? '',
     }));
 
-    const res = await verifyAuditHashChain(entries, { requireGenesis: true });
+    const res = await verifyAuditHashChain(entries, {
+      requireGenesis: true,
+      allowEmpty: chainedRows.length === 0,
+    });
     const status: AuditLedgerChainStatusDTO = {
       ledger: 'gateway',
       ok: res.ok,

@@ -54,19 +54,39 @@ const BASE_WRANGLER_PATH = join(ROOT, 'wrangler.jsonc');
 const EPHEMERAL_CONFIG_PATH = join(ROOT, '.wrangler.deploy.jsonc');
 const DRY_RUN_OUTDIR = join(ROOT, '.wrangler', 'deploy-dry-run');
 
+/**
+ * Evaluate `wrangler whoami` output across Wrangler 3.x and 4.x.
+ * Wrangler 4.x exits with status 0 even when unauthenticated ("You are not authenticated..."),
+ * so authentication MUST be verified from both output text and parsed account IDs.
+ */
+export function evaluateWranglerWhoami(whoamiRes) {
+  const combined = `${whoamiRes?.stdout ?? ''}\n${whoamiRes?.stderr ?? ''}`;
+  const accounts = parseAccountsFromWhoami(combined);
+  const authenticated =
+    whoamiRes?.status === 0 && !/not authenticated/i.test(combined) && accounts.length > 0;
+  return { authenticated, accounts };
+}
+
+function hasBuiltWebAssets(assetsDir) {
+  if (!assetsDir || !existsSync(assetsDir)) return false;
+  return existsSync(join(assetsDir, 'index.html'));
+}
+
 async function runWorkersCiDeploy(baseConfig, wrangler, opts) {
   ok('Cloudflare Workers Builds detected (WORKERS_CI) — delegating to native wrangler deploy');
   const assetsDir = baseConfig.assets?.directory ? join(ROOT, baseConfig.assets.directory) : null;
-  if (assetsDir && !existsSync(assetsDir)) {
+  if (assetsDir && !hasBuiltWebAssets(assetsDir)) {
     if (opts.skipBuild) {
       throw new DeployAbortError(
-        `Assets directory "${baseConfig.assets.directory}" does not exist yet. Omit --skip-build or run "pnpm build:web" first.`,
+        `Assets directory "${baseConfig.assets.directory}" is missing or empty (no index.html). Omit --skip-build or run "pnpm build:web" first.`,
       );
     }
     heading('2. Building Web Console');
     const buildRes = await runStreaming(ROOT, 'pnpm', ['build:web']);
-    if (buildRes.status !== 0) {
-      throw new DeployAbortError('Web console build failed.');
+    if (buildRes.status !== 0 || !hasBuiltWebAssets(assetsDir)) {
+      throw new DeployAbortError(
+        `Web console build failed or did not produce "${baseConfig.assets.directory}/index.html".`,
+      );
     }
     ok('Web console assets built (apps/web/dist)');
   } else if (assetsDir) {
@@ -88,16 +108,18 @@ async function runWorkersCiDeploy(baseConfig, wrangler, opts) {
 async function discoverCloudflareAuth(wrangler, { dryRun, interactive, hasApiToken }) {
   if (dryRun && !hasApiToken) {
     const whoami = runCapture(ROOT, wrangler.cmd, [...wrangler.prefix, 'whoami']);
-    if (whoami.status === 0) {
+    const auth = evaluateWranglerWhoami(whoami);
+    if (auth.authenticated) {
       ok('Cloudflare authentication detected (wrangler session)');
-      return parseAccountsFromWhoami(`${whoami.stdout}\n${whoami.stderr}`);
+      return auth.accounts;
     }
     info('No Cloudflare login detected — continuing offline for --dry-run verification');
     return [];
   }
 
   let whoami = runCapture(ROOT, wrangler.cmd, [...wrangler.prefix, 'whoami']);
-  if (whoami.status !== 0 && !hasApiToken) {
+  let auth = evaluateWranglerWhoami(whoami);
+  if (!auth.authenticated && !hasApiToken) {
     if (!interactive) {
       throw new DeployAbortError(
         'Cloudflare authentication required. Set CLOUDFLARE_API_TOKEN or run "pnpm exec wrangler login".',
@@ -111,13 +133,19 @@ async function discoverCloudflareAuth(wrangler, { dryRun, interactive, hasApiTok
       );
     }
     whoami = runCapture(ROOT, wrangler.cmd, [...wrangler.prefix, 'whoami']);
+    auth = evaluateWranglerWhoami(whoami);
+    if (!auth.authenticated) {
+      throw new DeployAbortError(
+        'Cloudflare authentication could not be verified after "wrangler login". Set CLOUDFLARE_API_TOKEN or retry "pnpm exec wrangler login".',
+      );
+    }
   }
   ok(
     hasApiToken
       ? 'Cloudflare authentication detected (CLOUDFLARE_API_TOKEN)'
       : 'Cloudflare authentication detected (wrangler OAuth)',
   );
-  return parseAccountsFromWhoami(`${whoami.stdout}\n${whoami.stderr}`);
+  return auth.accounts;
 }
 
 function printCompletionSummary({
@@ -221,7 +249,7 @@ async function main() {
   const baseConfig = parseJsonc(readFileSync(BASE_WRANGLER_PATH, 'utf8'));
   const defaultWorkerName = baseConfig.name || 'clavis';
   const defaultR2Bucket =
-    baseConfig.r2_buckets?.find((b) => b?.binding === 'MAIL_BUCKET')?.bucket_name || 'clavis-mail';
+    baseConfig.r2_buckets?.find((b) => b?.binding === 'MAIL_BUCKET')?.bucket_name || undefined;
 
   const wrangler = resolveWranglerInvoker(ROOT);
   const wranglerVer = runCapture(ROOT, wrangler.cmd, [...wrangler.prefix, '--version']);
@@ -303,9 +331,9 @@ async function main() {
     ok('Web console assets built (apps/web/dist)');
   } else {
     const assetsDir = baseConfig.assets?.directory ? join(ROOT, baseConfig.assets.directory) : null;
-    if (assetsDir && !existsSync(assetsDir)) {
+    if (assetsDir && !hasBuiltWebAssets(assetsDir)) {
       throw new DeployAbortError(
-        `Assets directory "${baseConfig.assets.directory}" does not exist yet. Omit --skip-build or run "pnpm build:web" first.`,
+        `Assets directory "${baseConfig.assets.directory}" is missing or empty (no index.html). Omit --skip-build or run "pnpm build:web" first.`,
       );
     }
     info('Skipping build (--skip-build)');
@@ -359,8 +387,12 @@ async function main() {
         return;
       }
 
-      if (!opts.skipR2) {
+      if (r2Bucket && !opts.skipR2) {
         provisionR2Bucket({ root: ROOT, wrangler, deployEnv, r2Bucket, accountId });
+      } else if (!r2Bucket) {
+        info(
+          'R2 archival bucket not configured (optional) — skipping R2 provisioning (pass --r2-bucket <name> to enable)',
+        );
       }
 
       const workersDevUrl = await deployWorker({
@@ -441,15 +473,17 @@ async function main() {
   );
 }
 
-main().catch((error) => {
-  if (error instanceof DeployAbortError) {
-    if (error.exitCode === 0) {
-      console.log(error.message);
-    } else {
-      fail(error.message);
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    if (error instanceof DeployAbortError) {
+      if (error.exitCode === 0) {
+        console.log(error.message);
+      } else {
+        fail(error.message);
+      }
+      process.exit(error.exitCode);
     }
-    process.exit(error.exitCode);
-  }
-  fail(error instanceof Error ? error.message : String(error));
-  process.exit(1);
-});
+    fail(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  });
+}

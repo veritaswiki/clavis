@@ -1,16 +1,18 @@
 # Getting Started with Clavis
 
+> **中文用户：** 查看带实机截图的零基础手把手教程 → **[Clavis 从零部署与使用完全指南 (zh-CN)](./deploy-guide.zh-CN.md)**
+
 Deploy your own Clavis personal identity layer, zero-knowledge password vault, native OIDC Identity Provider, and AI Key-Custody Gateway inside your Cloudflare account in minutes.
 
-Everything runs on Cloudflare Workers, 5 SQLite-backed Durable Objects, R2, and Cloudflare Email Routing — with **no developer-hosted servers, no SaaS accounts, and no telemetry**.
+Everything runs on Cloudflare Workers, 5 SQLite-backed Durable Objects, optional R2, and Cloudflare Email Routing — with **no developer-hosted servers, no SaaS accounts, and no telemetry**.
 
 ---
 
 ## Prerequisites
 
 - A [Cloudflare account](https://dash.cloudflare.com) (Workers Free works for single-user deployments; Workers Paid adds higher quotas and arbitrary-recipient native `SEND_EMAIL`).
-- **One-time R2 activation (5 seconds, free 10 GB/month tier):** Open **[Cloudflare R2 Overview](https://dash.cloudflare.com/?to=/:account/r2/overview)** and click **Activate R2** once. Cloudflare requires a payment method (card or PayPal) on file and **does not allow the Deploy to Cloudflare button or Wrangler API to opt an account into R2 automatically** — skipping this step triggers Cloudflare error `10042` (`Please enable R2 through the Cloudflare Dashboard`).
-- A domain managed by Cloudflare DNS (for example, `example.com`) so Cloudflare Email Routing can receive mail for per-site aliases (`github.k7m4q9xz2a@example.com`).
+- **No R2 required by default:** Clavis runs cleanly out of the box without activating Cloudflare R2 (zero `10042` errors). If you later want large raw `.eml` archival in R2, activate **[Cloudflare R2 Overview](https://dash.cloudflare.com/?to=/:account/r2/overview)** (free 10 GB/month tier) and pass `--r2-bucket clavis-mail`.
+- *(Optional)* A domain managed by Cloudflare DNS (for example, `example.com`) when you are ready to bind a custom app domain and receive per-site aliases (`github.k7m4q9xz2a@example.com`) via Cloudflare Email Routing.
 - For local CLI deploys only: **Node.js ≥ 22** and **pnpm 12** (`corepack enable`).
 
 ---
@@ -19,21 +21,16 @@ Everything runs on Cloudflare Workers, 5 SQLite-backed Durable Objects, R2, and 
 
 Choose the deployment path that fits your setup.
 
-### Option A: Deploy to Cloudflare Button (fastest — 0 tokens, 0 manual secrets)
+### Option A: Deploy to Cloudflare Button (fastest — 0 tokens, 0 manual secrets, 0 R2 required)
 
 For public repositories and public forks:
-
-> **Before clicking Deploy (first-time R2 users — 5 seconds):**
-> 1. Open **[Cloudflare Dashboard → R2 Object Storage](https://dash.cloudflare.com/?to=/:account/r2/overview)** (this deep link takes you straight to your account's R2 page).
-> 2. Click **Activate R2** (10 GB/month free tier; Cloudflare blocks automated deploy buttons from activating R2 on your behalf).
-> 3. Come back here and click **Deploy to Cloudflare** below. *(If you ever see `error 10042`, activate R2 at that link and retry.)*
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/veritaswiki/clavis)
 
 1. Click **Deploy to Cloudflare** and authorize GitHub/GitLab access.
-2. Cloudflare clones Clavis into your account, auto-provisions the `clavis-mail` R2 bucket and all 5 SQLite Durable Objects (`AccountDO`, `IdentityDO`, `RealtimeDO`, `VaultDO`, `GatewayDO`) from root `wrangler.jsonc`, and builds with `WORKERS_CI=1`.
-3. No manual API tokens or Worker secrets are required — Clavis automatically generates 256-bit wrapping keys and P-256 Web Push VAPID keys inside isolated Durable Object SQLite on first use.
-4. Copy the deployed Worker URL (for example, `https://clavis.<your-subdomain>.workers.dev`) and continue to [Step 2](#step-2-bind-a-custom-domain-recommended).
+2. Cloudflare clones Clavis into your account, auto-provisions all 5 SQLite Durable Objects (`AccountDO`, `IdentityDO`, `RealtimeDO`, `VaultDO`, `GatewayDO`) from root `wrangler.jsonc`, and builds with `WORKERS_CI=1`.
+3. No manual API tokens, R2 buckets, or Worker secrets are required — Clavis automatically generates 256-bit wrapping keys and P-256 Web Push VAPID keys inside isolated Durable Object SQLite on first use.
+4. Copy the deployed Worker URL (for example, `https://clavis.example.workers.dev`) and open `/setup` right away, or continue to [Step 2](#step-2-bind-a-custom-domain-recommended).
 
 > **Note:** Cloudflare's Deploy Button supports public repositories only. If you maintain a private fork, use Option B or Option C below.
 
@@ -103,14 +100,13 @@ pnpm deploy:raw
 
 Running Clavis on your own subdomain (for example, `https://clavis.example.com`) keeps your console URL, Passkey RP ID, OIDC Issuer URL, Bitwarden server URL, and Remote MCP endpoint cleanly anchored to your domain.
 
-You can bind a custom domain (and automatically wire Email Routing) in any of four ways:
+You can bind a custom domain in any of three ways (Clavis never requests a Cloudflare API token inside the web console or modifies your DNS automatically):
 
-1. **Right inside Clavis `/setup` or Settings → Custom app domain (easiest after Deploy button):** Click **Connect your Cloudflare domain & mail automatically**, open the pre-filled Cloudflare token link, paste the one-time token (used in memory only, never stored), select your Cloudflare domain, choose any subdomain prefix (e.g. `clavis.example.com`), and click **Bind domain & enable mail** to configure Custom Domain DNS/TLS, Email Routing Catch-all, and native Email Sending (with 7-day `Email preview` disabled) in one click.
-2. **During CLI deploy:** `pnpm run deploy -- --domain clavis.example.com` (interactive mode also lets you pick an active Cloudflare zone and choose a custom subdomain prefix).
-3. **During GitHub Actions deploy:** set the `custom_domain` workflow input to `clavis.example.com`.
-4. **Manually in Cloudflare Dashboard:**
+1. **Manually in Cloudflare Dashboard (recommended after Deploy button):**
    - Open **[Cloudflare Dashboard → Workers & Pages](https://dash.cloudflare.com/?to=/:account/workers-and-pages) → `clavis` → Settings → Domains & Routes → Add → Custom Domain**, and add `clavis.example.com`. Cloudflare automatically provisions DNS records and TLS certificates while keeping `*.workers.dev` reachable during cutover.
-   - Then open Clavis **Settings → Custom app domain** to save and verify DNS/HTTPS reachability.
+   - Then open Clavis **Settings → Custom app domain** to verify DNS/HTTPS reachability and save your bound hostname.
+2. **During CLI deploy:** `pnpm run deploy -- --domain clavis.example.com`.
+3. **During GitHub Actions deploy:** set the `custom_domain` workflow input to `clavis.example.com`.
 
 > **Passkey RP ID tip:** Register your Passkeys *after* binding your custom domain so WebAuthn credentials are scoped to `clavis.example.com` rather than `*.workers.dev`.
 

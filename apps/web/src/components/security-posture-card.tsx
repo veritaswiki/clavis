@@ -9,6 +9,9 @@ import {
 } from '../lib/audit-verifier';
 import { formatCount, formatDateTime } from '../lib/format';
 import { useI18n } from '../lib/i18n';
+import { useHitstop, useImpactFrame } from '../lib/interaction-craft';
+import { useLocalQueueStatus } from '../lib/local-store';
+import { useRealtimeStatus } from '../lib/realtime';
 import { useToast } from '../lib/toast';
 import { CheckIcon, RefreshIcon, ShieldAlertIcon, ShieldIcon } from './icons';
 import {
@@ -16,6 +19,7 @@ import {
   Button,
   Callout,
   Card,
+  DisclosureSection,
   KeyValueRow,
   SkeletonRow,
   cn,
@@ -54,13 +58,18 @@ export function SecurityPostureCard({
   initialPosture = null,
   initialVerification = null,
 }: SecurityPostureCardProps) {
-  const { locale, t } = useI18n();
+  const { locale, t, tp } = useI18n();
   const toast = useToast();
+  const hitstop = useHitstop(45);
+  const verifyImpact = useImpactFrame(110);
+  const queueStatus = useLocalQueueStatus();
+  const realtimeStatus = useRealtimeStatus();
   const [posture, setPosture] = useState<SecurityPostureDTO | null>(initialPosture);
   const [loading, setLoading] = useState(initialPosture === null);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
+  const [diagOpen, setDiagOpen] = useState(false);
   const [verification, setVerification] = useState<ClientAuditVerificationResult | null>(
     initialVerification,
   );
@@ -90,8 +99,9 @@ export function SecurityPostureCard({
     setVerifying(true);
     setVerifyError(null);
     try {
-      const result = await verifyAuditLedgerClient();
+      const result = await hitstop.execute(() => verifyAuditLedgerClient());
       setVerification(result);
+      verifyImpact.trigger();
       toast.push(
         result.overallVerified ? t('secPosture.verifyToastPass') : t('secPosture.verifyToastFail'),
         result.overallVerified ? 'success' : 'error',
@@ -188,6 +198,8 @@ export function SecurityPostureCard({
             variant="secondary"
             size="sm"
             loading={verifying}
+            {...verifyImpact.dataAttr}
+            className={verifyImpact.className}
             onClick={() => void handleVerifyLedger()}
           >
             {!verifying ? <ShieldIcon className="h-3.5 w-3.5 text-brass-300" /> : null}
@@ -301,6 +313,42 @@ export function SecurityPostureCard({
 
       {verification ? (
         <VerificationBanner verification={verification} locale={locale} />
+      ) : null}
+
+      {posture ? (
+        <DisclosureSection
+          open={diagOpen}
+          onToggle={() => setDiagOpen((prev) => !prev)}
+          className="mt-4 rounded-xl border border-edge-subtle bg-surface-subtle"
+          buttonClassName="px-3.5 py-2.5 text-xs font-medium text-fg-secondary hover:text-fg-primary"
+          bodyClassName="space-y-2 border-t border-edge-subtle px-3.5 py-3 text-xs"
+          header={
+            <div className="flex flex-wrap items-center gap-2">
+              <span>{t('secPosture.advancedDiagTitle')}</span>
+              <Badge tone="violet">{t('secPosture.advancedDiagBadge')}</Badge>
+              <Badge tone="neutral" className="tabular-nums">
+                {tp('entries', totalChained)}
+              </Badge>
+            </div>
+          }
+        >
+          <KeyValueRow
+            label={t('secPosture.cnsaSuiteLabel')}
+            value="ML-DSA-65 (v1) · ML-DSA-87 (CNSA 2.0)"
+            mono
+          />
+          <KeyValueRow
+            label={t('secPosture.localCacheLabel')}
+            value={
+              !queueStatus.online
+                ? t('secPosture.transportOffline')
+                : realtimeStatus.status === 'polling'
+                  ? `${t('secPosture.transportPolling')} · ${queueStatus.pendingCount}`
+                  : `${t('secPosture.transportLive')} · ${queueStatus.pendingCount}`
+            }
+            mono
+          />
+        </DisclosureSection>
       ) : null}
     </Card>
   );

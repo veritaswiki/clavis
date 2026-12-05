@@ -292,7 +292,6 @@ export const WEB_WORKSPACE_KO: Record<WebWorkspaceKey, string> = {
   'sessions.title': '활성 세션',
   'sessions.desc':
     '이 콘솔에 로그인된 브라우저 세션을 관리합니다. 유휴 또는 절대 만료 시간이 지나면 자동으로 종료됩니다.',
-  'sessions.countBadge': '{{count}}개 활성',
   'sessions.revokeOthersBtn': '다른 모든 세션 해지',
   'sessions.unavailableTitle': '활성 세션을 불러올 수 없음',
   'sessions.empty': '활성 세션이 없습니다.',

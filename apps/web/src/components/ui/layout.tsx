@@ -14,7 +14,7 @@ export function Card({
   className?: string;
   as?: 'div' | 'section' | 'article';
 }) {
-  return <Tag className={cn('surface-card rounded-2xl border', className)}>{children}</Tag>;
+  return <Tag className={cn('surface-card rounded-xl border', className)}>{children}</Tag>;
 }
 
 /**
@@ -74,7 +74,7 @@ export function DisclosureSection({
         onClick={onToggle}
         aria-expanded={open}
         className={cn(
-          'flex w-full items-center justify-between gap-2 text-left transition-colors duration-150',
+          'flex w-full cursor-pointer items-center justify-between gap-2 text-left transition-colors duration-150',
           buttonClassName,
         )}
       >
@@ -201,15 +201,17 @@ export function PageHeader({
     <div className="mb-7 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div>
         {eyebrow ? (
-          <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.2em] text-brass-400">
+          <div className="mb-2 font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-brass-400">
             {eyebrow}
           </div>
         ) : null}
-        <h1 className="font-display text-3xl leading-tight tracking-tight text-fg-primary sm:text-[2.15rem]">
+        <h1 className="font-display text-3xl leading-[1.12] tracking-[-0.022em] text-fg-primary text-balance sm:text-[2.15rem]">
           {title}
         </h1>
         {description ? (
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-fg-muted">{description}</p>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-fg-muted text-pretty">
+            {description}
+          </p>
         ) : null}
       </div>
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}

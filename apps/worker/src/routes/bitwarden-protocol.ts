@@ -246,8 +246,10 @@ bitwardenApiRoutes.delete('/ciphers/:id', async (c) => {
     affectedIdentityId?: string | null;
     nativeCount?: number | null;
   }>(getVaultStub(c.env), `/ciphers/${encodeURIComponent(id)}${qs}`, body);
-  for (const r2Key of result.removedR2Keys ?? []) {
-    await c.env.MAIL_BUCKET.delete(r2Key).catch(() => undefined);
+  if (c.env.MAIL_BUCKET) {
+    for (const r2Key of result.removedR2Keys ?? []) {
+      await c.env.MAIL_BUCKET.delete(r2Key).catch(() => undefined);
+    }
   }
   if (result.affectedIdentityId && typeof result.nativeCount === 'number') {
     await syncIdentityVaultCount(c.env, result.affectedIdentityId, result.nativeCount);
@@ -258,6 +260,14 @@ bitwardenApiRoutes.delete('/ciphers/:id', async (c) => {
 
 // Encrypted attachments (stored in R2)
 bitwardenApiRoutes.post('/ciphers/:id/attachment', async (c) => {
+  const bucket = c.env.MAIL_BUCKET;
+  if (!bucket) {
+    throw new ApiError(
+      503,
+      'r2_not_configured',
+      'Encrypted vault attachments require an R2 bucket (MAIL_BUCKET binding). Deploy with --r2-bucket or add r2_buckets to wrangler.jsonc.',
+    );
+  }
   const cipherId = c.req.param('id');
   if (!isUuid(cipherId)) throw new ApiError(400, 'invalid_cipher_id', 'Cipher id must be a UUID');
 
@@ -295,7 +305,7 @@ bitwardenApiRoutes.post('/ciphers/:id/attachment', async (c) => {
 
   const attachmentId = crypto.randomUUID();
   const r2Key = bwAttachmentR2Key(cipherId, attachmentId);
-  await c.env.MAIL_BUCKET.put(r2Key, bytes, {
+  await bucket.put(r2Key, bytes, {
     httpMetadata: { contentType: 'application/octet-stream' },
     customMetadata: { cipherId, attachmentId },
   });
@@ -310,19 +320,27 @@ bitwardenApiRoutes.post('/ciphers/:id/attachment', async (c) => {
     await broadcastBwVaultChange(c.env, cipherId);
     return c.json(result.cipher, 200);
   } catch (error) {
-    await c.env.MAIL_BUCKET.delete(r2Key).catch(() => undefined);
+    await bucket.delete(r2Key).catch(() => undefined);
     throw error;
   }
 });
 
 bitwardenApiRoutes.get('/ciphers/:id/attachment/:attachmentId', async (c) => {
+  const bucket = c.env.MAIL_BUCKET;
+  if (!bucket) {
+    throw new ApiError(
+      503,
+      'r2_not_configured',
+      'Encrypted vault attachments require an R2 bucket (MAIL_BUCKET binding). Deploy with --r2-bucket or add r2_buckets to wrangler.jsonc.',
+    );
+  }
   const cipherId = c.req.param('id');
   const attachmentId = c.req.param('attachmentId');
   const meta = await doJson<{ id: string; r2Key: string; size: number }>(
     getVaultStub(c.env),
     `/ciphers/${encodeURIComponent(cipherId)}/attachments/${encodeURIComponent(attachmentId)}`,
   );
-  const obj = await c.env.MAIL_BUCKET.get(meta.r2Key);
+  const obj = await bucket.get(meta.r2Key);
   if (!obj) throw new ApiError(404, 'attachment_not_found', 'Encrypted attachment payload missing');
   return new Response(obj.body, {
     headers: {
@@ -340,7 +358,9 @@ bitwardenApiRoutes.delete('/ciphers/:id/attachment/:attachmentId', async (c) => 
     getVaultStub(c.env),
     `/ciphers/${encodeURIComponent(cipherId)}/attachments/${encodeURIComponent(attachmentId)}`,
   );
-  await c.env.MAIL_BUCKET.delete(res.r2Key).catch(() => undefined);
+  if (c.env.MAIL_BUCKET) {
+    await c.env.MAIL_BUCKET.delete(res.r2Key).catch(() => undefined);
+  }
   await broadcastBwVaultChange(c.env, cipherId);
   return c.body(null, 200);
 });

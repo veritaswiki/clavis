@@ -387,32 +387,6 @@ export const WEB_VAULT_ES: Record<WebVaultKey, string> = {
   'customDomain.toastVerifiedPending': 'El dominio personalizado aún no sirve Clavis',
   'customDomain.openCfDashboard': 'Abrir dominios personalizados de Cloudflare',
 
-  // One-click Cloudflare domain & mail connect (ephemeral token, never stored)
-  'cfConnect.toggleTitle': 'Conectar tu dominio y correo de Cloudflare automáticamente',
-  'cfConnect.toggleBadge': '1 clic · Sin guardar token',
-  'cfConnect.toggleDesc':
-    'Elige un dominio activo de tu cuenta de Cloudflare, define un subdominio (por ejemplo clavis.example.com) y configura DNS/TLS, Email Routing Catch-all y envío en un clic.',
-  'cfConnect.step1Link': '1. Abrir página de token preconfigurado en Cloudflare',
-  'cfConnect.tokenPlaceholder': 'Pega tu API Token temporal de Cloudflare',
-  'cfConnect.tokenPrivacyNote':
-    'Se usa solo en memoria para esta solicitud; nunca se guarda en SQLite, Durable Objects, R2 ni registros.',
-  'cfConnect.discoverBtn': 'Cargar mis dominios',
-  'cfConnect.noZonesError': 'No se encontraron dominios activos en esta cuenta de Cloudflare.',
-  'cfConnect.zoneLabel': 'Dominio de Cloudflare (también usado para @alias)',
-  'cfConnect.subdomainLabel': 'Prefijo de subdominio para la consola',
-  'cfConnect.subdomainHint': 'Déjalo vacío (o @) para el dominio raíz, o escribe un prefijo como clavis o vault.',
-  'cfConnect.workerLabel': 'Worker de Cloudflare de destino',
-  'cfConnect.previewConsole': 'URL de la consola',
-  'cfConnect.previewMail': 'Alias de correo',
-  'cfConnect.optEmailRouting': 'Activar Email Routing (MX/SPF/DKIM) y dirigir Catch-all a este Worker',
-  'cfConnect.optEmailSending': 'Activar Email Sending nativo y desactivar la retención de vista previa de 7 días',
-  'cfConnect.applyBtn': 'Vincular dominio y activar correo',
-  'cfConnect.resultReadyTitle': 'Dominio y correo de Cloudflare configurados',
-  'cfConnect.resultPartialTitle': 'Dominio vinculado con avisos',
-  'cfConnect.jumpSetupBtn': 'Continuar configuración en {{origin}}',
-  'cfConnect.jumpConsoleBtn': 'Abrir {{origin}}',
-  'cfConnect.toastConnected': 'Dominio de Cloudflare vinculado correctamente',
-
   // Native OIDC Identity Provider
   'oidc.title': 'Proveedor de identidad OIDC',
   'oidc.badgeActive': 'Activo · ES256',

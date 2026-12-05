@@ -10,7 +10,7 @@ import { ThemeProvider } from './lib/theme';
 import { Shell } from './components/shell';
 import { ToastViewport } from './components/toast-viewport';
 import { LogoMark, Wordmark } from './components/clavis-widgets';
-import { Button, Skeleton, SkeletonCard, StandaloneLayout } from './components/ui';
+import { Button, ErrorBoundary, Skeleton, SkeletonCard, StandaloneLayout } from './components/ui';
 import { RefreshIcon } from './components/icons';
 
 const SetupPage = lazy(() => import('./pages/setup').then((m) => ({ default: m.SetupPage })));
@@ -49,7 +49,9 @@ export function App() {
             <RealtimeProvider>
               <VaultProvider>
                 <ToastProvider>
-                  <AppFrame />
+                  <ErrorBoundary>
+                    <AppFrame />
+                  </ErrorBoundary>
                   <ToastViewport />
                 </ToastProvider>
               </VaultProvider>
@@ -110,6 +112,31 @@ function AppFrame() {
   return <RouteView path={path} />;
 }
 
+function prefetchRoute(path: string): void {
+  switch (path) {
+    case '/':
+      void import('./pages/dashboard');
+      break;
+    case '/vault':
+      void import('./pages/vault');
+      break;
+    case '/mail':
+      void import('./pages/mail');
+      break;
+    case '/gateway':
+      void import('./pages/gateway');
+      break;
+    case '/pair':
+      void import('./pages/pair');
+      break;
+    case '/settings':
+      void import('./pages/settings');
+      break;
+    default:
+      break;
+  }
+}
+
 function RouteView({ path }: { path: string }) {
   if (path === '/setup') {
     return (
@@ -134,19 +161,21 @@ function RouteView({ path }: { path: string }) {
   }
 
   return (
-    <Shell>
+    <Shell onPrefetchRoute={prefetchRoute}>
       <div key={path} className="animate-panel-swap">
-        <Suspense fallback={<PageFallback />}>
-          {path === '/' ? <DashboardPage /> : null}
-          {path === '/vault' ? <VaultPage /> : null}
-          {path === '/mail' ? <MailPage /> : null}
-          {path === '/gateway' ? <GatewayPage /> : null}
-          {path === '/pair' ? <PairPage /> : null}
-          {path === '/settings' ? <SettingsPage /> : null}
-          {!['/', '/vault', '/mail', '/gateway', '/pair', '/settings'].includes(path) ? (
-            <NotFoundPage />
-          ) : null}
-        </Suspense>
+        <ErrorBoundary resetKey={path}>
+          <Suspense fallback={<PageFallback />}>
+            {path === '/' ? <DashboardPage /> : null}
+            {path === '/vault' ? <VaultPage /> : null}
+            {path === '/mail' ? <MailPage /> : null}
+            {path === '/gateway' ? <GatewayPage /> : null}
+            {path === '/pair' ? <PairPage /> : null}
+            {path === '/settings' ? <SettingsPage /> : null}
+            {!['/', '/vault', '/mail', '/gateway', '/pair', '/settings'].includes(path) ? (
+              <NotFoundPage />
+            ) : null}
+          </Suspense>
+        </ErrorBoundary>
       </div>
     </Shell>
   );

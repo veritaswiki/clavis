@@ -6,7 +6,7 @@
     <title>Clavis — Your domain. Your identities. Your keys.</title>
     <meta
       name="description"
-      content="Self-hosted personal identity layer & AI agent key-custody gateway running entirely inside your Cloudflare account. Per-site email aliases, zero-knowledge vault, OIDC IdP, Remote MCP, and Varlock bridge."
+      content="Self-hosted personal identity plane and AI agent key-custody gateway running inside your Cloudflare account. Per-site email aliases, zero-knowledge vault, CNSA 2.0 post-quantum audit, OIDC IdP, Remote MCP, and zero-R2 default deploy."
     />
     <meta name="theme-color" content="#07080b" />
     <link rel="canonical" href="https://clavis.wiki/" />
@@ -17,7 +17,7 @@
     <meta property="og:title" content="Clavis — Your domain. Your identities. Your keys." />
     <meta
       property="og:description"
-      content="Self-hosted personal identity layer & AI agent key-custody gateway running entirely inside your Cloudflare account."
+      content="Self-hosted personal identity plane and AI agent key-custody gateway running entirely inside your Cloudflare account. Zero R2 required."
     />
     <meta property="og:image" content="https://clavis.wiki/assets/og-image.png" />
     <meta property="og:image:width" content="1200" />
@@ -26,7 +26,7 @@
     <meta name="twitter:title" content="Clavis — Your domain. Your identities. Your keys." />
     <meta
       name="twitter:description"
-      content="Self-hosted personal identity layer & AI agent key-custody gateway running entirely inside your Cloudflare account."
+      content="Self-hosted personal identity plane and AI agent key-custody gateway running inside your Cloudflare account."
     />
     <meta name="twitter:image" content="https://clavis.wiki/assets/og-image.png" />
     <script src="/assets/theme-init.js"></script>
@@ -38,17 +38,17 @@
     <header class="site-header">
       <div class="container nav-inner">
         <a class="brand" href="/" aria-label="Clavis Home">
-          <img class="brand-mark" src="/assets/favicon.svg" alt="" width="30" height="30" />
+          <img class="brand-mark" src="/assets/favicon.svg" alt="" width="28" height="28" />
           <span class="brand-wordmark">Clavis</span>
           <span class="brand-tag">v0.2</span>
         </a>
 
         <nav class="nav-links" aria-label="Primary">
-          <a href="#features">Features</a>
+          <a href="#architecture">Architecture</a>
+          <a href="#features">Capabilities</a>
           <a href="#ai-custody">AI Custody</a>
-          <a href="#varlock">Varlock</a>
           <a href="/docs/">Docs</a>
-          <a href="/privacy/">Privacy</a>
+          <a class="nav-link-zh" href="/docs/zh/" hreflang="zh-CN">中文部署指南</a>
           <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
         </nav>
 
@@ -89,10 +89,12 @@
     <div id="mobile-drawer-backdrop" class="mobile-drawer-backdrop" hidden></div>
     <div id="mobile-drawer" class="mobile-drawer" hidden>
       <nav aria-label="Mobile navigation">
-        <a href="#features">Features</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#features">Capabilities</a>
         <a href="#ai-custody">AI Custody</a>
         <a href="#varlock">Varlock</a>
-        <a href="/docs/">Docs</a>
+        <a href="/docs/">Operator Docs (EN)</a>
+        <a href="/docs/zh/" hreflang="zh-CN">中文图文部署指南</a>
         <a href="/privacy/">Privacy</a>
         <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
       </nav>
@@ -105,103 +107,117 @@
         >
           Deploy to Cloudflare
         </a>
-        <a
-          class="btn btn-secondary"
-          href="https://github.com/veritaswiki/clavis/releases/latest"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Download Extensions
+        <a class="btn btn-secondary" href="/docs/zh/" hreflang="zh-CN">
+          中文图文部署指南
         </a>
       </div>
     </div>
 
     <main id="main">
-      <!-- Hero -->
+      <!-- Asymmetric 12-Column Editorial Hero -->
       <section class="hero">
         <div class="container">
-          <div class="hero-inner">
-            <div class="eyebrow">
-              <span class="eyebrow-dot" aria-hidden="true"></span>
-              <span>Open Source · Apache-2.0 · Runs on Cloudflare Free Tier</span>
-            </div>
-            <h1>Your domain. Your identities. Your keys.</h1>
-            <p class="hero-subtitle">
-              Self-hosted personal identity layer &amp; AI agent key-custody gateway running entirely
-              inside your Cloudflare account.
-            </p>
-            <div class="hero-ctas">
-              <a
-                class="btn btn-primary"
-                href="https://deploy.workers.cloudflare.com/?url=https://github.com/veritaswiki/clavis"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
-                </svg>
-                <span>Deploy to Cloudflare</span>
-              </a>
-              <a
-                class="btn btn-secondary"
-                href="https://github.com/veritaswiki/clavis"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.18-3.37-1.18-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.53 2.35 1.09 2.92.83.09-.65.35-1.09.64-1.34-2.22-.25-4.56-1.11-4.56-4.95 0-1.09.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.03a9.56 9.56 0 0 1 5 0c1.91-1.3 2.75-1.03 2.75-1.03.55 1.38.2 2.4.1 2.65.64.7 1.03 1.6 1.03 2.69 0 3.85-2.34 4.7-4.57 4.95.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2z" />
-                </svg>
-                <span>Explore on GitHub</span>
-              </a>
-              <a
-                class="btn btn-ghost"
-                href="https://github.com/veritaswiki/clavis/releases/latest"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <polyline points="7 10 12 15 17 10" />
-                  <line x1="12" y1="15" x2="12" y2="3" />
-                </svg>
-                <span>Download Extensions</span>
-              </a>
+          <div class="hero-grid">
+            <div class="hero-main">
+              <span class="eyebrow">Apache-2.0 · Self-Hosted on Cloudflare Free Tier</span>
+              <h1>Your domain. Your identities. Your keys.</h1>
+              <p class="hero-subtitle">
+                Self-hosted personal identity plane and AI agent key-custody gateway running
+                entirely inside your Cloudflare account.
+              </p>
+
+              <div class="hero-ctas">
+                <a
+                  class="btn btn-primary"
+                  href="https://deploy.workers.cloudflare.com/?url=https://github.com/veritaswiki/clavis"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+                  </svg>
+                  <span>Deploy to Cloudflare</span>
+                </a>
+                <a class="btn btn-secondary" href="/docs/zh/" hreflang="zh-CN">
+                  <span>中文图文部署指南</span>
+                </a>
+              </div>
+
+              <div class="hero-links">
+                <a href="/docs/">Read Operator Docs</a>
+                <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
+                <a href="https://github.com/veritaswiki/clavis/releases/latest" target="_blank" rel="noopener noreferrer">Browser Extensions</a>
+              </div>
+
+              <p class="hero-deploy-note">
+                <strong>Zero R2 required. Zero manual secrets.</strong>
+                Fresh Cloudflare accounts deploy in one click on the $0 Workers Free Tier without
+                activating R2 (zero <code>Error 10042</code>). Raw <code>.eml</code> R2 archival is
+                optional opt-in. Need step-by-step screenshots? Open the
+                <a href="/docs/zh/" hreflang="zh-CN">中文图文部署指南</a> or
+                <a href="/docs/">English Operator Docs</a>.
+              </p>
             </div>
 
-            <p class="hero-deploy-note">
-              <strong>First time using Cloudflare R2?</strong>
-              <a
-                href="https://dash.cloudflare.com/?to=/:account/r2/overview"
-                target="_blank"
-                rel="noopener noreferrer"
-              >Enable Free R2 once (5s, 10 GB/mo free)</a>
-              before clicking Deploy — Cloudflare requires a one-time Dashboard click before auto-creating the mail bucket.
-            </p>
-
-            <div class="spec-strip" aria-label="Architecture summary">
-              <div class="spec-item">
-                <span class="spec-label">Infrastructure</span>
-                <span class="spec-value">$0 Workers Free Tier</span>
+            <aside class="hero-aside" aria-label="Cryptographic specification ledger">
+              <div class="spec-ledger">
+                <div class="spec-ledger-head">
+                  <span>Cryptographic Spec Ledger</span>
+                  <span class="spec-ledger-tag">CNSA 2.0 Ready</span>
+                </div>
+                <dl class="spec-ledger-list">
+                  <div class="spec-ledger-row">
+                    <dt>Runtime</dt>
+                    <dd>Cloudflare Worker ($0 Free Tier)</dd>
+                  </div>
+                  <div class="spec-ledger-row">
+                    <dt>State Plane</dt>
+                    <dd>5 SQLite Durable Objects</dd>
+                  </div>
+                  <div class="spec-ledger-row">
+                    <dt>Vault KDF</dt>
+                    <dd>Argon2id (64 MiB) + AES-256-GCM</dd>
+                  </div>
+                  <div class="spec-ledger-row">
+                    <dt>PQ Key Wrap</dt>
+                    <dd class="is-accent">ECDH-P384 + ML-KEM-1024</dd>
+                  </div>
+                  <div class="spec-ledger-row">
+                    <dt>PQ Audit Sign</dt>
+                    <dd class="is-accent">ECDSA-P384 + ML-DSA-87</dd>
+                  </div>
+                  <div class="spec-ledger-row">
+                    <dt>R2 Archive</dt>
+                    <dd class="is-mint">Optional opt-in (0 Error 10042)</dd>
+                  </div>
+                  <div class="spec-ledger-row">
+                    <dt>Telemetry</dt>
+                    <dd>0 servers · 0 beacons · 0 CDNs</dd>
+                  </div>
+                </dl>
+                <div class="spec-ledger-cli">
+                  <code id="hero-cli-deploy"><span class="cli-prompt" aria-hidden="true">$</span>pnpm run deploy</code>
+                  <button
+                    type="button"
+                    class="copy-btn"
+                    data-copy-text="pnpm run deploy"
+                    aria-label="Copy pnpm run deploy command"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="9" y="9" width="13" height="13" rx="2" />
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                    </svg>
+                    <span data-copy-label>Copy</span>
+                  </button>
+                </div>
               </div>
-              <div class="spec-item">
-                <span class="spec-label">State Plane</span>
-                <span class="spec-value">5 SQLite DOs + R2</span>
-              </div>
-              <div class="spec-item">
-                <span class="spec-label">Vault Crypto</span>
-                <span class="spec-value">Argon2id + AES-256-GCM</span>
-              </div>
-              <div class="spec-item">
-                <span class="spec-label">Telemetry</span>
-                <span class="spec-value">Zero Servers · Zero Logs</span>
-              </div>
-            </div>
+            </aside>
           </div>
         </div>
       </section>
 
-      <!-- Architecture Diagram -->
-      <section class="section-tight" aria-labelledby="arch-heading">
+      <!-- 01 / Architecture Diagram -->
+      <section id="architecture" class="section-tight" aria-labelledby="arch-heading">
         <div class="container">
           <div class="section-header">
             <span class="section-kicker">01 / Architecture</span>
@@ -216,7 +232,7 @@
           <div class="arch-frame">
             <div class="arch-bar">
               <span class="arch-bar-title">Clavis Edge Topology</span>
-              <span class="arch-bar-badge">Single-Tenant · Zero Clavis SaaS</span>
+              <span class="arch-bar-meta">Single-Tenant · Zero Clavis SaaS · Zero R2 Required</span>
             </div>
             <div class="arch-svg-wrap">
               <svg
@@ -230,34 +246,34 @@
                   Cloudflare Email Routing, Web Console, Chrome and Firefox extensions, Remote MCP
                   clients, and CLI with Varlock plugin connect to your Clavis Cloudflare Worker,
                   which coordinates five SQLite Durable Objects (AccountDO, IdentityDO, VaultDO,
-                  GatewayDO, RealtimeDO), R2 mail storage, and an optional Cloudflare Secrets Store
-                  KEK inside your Cloudflare account.
+                  GatewayDO, RealtimeDO), optional R2 raw mail archival, and an optional Cloudflare
+                  Secrets Store KEK inside your Cloudflare account.
                 </desc>
 
                 <!-- Cloudflare Account Boundary -->
-                <rect class="arch-boundary" x="352" y="14" width="674" height="404" rx="14" />
+                <rect class="arch-boundary" x="352" y="14" width="674" height="404" rx="12" />
                 <text class="arch-label" x="372" y="38">YOUR CLOUDFLARE ACCOUNT (ISOLATED TRUST BOUNDARY)</text>
 
                 <!-- Left column: Ingress & Client Surfaces -->
                 <text class="arch-label" x="18" y="38">INGRESS &amp; CLIENT SURFACES</text>
 
-                <rect class="arch-node-worker" x="18" y="54" width="290" height="62" rx="10" />
+                <rect class="arch-node-worker" x="18" y="54" width="290" height="62" rx="8" />
                 <text class="arch-title" x="34" y="80">Cloudflare Email Routing</text>
                 <text class="arch-sub" x="34" y="100">Catch-all *@example.com · DMARC trust</text>
 
-                <rect class="arch-node" x="18" y="128" width="290" height="62" rx="10" />
+                <rect class="arch-node" x="18" y="128" width="290" height="62" rx="8" />
                 <text class="arch-title" x="34" y="154">Web Console (React · 5 langs)</text>
                 <text class="arch-sub" x="34" y="174">Passkeys · Aliases · Vault · Custody UI</text>
 
-                <rect class="arch-node-sky" x="18" y="202" width="290" height="62" rx="10" />
+                <rect class="arch-node-sky" x="18" y="202" width="290" height="62" rx="8" />
                 <text class="arch-title" x="34" y="228">Chrome &amp; Firefox Extension</text>
                 <text class="arch-sub" x="34" y="248">MV3 One-Tap · Origin check · OTP stream</text>
 
-                <rect class="arch-node-mint" x="18" y="276" width="290" height="62" rx="10" />
+                <rect class="arch-node-mint" x="18" y="276" width="290" height="62" rx="8" />
                 <text class="arch-title" x="34" y="302">Remote MCP (/mcp)</text>
                 <text class="arch-sub" x="34" y="322">Claude Code · Codex · Cursor · Antigravity</text>
 
-                <rect class="arch-node-violet" x="18" y="350" width="290" height="62" rx="10" />
+                <rect class="arch-node-violet" x="18" y="350" width="290" height="62" rx="8" />
                 <text class="arch-title" x="34" y="376">CLI &amp; Varlock Plugin</text>
                 <text class="arch-sub" x="34" y="396">clavis-cli · clavis-varlock-plugin</text>
 
@@ -278,23 +294,23 @@
                 <polygon class="arch-arrow-muted" points="368,381 360,376.5 360,385.5" />
 
                 <!-- Center: Worker -->
-                <rect class="arch-node-worker" x="374" y="54" width="256" height="350" rx="12" />
+                <rect class="arch-node-worker" x="374" y="54" width="256" height="350" rx="10" />
                 <text class="arch-label" x="392" y="80">CLOUDFLARE WORKER</text>
                 <text class="arch-title" x="392" y="102">clavis Edge Runtime</text>
 
-                <rect class="arch-node-sub" x="390" y="118" width="224" height="36" rx="7" />
+                <rect class="arch-node-sub" x="390" y="118" width="224" height="36" rx="6" />
                 <text class="arch-sub" x="404" y="140">Hono API + email() + SEND_EMAIL</text>
 
-                <rect class="arch-node-sub" x="390" y="164" width="224" height="36" rx="7" />
+                <rect class="arch-node-sub" x="390" y="164" width="224" height="36" rx="6" />
                 <text class="arch-sub" x="404" y="186">Remote MCP Streamable HTTP</text>
 
-                <rect class="arch-node-sub" x="390" y="210" width="224" height="36" rx="7" />
+                <rect class="arch-node-sub" x="390" y="210" width="224" height="36" rx="6" />
                 <text class="arch-sub" x="404" y="232">WebCrypto HMAC &amp; AWS SigV4</text>
 
-                <rect class="arch-node-sub" x="390" y="256" width="224" height="36" rx="7" />
-                <text class="arch-sub" x="404" y="278">Path Policies + USD Quotas</text>
+                <rect class="arch-node-sub" x="390" y="256" width="224" height="36" rx="6" />
+                <text class="arch-sub" x="404" y="278">CNSA 2.0 ML-KEM / ML-DSA Audit</text>
 
-                <rect class="arch-node-sub" x="390" y="302" width="224" height="36" rx="7" />
+                <rect class="arch-node-sub" x="390" y="302" width="224" height="36" rx="6" />
                 <text class="arch-sub" x="404" y="324">Native OIDC + Bitwarden Sync</text>
 
                 <text class="arch-sub" x="392" y="370">Plaintext keys never cross /mcp</text>
@@ -310,51 +326,51 @@
                 <path class="arch-line" d="M654 302 H674" />
                 <path class="arch-line" d="M654 378 H674" />
 
-                <!-- Right inside CF: 5 SQLite Durable Objects + R2 + Secrets Store -->
-                <rect class="arch-node" x="678" y="54" width="330" height="48" rx="9" />
+                <!-- Right inside CF: 5 SQLite Durable Objects + Optional R2 + Optional Secrets Store -->
+                <rect class="arch-node" x="678" y="54" width="330" height="48" rx="8" />
                 <text class="arch-title" x="694" y="75">AccountDO</text>
-                <text class="arch-sub" x="694" y="92">Owner · Aliases · OIDC ES256 · Audit log</text>
+                <text class="arch-sub" x="694" y="92">Owner · Aliases · OIDC ES256 · SHA-512 Audit</text>
 
-                <rect class="arch-node" x="678" y="110" width="330" height="48" rx="9" />
+                <rect class="arch-node" x="678" y="110" width="330" height="48" rx="8" />
                 <text class="arch-title" x="694" y="131">IdentityDO</text>
                 <text class="arch-sub" x="694" y="148">Per-alias mail meta · OTPs · Leak trace</text>
 
-                <rect class="arch-node" x="678" y="166" width="330" height="48" rx="9" />
+                <rect class="arch-node" x="678" y="166" width="330" height="48" rx="8" />
                 <text class="arch-title" x="694" y="187">VaultDO</text>
                 <text class="arch-sub" x="694" y="204">Opaque ciphertext · Bitwarden mobile sync</text>
 
-                <rect class="arch-node-mint" x="678" y="222" width="330" height="48" rx="9" />
+                <rect class="arch-node-mint" x="678" y="222" width="330" height="48" rx="8" />
                 <text class="arch-title" x="694" y="243">GatewayDO</text>
                 <text class="arch-sub" x="694" y="260">AI custody · Path rules · Quotas · WebAuthn</text>
 
-                <rect class="arch-node-sky" x="678" y="278" width="330" height="48" rx="9" />
+                <rect class="arch-node-sky" x="678" y="278" width="330" height="48" rx="8" />
                 <text class="arch-title" x="694" y="299">RealtimeDO</text>
                 <text class="arch-sub" x="694" y="316">Hibernated WebSocket &amp; SSE OTP fan-out</text>
 
-                <!-- R2 + Secrets Store row -->
-                <rect class="arch-node-sub" x="678" y="346" width="160" height="58" rx="9" />
-                <text class="arch-title" x="692" y="370">R2 Bucket</text>
-                <text class="arch-sub" x="692" y="389">clavis-mail (.eml)</text>
+                <!-- Optional R2 + Optional Secrets Store row -->
+                <rect class="arch-node-dashed" x="678" y="346" width="160" height="58" rx="8" />
+                <text class="arch-title" x="692" y="370">R2 Bucket (Optional)</text>
+                <text class="arch-sub" x="692" y="389">Opt-in .eml archival</text>
 
-                <rect class="arch-node-sub" x="848" y="346" width="160" height="58" rx="9" />
+                <rect class="arch-node-dashed" x="848" y="346" width="160" height="58" rx="8" />
                 <text class="arch-title" x="862" y="370">Secrets Store</text>
                 <text class="arch-sub" x="862" y="389">Optional GATEWAY_KEK</text>
               </svg>
             </div>
             <div class="arch-foot">
               <span><strong>Zero backend operated by MateOrg.</strong> Every byte stays inside your Cloudflare account.</span>
-              <span><strong>5 SQLite Durable Objects</strong> auto-provisioned via <code>wrangler.jsonc</code>.</span>
+              <span><strong>5 SQLite Durable Objects</strong> auto-provisioned via <code>wrangler.jsonc</code> — zero R2 required by default.</span>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- 6 Core Capabilities -->
+      <!-- 02 / Core Capabilities — Asymmetric 2-Featured + 4-Row Numbered Index -->
       <section id="features" class="section" aria-labelledby="features-heading">
         <div class="container">
           <div class="section-header">
             <span class="section-kicker">02 / Core Capabilities</span>
-            <h2 id="features-heading">Identity, credentials, and AI custody — engineered as one surface.</h2>
+            <h2 id="features-heading">Identity, credentials, and AI custody engineered as one surface.</h2>
             <p>
               Built clean-room from first principles with TypeScript, Hono, React, WebCrypto, and
               Manifest V3. Every security boundary is enforced in code and tested against real
@@ -362,162 +378,129 @@
             </p>
           </div>
 
-          <div class="card-grid">
-            <article class="card">
-              <div class="card-top">
-                <span class="card-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="2" y="4" width="20" height="16" rx="2" />
-                    <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
-                  </svg>
-                </span>
-                <span class="card-num">01</span>
+          <div class="cap-featured">
+            <article class="cap-pillar">
+              <div class="cap-pillar-head">
+                <span class="cap-index">01 / IDENTITY PLANE</span>
+                <span class="cap-tag-mono">DMARC · Leak Trace · Sandboxed HTML</span>
               </div>
               <h3>Per-Site Email Aliases &amp; DMARC Trust</h3>
               <p>
-                Mint origin-bound aliases like <code>github.k7m4q9xz2a@example.com</code> on your
-                own domain. Reads Cloudflare’s first <code>Authentication-Results</code> header
-                (<code>mx.cloudflare.net</code>), anchors verified status on DMARC, traces leaks,
-                pauses or revokes silently with zero backscatter, and exposes SimpleLogin &amp;
-                Addy.io compatible endpoints.
+                Mint origin-bound aliases on your own domain. Clavis reads Cloudflare's first
+                <code>Authentication-Results</code> header (<code>mx.cloudflare.net</code>), anchors
+                verified status on DMARC, traces leaks, pauses or revokes silently with zero
+                backscatter, and exposes SimpleLogin and Addy.io compatible endpoints.
               </p>
-              <div class="chip-row">
-                <span class="chip">DMARC verified</span>
-                <span class="chip">Leak trace</span>
-                <span class="chip">Sandboxed HTML</span>
+              <div class="cap-artifact" aria-label="Alias verification artifact">
+                <span class="cap-artifact-line"><span class="cap-artifact-key">alias  </span> <span class="cap-artifact-brass">github.k7m4q9xz2a@example.com</span></span>
+                <span class="cap-artifact-line"><span class="cap-artifact-key">origin </span> https://github.com (strict eTLD+1)</span>
+                <span class="cap-artifact-line"><span class="cap-artifact-key">trust  </span> <span class="cap-artifact-ok">mx.cloudflare.net dmarc=pass → verified</span></span>
               </div>
             </article>
 
-            <article class="card">
-              <div class="card-top">
-                <span class="card-icon card-icon-sky" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                    <path d="m9 12 2 2 4-4" />
-                  </svg>
-                </span>
-                <span class="card-num">02</span>
-              </div>
-              <h3>Chrome &amp; Firefox One-Tap Sign-In + OTP Extraction</h3>
-              <p>
-                A Manifest V3 content script shows a Shadow-DOM one-tap card on login forms and
-                independently re-verifies exact origin &amp; eTLD+1 binding (with private suffixes
-                via <code>tldts</code>) before filling. Streams deterministic OTPs and
-                user-confirmed magic links in real time over WebSocket or SSE.
-              </p>
-              <div class="chip-row">
-                <span class="chip">Chromium MV3</span>
-                <span class="chip">Firefox MV3</span>
-                <span class="chip">Anti-phishing</span>
-              </div>
-            </article>
-
-            <article class="card">
-              <div class="card-top">
-                <span class="card-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <rect x="3" y="11" width="18" height="11" rx="2" />
-                    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                  </svg>
-                </span>
-                <span class="card-num">03</span>
-              </div>
-              <h3>Zero-Knowledge Vault + Bitwarden Mobile Sync</h3>
-              <p>
-                Your master passphrase never leaves the browser or extension. Keys derive via
-                Argon2id (64 MiB, 3 iterations, p=4) into a non-extractable AES-256-GCM key with
-                fresh 96-bit IVs and versioned AAD (<code>aadVersion: 2</code>), while
-                <code>VaultDO</code> syncs natively with Bitwarden-compatible mobile apps.
-              </p>
-              <div class="chip-row">
-                <span class="chip">Argon2id</span>
-                <span class="chip">AES-256-GCM</span>
-                <span class="chip">Bitwarden Sync</span>
-              </div>
-            </article>
-
-            <article class="card">
-              <div class="card-top">
-                <span class="card-icon card-icon-violet" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <circle cx="8" cy="15" r="4" />
-                    <path d="M10.85 12.15 19 4" />
-                    <path d="m18 5 2 2" />
-                    <path d="m15 8 2 2" />
-                  </svg>
-                </span>
-                <span class="card-num">04</span>
-              </div>
-              <h3>Native OIDC Identity Provider &amp; Passkeys</h3>
-              <p>
-                Authenticate to your Clavis console with WebAuthn Passkeys (Touch ID, Face ID,
-                YubiKey) and connect self-hosted or third-party OIDC apps via
-                <code>/.well-known/openid-configuration</code>, mandatory PKCE <code>S256</code>,
-                ES256 signed ID tokens, and isolated per-client aliases.
-              </p>
-              <div class="chip-row">
-                <span class="chip">PKCE S256</span>
-                <span class="chip">ES256 JWKS</span>
-                <span class="chip">WebAuthn</span>
-              </div>
-            </article>
-
-            <article class="card">
-              <div class="card-top">
-                <span class="card-icon card-icon-mint" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
-                    <circle cx="12" cy="12" r="3" />
-                  </svg>
-                </span>
-                <span class="card-num">05</span>
+            <article class="cap-pillar">
+              <div class="cap-pillar-head">
+                <span class="cap-index">02 / AGENT CUSTODY</span>
+                <span class="cap-tag-mono">Remote MCP · HMAC/SigV4 · USD Breakers</span>
               </div>
               <h3>Edge AI Key-Custody Gateway</h3>
               <p>
                 Expose a single Remote MCP endpoint (<code>/mcp</code>) so coding agents call APIs
-                without ever seeing plaintext secrets. Enforces strict URL path policies, pure
-                WebCrypto HMAC &amp; AWS SigV4 edge signing, daily call/USD circuit breakers,
-                Touch ID / Face ID async approvals, and governed outbound mail drafts.
+                without ever seeing plaintext secrets. Enforces fail-closed URL path policies, pure
+                WebCrypto HMAC and AWS SigV4 edge signing, daily USD circuit breakers, Touch ID /
+                Face ID approvals, and governed outbound mail drafts.
               </p>
-              <div class="chip-row">
-                <span class="chip">Remote MCP</span>
-                <span class="chip">HMAC &amp; SigV4</span>
-                <span class="chip">USD Breakers</span>
-              </div>
-            </article>
-
-            <article class="card">
-              <div class="card-top">
-                <span class="card-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
-                  </svg>
-                </span>
-                <span class="card-num">06</span>
-              </div>
-              <h3>Zero-Config Cloudflare Deploy</h3>
-              <p>
-                One click provisions the Worker, 5 SQLite Durable Objects, R2 bucket, and managed
-                wrapping + VAPID keys on the <strong>$0 Workers Free Tier</strong>. Attach an
-                external <code>GATEWAY_KEK</code> Worker Secret or Cloudflare Secrets Store binding
-                anytime for transparent, fail-closed key-wrapping separation.
-              </p>
-              <div class="chip-row">
-                <span class="chip">$0 Free Tier</span>
-                <span class="chip">Secrets Store KEK</span>
-                <span class="chip">5 Languages</span>
+              <div class="cap-artifact" aria-label="Custody pipeline artifact">
+                <span class="cap-artifact-line"><span class="cap-artifact-key">route  </span> POST /mcp (JSON-RPC 2.0)</span>
+                <span class="cap-artifact-line"><span class="cap-artifact-key">gate   </span> SSRF → Path → Quota → Touch ID</span>
+                <span class="cap-artifact-line"><span class="cap-artifact-key">egress </span> <span class="cap-artifact-ok">edge-signed · secrets scrubbed</span></span>
               </div>
             </article>
           </div>
+
+          <ol class="cap-ledger">
+            <li class="cap-row">
+              <span class="cap-row-num">03</span>
+              <div class="cap-row-body">
+                <h3>Zero-Knowledge Vault &amp; Bitwarden Mobile Sync</h3>
+                <p>
+                  Your master passphrase never leaves the browser or extension. Keys derive via
+                  Argon2id (64 MiB, 3 iterations, p=4) into a non-extractable AES-256-GCM key with
+                  fresh 96-bit IVs and versioned AAD (<code>aadVersion: 2</code>), while
+                  <code>VaultDO</code> syncs natively with Bitwarden-compatible iOS and Android apps.
+                </p>
+              </div>
+              <div class="cap-row-specs">
+                <span>Argon2id 64 MiB</span>
+                <span>AES-256-GCM AADv2</span>
+                <span>Bitwarden Sync</span>
+              </div>
+            </li>
+
+            <li class="cap-row">
+              <span class="cap-row-num">04</span>
+              <div class="cap-row-body">
+                <h3>Chrome &amp; Firefox One-Tap Sign-In + OTP Extraction</h3>
+                <p>
+                  A Manifest V3 content script renders a Shadow-DOM one-tap card on login forms and
+                  independently re-verifies exact origin and eTLD+1 binding (with private suffixes
+                  via <code>tldts</code>) before filling. Streams deterministic OTPs and
+                  user-confirmed magic links in real time over WebSocket or SSE.
+                </p>
+              </div>
+              <div class="cap-row-specs">
+                <span>Chromium MV3</span>
+                <span>Firefox MV3</span>
+                <span>Anti-phishing</span>
+              </div>
+            </li>
+
+            <li class="cap-row">
+              <span class="cap-row-num">05</span>
+              <div class="cap-row-body">
+                <h3>Native OIDC Identity Provider &amp; Passkeys</h3>
+                <p>
+                  Sign in to your Clavis console with WebAuthn Passkeys (Touch ID, Face ID,
+                  YubiKey) and connect self-hosted or third-party OIDC apps via
+                  <code>/.well-known/openid-configuration</code>, mandatory PKCE <code>S256</code>,
+                  ES256 signed ID tokens, and isolated per-client aliases.
+                </p>
+              </div>
+              <div class="cap-row-specs">
+                <span>PKCE S256</span>
+                <span>ES256 JWKS</span>
+                <span>WebAuthn Passkeys</span>
+              </div>
+            </li>
+
+            <li class="cap-row">
+              <span class="cap-row-num">06</span>
+              <div class="cap-row-body">
+                <h3>Zero-R2 Cloudflare Deploy &amp; CNSA 2.0 Post-Quantum Audit</h3>
+                <p>
+                  One click provisions the Worker, 5 SQLite Durable Objects, and DO-managed
+                  wrapping + VAPID keys on the <strong>$0 Workers Free Tier</strong> with zero R2
+                  prerequisite. Includes hybrid <code>ECDH-P384 + ML-KEM-1024</code> key wrapping,
+                  <code>ECDSA-P384 + ML-DSA-87</code> SHA-512 hash-chained audit logs verifiable in
+                  the browser, and optional R2 or Secrets Store <code>GATEWAY_KEK</code> upgrades.
+                </p>
+              </div>
+              <div class="cap-row-specs">
+                <span>$0 Free Tier</span>
+                <span>Zero R2 Default</span>
+                <span>ML-KEM-1024 / ML-DSA-87</span>
+              </div>
+            </li>
+          </ol>
         </div>
       </section>
 
-      <!-- AI Key-Custody Deep Dive -->
+      <!-- 03 / AI Key-Custody Deep Dive -->
       <section id="ai-custody" class="section" aria-labelledby="custody-heading">
         <div class="container">
           <div class="section-header">
             <span class="section-kicker">03 / Edge AI Key-Custody</span>
-            <h2 id="custody-heading">Give AI agents governed capabilities — never raw API keys.</h2>
+            <h2 id="custody-heading">Give AI agents governed capabilities, never raw API keys.</h2>
             <p>
               Every agent call passes through the Cloudflare edge custody pipeline before any
               credential is unwrapped: SSRF validation, domain allowlist, fail-closed path
@@ -527,11 +510,11 @@
           </div>
 
           <div class="split-grid">
-            <ul class="feature-list">
+            <ul class="spec-rules">
               <li>
-                <div class="feature-list-title">
-                  <span>Strict URL Path Policies</span>
-                  <span class="badge-pill badge-coral">Deny-Overrides-Allow</span>
+                <div class="spec-rules-head">
+                  <span class="spec-rules-title">Strict URL Path Policies</span>
+                  <span class="spec-rules-tag is-coral">DENY-OVERRIDES-ALLOW</span>
                 </div>
                 <p>
                   Canonicalizes <code>.</code> and <code>..</code>, collapses slashes, and fails
@@ -541,9 +524,9 @@
                 </p>
               </li>
               <li>
-                <div class="feature-list-title">
-                  <span>Pure WebCrypto Edge Signing</span>
-                  <span class="badge-pill badge-mint">HMAC &amp; AWS SigV4</span>
+                <div class="spec-rules-head">
+                  <span class="spec-rules-title">Pure WebCrypto Edge Signing</span>
+                  <span class="spec-rules-tag is-mint">HMAC &amp; AWS SIGV4</span>
                 </div>
                 <p>
                   Computes <code>hmac-sha256</code>, <code>hmac-sha512</code>, and native
@@ -552,9 +535,9 @@
                 </p>
               </li>
               <li>
-                <div class="feature-list-title">
-                  <span>Daily USD Circuit Breakers &amp; Touch ID Approvals</span>
-                  <span class="badge-pill badge-brass">Human-in-the-Loop</span>
+                <div class="spec-rules-head">
+                  <span class="spec-rules-title">Daily USD Circuit Breakers &amp; Touch ID Approvals</span>
+                  <span class="spec-rules-tag is-brass">HUMAN-IN-THE-LOOP</span>
                 </div>
                 <p>
                   Set semantic tiers (<code>off</code> / <code>read</code> / <code>confirm</code> /
@@ -563,9 +546,9 @@
                 </p>
               </li>
               <li>
-                <div class="feature-list-title">
-                  <span>Single Remote MCP Endpoint</span>
-                  <span class="badge-pill badge-sky">/mcp JSON-RPC</span>
+                <div class="spec-rules-head">
+                  <span class="spec-rules-title">Single Remote MCP Endpoint</span>
+                  <span class="spec-rules-tag is-sky">/MCP JSON-RPC 2.0</span>
                 </div>
                 <p>
                   Connect Claude Code, Codex, Cursor, and Antigravity to one
@@ -579,7 +562,7 @@
               <div class="code-block">
                 <div class="code-head">
                   <span class="code-title">gateway-policy.json — URL Path Allow/Deny + Edge Custody</span>
-                  <button type="button" class="copy-btn" data-copy-target="code-path-policy">
+                  <button type="button" class="copy-btn" data-copy-target="code-path-policy" aria-label="Copy gateway-policy.json snippet">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <rect x="9" y="9" width="13" height="13" rx="2" />
                       <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -600,7 +583,7 @@
               <div class="code-block">
                 <div class="code-head">
                   <span class="code-title">mcp.json — Streamable HTTP Remote MCP</span>
-                  <button type="button" class="copy-btn" data-copy-target="code-mcp-quick">
+                  <button type="button" class="copy-btn" data-copy-target="code-mcp-quick" aria-label="Copy mcp.json snippet">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <rect x="9" y="9" width="13" height="13" rx="2" />
                       <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -625,16 +608,16 @@
         </div>
       </section>
 
-      <!-- Clavis × Varlock Section -->
+      <!-- 04 / Clavis × Varlock Section -->
       <section id="varlock" class="section" aria-labelledby="varlock-heading">
         <div class="container">
           <div class="section-header">
             <span class="section-kicker">04 / Clavis × Varlock</span>
-            <h2 id="varlock-heading">Built to complement Varlock &amp; Cloudflare Secrets Store.</h2>
+            <h2 id="varlock-heading">Built to complement Varlock and Cloudflare Secrets Store.</h2>
             <p>
               Varlock standardizes Git-safe repository <code>.env.schema</code> validation and
               local <code>varlock proxy</code> workflows. Clavis operates at the personal identity
-              and edge custody layer — and plugs directly into Varlock via
+              and edge custody layer, plugging directly into Varlock via
               <code>clavis-varlock-plugin</code> and <code>clavis varlock-schema</code>.
             </p>
           </div>
@@ -644,7 +627,7 @@
               <div class="code-block">
                 <div class="code-head">
                   <span class="code-title">.env.schema — Generated via clavis varlock-schema</span>
-                  <button type="button" class="copy-btn" data-copy-target="code-varlock-schema">
+                  <button type="button" class="copy-btn" data-copy-target="code-varlock-schema" aria-label="Copy .env.schema snippet">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <rect x="9" y="9" width="13" height="13" rx="2" />
                       <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -677,7 +660,7 @@
               <div class="code-block">
                 <div class="code-head">
                   <span class="code-title">Terminal — Generate schema without fetching plaintext</span>
-                  <button type="button" class="copy-btn" data-copy-target="code-varlock-cli">
+                  <button type="button" class="copy-btn" data-copy-target="code-varlock-cli" aria-label="Copy Varlock CLI commands">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <rect x="9" y="9" width="13" height="13" rx="2" />
                       <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -712,8 +695,8 @@ varlock proxy run -- npm run dev</code></pre>
               <thead>
                 <tr>
                   <th scope="col">Layer</th>
-                  <th scope="col">Varlock + Secrets Store (Repo <code>.env</code> proxy)</th>
-                  <th scope="col" class="col-clavis">Clavis (Personal Identity + Edge MCP Custody)</th>
+                  <th scope="col">Varlock + Secrets Store</th>
+                  <th scope="col" class="col-clavis">Clavis (Identity + Edge Custody)</th>
                   <th scope="col">Used Together</th>
                 </tr>
               </thead>
@@ -729,7 +712,7 @@ varlock proxy run -- npm run dev</code></pre>
                     Cloudflare account.
                   </td>
                   <td>
-                    Keep Varlock’s Git-safe repo schema &amp; local proxy UX backed by your own
+                    Keep Varlock's Git-safe repo schema &amp; local proxy UX backed by your own
                     Clavis vault.
                   </td>
                 </tr>
@@ -767,7 +750,7 @@ varlock proxy run -- npm run dev</code></pre>
                   </td>
                   <td class="col-clavis">
                     Async Touch ID / Face ID approvals, daily call &amp; USD circuit breakers,
-                    fail-closed URL path rules, WebCrypto HMAC/SigV4 signing, immutable audit log.
+                    fail-closed URL path rules, WebCrypto HMAC/SigV4 signing, CNSA 2.0 audit ledger.
                   </td>
                   <td>
                     Require Touch ID approval + short TTL leases for Varlock, and bind Cloudflare
@@ -780,17 +763,18 @@ varlock proxy run -- npm run dev</code></pre>
         </div>
       </section>
 
-      <!-- Security Invariants Strip -->
-      <section class="section" aria-labelledby="invariants-heading">
+      <!-- 05 / Security Invariants Ledger -->
+      <section id="invariants" class="section" aria-labelledby="invariants-heading">
         <div class="container">
           <div class="section-header">
             <span class="section-kicker">05 / Security Invariants</span>
             <h2 id="invariants-heading">Enforced in code, covered by Miniflare tests.</h2>
             <p>
-              Security properties in Clavis are automated invariants — not marketing claims. See
+              Security properties in Clavis are automated invariants, not marketing claims. Read
               the full threat model in the
-              <a href="/docs/#path-policies-signing">documentation</a> or
+              <a class="inline-accent-link" href="/docs/#path-policies-signing">documentation</a> or
               <a
+                class="inline-accent-link"
                 href="https://github.com/veritaswiki/clavis/blob/main/SECURITY.md"
                 target="_blank"
                 rel="noopener noreferrer"
@@ -798,7 +782,7 @@ varlock proxy run -- npm run dev</code></pre>
             </p>
           </div>
 
-          <div class="invariants-grid">
+          <div class="invariants-ledger">
             <article class="invariant">
               <span class="invariant-code">INV-01 · VAULT</span>
               <h3>Zero Plaintext Vault</h3>
@@ -811,17 +795,17 @@ varlock proxy run -- npm run dev</code></pre>
 
             <article class="invariant">
               <span class="invariant-code">INV-02 · CRYPTO</span>
-              <h3>Edge-Only Signing</h3>
+              <h3>Edge-Only &amp; CNSA 2.0</h3>
               <p>
                 <code>hmac-sha256</code>, <code>hmac-sha512</code>, and <code>aws-sigv4</code> sign
-                strictly at the Cloudflare edge over HTTPS, stripping caller auth headers and
-                scrubbing upstream responses.
+                strictly at the edge over HTTPS. Audit chains use SHA-512 with hybrid
+                <code>ECDSA-P384 + ML-DSA-87</code> verifiable in the browser.
               </p>
             </article>
 
             <article class="invariant">
               <span class="invariant-code">INV-03 · GATEWAY</span>
-              <h3>Fail-Closed Path Canonicalization</h3>
+              <h3>Fail-Closed Path Rules</h3>
               <p>
                 Evaluated before approvals, quotas, or key unwrap. Rejects encoded slashes
                 (<code>%2F</code>/<code>%5C</code>), backslashes, matrix params, and root escapes;
@@ -842,22 +826,16 @@ varlock proxy run -- npm run dev</code></pre>
         </div>
       </section>
 
-      <!-- Bottom Deploy CTA -->
+      <!-- Closing Deploy Band -->
       <section class="section-tight" aria-label="Get started with Clavis">
         <div class="container">
           <div class="cta-band">
             <div>
               <h2>Deploy your own Clavis instance in under two minutes.</h2>
               <p>
-                Runs on the Cloudflare Workers Free Tier with zero manual secrets required. First
-                time using R2?
-                <a
-                  class="inline-accent-link"
-                  href="https://dash.cloudflare.com/?to=/:account/r2/overview"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >Activate Free R2 once (5s)</a>
-                before clicking Deploy so Cloudflare can auto-create your mail bucket.
+                Runs on the Cloudflare Workers Free Tier with zero manual secrets and zero R2
+                activation required. Enable optional R2 raw <code>.eml</code> archival anytime
+                later when you need it.
               </p>
             </div>
             <div class="cta-band-actions">
@@ -869,7 +847,8 @@ varlock proxy run -- npm run dev</code></pre>
               >
                 Deploy to Cloudflare
               </a>
-              <a class="btn btn-secondary" href="/docs/">Read the Docs</a>
+              <a class="btn btn-secondary" href="/docs/zh/" hreflang="zh-CN">中文图文部署指南</a>
+              <a class="btn btn-ghost" href="/docs/">Read the Docs</a>
             </div>
           </div>
         </div>
@@ -888,6 +867,7 @@ varlock proxy run -- npm run dev</code></pre>
           </div>
           <nav class="footer-links" aria-label="Footer">
             <a href="/docs/">Docs</a>
+            <a href="/docs/zh/" hreflang="zh-CN">中文部署指南</a>
             <a href="/privacy/">Privacy</a>
             <a href="https://github.com/veritaswiki/clavis" target="_blank" rel="noopener noreferrer">GitHub</a>
             <a

@@ -360,32 +360,6 @@ export const WEB_VAULT_ZH_CN: Record<WebVaultKey, string> = {
   'customDomain.toastVerifiedPending': '自定义域名尚未指向 Clavis 服务',
   'customDomain.openCfDashboard': '打开 Cloudflare 自定义域名设置',
 
-  // One-click Cloudflare domain & mail connect (ephemeral token, never stored)
-  'cfConnect.toggleTitle': '一键选择你的 Cloudflare 域名并开通邮箱',
-  'cfConnect.toggleBadge': '一键直通 · 不存 Token',
-  'cfConnect.toggleDesc':
-    '自动读取你 Cloudflare 账号下的活跃域名，自选主域名与二级域名前缀（如 clavis.example.com），一次性完成自定义域名绑定、Email Routing Catch-all 与出站邮箱隐私加固。',
-  'cfConnect.step1Link': '1. 打开 Cloudflare 预填权限 Token 页面',
-  'cfConnect.tokenPlaceholder': '粘贴一次性 Cloudflare API Token',
-  'cfConnect.tokenPrivacyNote':
-    '仅在当次请求内存中直通 Cloudflare API，绝不写入数据库、Durable Object、R2 或日志。',
-  'cfConnect.discoverBtn': '读取我的域名',
-  'cfConnect.noZonesError': '该 Cloudflare 账号下未发现活跃域名。',
-  'cfConnect.zoneLabel': '选择 Cloudflare 域名（同时作为 @ 邮箱别名域名）',
-  'cfConnect.subdomainLabel': '控制台二级域名前缀',
-  'cfConnect.subdomainHint': '留空或填 @ 表示根域名；推荐填二级前缀（如 clavis、vault、app）。',
-  'cfConnect.workerLabel': '目标 Cloudflare Worker',
-  'cfConnect.previewConsole': '控制台地址',
-  'cfConnect.previewMail': '邮箱别名',
-  'cfConnect.optEmailRouting': '自动开启 Email Routing（MX/SPF/DKIM）并将 Catch-all 指向此 Worker',
-  'cfConnect.optEmailSending': '自动开启原生发信（SEND_EMAIL）并关闭 7 天明文邮件预览留存',
-  'cfConnect.applyBtn': '一键绑定域名并开通邮箱',
-  'cfConnect.resultReadyTitle': '域名与 Cloudflare 邮箱已配置完成',
-  'cfConnect.resultPartialTitle': '域名已绑定（部分邮箱步骤含提示）',
-  'cfConnect.jumpSetupBtn': '前往 {{origin}} 完成初始化',
-  'cfConnect.jumpConsoleBtn': '打开 {{origin}}',
-  'cfConnect.toastConnected': 'Cloudflare 域名已成功绑定',
-
   // Native OIDC Identity Provider
   'oidc.title': 'OIDC 身份提供商',
   'oidc.badgeActive': '已启用 · ES256',

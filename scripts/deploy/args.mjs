@@ -150,7 +150,7 @@ Options:
       --no-notify            Skip welcome handover email prompt.
   -m, --mail-domain <domain> Set default email routing domain for @domain aliases (e.g. example.com).
       --worker-name <name>   Override Worker name from wrangler.jsonc (default: clavis).
-      --r2-bucket <name>     Override R2 bucket name from wrangler.jsonc (default: clavis-mail).
+      --r2-bucket <name>     Optionally bind & provision an R2 bucket (MAIL_BUCKET) for raw .eml archival.
       --account-id <id>      Cloudflare Account ID (auto-discovered via wrangler whoami if omitted).
       --vapid-subject <uri>  VAPID subject for Web Push (default: mailto:noreply@<domain>).
       --dry-run              Run preflight, generate ephemeral config, and run wrangler --dry-run

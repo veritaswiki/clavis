@@ -375,4 +375,45 @@ describe('SSRF-safe custom domain reachability verification', () => {
     expect(result.error).toBeNull();
     expect(calledUrls.every((u) => u.startsWith('https://cloudflare-dns.com/'))).toBe(true);
   });
+
+  it('returns 404 for removed /api/v1/cloudflare/discover and /api/v1/cloudflare/connect routes', async () => {
+    const anonDiscover = await api('/api/v1/cloudflare/discover', {
+      method: 'POST',
+      body: { cfToken: 'dummy-token' },
+    });
+    expect(anonDiscover.status).toBe(404);
+
+    const anonConnect = await api('/api/v1/cloudflare/connect', {
+      method: 'POST',
+      body: {
+        cfToken: 'dummy-token',
+        accountId: 'acc_1',
+        zoneId: 'zone_1',
+        zoneName: 'example.com',
+        workerName: 'clavis',
+      },
+    });
+    expect(anonConnect.status).toBe(404);
+
+    const { cookie } = await seedOwner();
+    const ownerDiscover = await api('/api/v1/cloudflare/discover', {
+      method: 'POST',
+      cookie,
+      body: { cfToken: 'dummy-token' },
+    });
+    expect(ownerDiscover.status).toBe(404);
+
+    const ownerConnect = await api('/api/v1/cloudflare/connect', {
+      method: 'POST',
+      cookie,
+      body: {
+        cfToken: 'dummy-token',
+        accountId: 'acc_1',
+        zoneId: 'zone_1',
+        zoneName: 'example.com',
+        workerName: 'clavis',
+      },
+    });
+    expect(ownerConnect.status).toBe(404);
+  });
 });

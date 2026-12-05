@@ -267,7 +267,6 @@ export const WEB_WORKSPACE_ZH_CN: Record<WebWorkspaceKey, string> = {
   // Active Sessions & Panic Revoke
   'sessions.title': '活跃会话',
   'sessions.desc': '管理当前登录此控制台的浏览器会话；超过空闲或绝对超时后将自动失效。',
-  'sessions.countBadge': '{{count}} 个活跃',
   'sessions.revokeOthersBtn': '注销其他全部会话',
   'sessions.unavailableTitle': '无法获取活跃会话',
   'sessions.empty': '暂无活跃会话。',

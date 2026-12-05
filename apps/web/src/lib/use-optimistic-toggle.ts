@@ -17,12 +17,20 @@ export interface OptimisticToggleConfig<TItem extends { id: string }, TValue> {
   onErrorRefresh: () => Promise<void>;
   pushToast: (message: string, tone: ToastTone, options?: ToastOptions) => void;
   setBusy: (id: string, busy: boolean) => void;
+  isOffline?: () => boolean;
+  enqueueOffline?: (id: string, next: TValue, previous: TValue) => Promise<void> | void;
+  getOfflineToast?: (item: TItem, next: TValue) => { message: string; tone?: ToastTone };
+}
+
+function defaultIsOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
 }
 
 /**
  * Pure async runner shared by `useOptimisticToggle` and unit tests:
  * applies an optimistic list patch, guards stale undo clicks via `expected`,
- * persists to the server, offers a one-click Undo toast, and refreshes on error.
+ * persists to the server (or queues cleanly when offline), offers a one-click
+ * Undo toast, and refreshes on error.
  */
 export async function runOptimisticToggle<TItem extends { id: string }, TValue>(
   config: OptimisticToggleConfig<TItem, TValue>,
@@ -38,8 +46,36 @@ export async function runOptimisticToggle<TItem extends { id: string }, TValue>(
   const previous = config.getValue(live);
   if (expected !== undefined && previous !== expected) return false;
 
+  const patched = config.patchOptimistic(live, next);
   config.setBusy(id, true);
-  config.setItems((list) => list.map((item) => (item.id === id ? config.patchOptimistic(item, next) : item)));
+  config.setItems((list) => list.map((item) => (item.id === id ? patched : item)));
+
+  const offline = config.isOffline ? config.isOffline() : defaultIsOffline();
+  if (offline && config.enqueueOffline) {
+    try {
+      await config.enqueueOffline(id, next, previous);
+      const offlineToast = config.getOfflineToast?.(patched, next) ?? {
+        message: config.getSuccessToast(patched, next).message,
+        tone: 'info' as const,
+      };
+      const allowUndo = offerUndo && (config.canUndo ? config.canUndo(previous) : true);
+      config.pushToast(
+        offlineToast.message,
+        offlineToast.tone ?? 'info',
+        allowUndo
+          ? {
+              action: {
+                label: config.undoLabel,
+                onClick: () => void runOptimisticToggle(config, id, previous, false, next),
+              },
+            }
+          : undefined,
+      );
+      return true;
+    } finally {
+      config.setBusy(id, false);
+    }
+  }
 
   try {
     const updated = await config.persist(id, next);
@@ -74,6 +110,69 @@ export async function runOptimisticToggle<TItem extends { id: string }, TValue>(
   }
 }
 
+export interface OptimisticMutationOptions<TResult = void> {
+  applyOptimistic: () => void;
+  rollback: () => void;
+  persist: () => Promise<TResult>;
+  enqueueOffline?: () => Promise<void> | void;
+  isOffline?: () => boolean;
+  onSuccess?: (result: TResult) => void;
+  onUndo?: () => Promise<void> | void;
+  pushToast?: (message: string, tone: ToastTone, options?: ToastOptions) => void;
+  successMessage?: string;
+  offlineMessage?: string;
+  undoLabel?: string;
+  getErrorMessage?: (err: unknown) => string;
+}
+
+/**
+ * General optimistic mutation helper for vault/mail actions: applies local
+ * state immediately, queues cleanly when offline, offers Undo, and rolls back
+ * deterministically on server failure.
+ */
+export async function runOptimisticMutation<TResult = void>(
+  options: OptimisticMutationOptions<TResult>,
+): Promise<{ ok: boolean; queuedOffline: boolean; result?: TResult }> {
+  options.applyOptimistic();
+
+  const offline = options.isOffline ? options.isOffline() : defaultIsOffline();
+  if (offline && options.enqueueOffline) {
+    await options.enqueueOffline();
+    if (options.pushToast && (options.offlineMessage ?? options.successMessage)) {
+      options.pushToast(
+        options.offlineMessage ?? options.successMessage!,
+        'info',
+        options.onUndo && options.undoLabel
+          ? { action: { label: options.undoLabel, onClick: () => void options.onUndo?.() } }
+          : undefined,
+      );
+    }
+    return { ok: true, queuedOffline: true };
+  }
+
+  try {
+    const result = await options.persist();
+    options.onSuccess?.(result);
+    if (options.pushToast && options.successMessage) {
+      options.pushToast(
+        options.successMessage,
+        'success',
+        options.onUndo && options.undoLabel
+          ? { action: { label: options.undoLabel, onClick: () => void options.onUndo?.() } }
+          : undefined,
+      );
+    }
+    return { ok: true, queuedOffline: false, result };
+  } catch (err) {
+    options.rollback();
+    if (options.pushToast) {
+      const msg = options.getErrorMessage ? options.getErrorMessage(err) : errorMessage(err);
+      options.pushToast(msg, 'error');
+    }
+    return { ok: false, queuedOffline: false };
+  }
+}
+
 export interface UseOptimisticToggleOptions<TItem extends { id: string }, TValue> {
   items: ReadonlyArray<TItem>;
   setItems: Dispatch<SetStateAction<TItem[]>>;
@@ -87,11 +186,13 @@ export interface UseOptimisticToggleOptions<TItem extends { id: string }, TValue
   getErrorMessage?: (err: unknown) => string;
   undoLabel: string;
   onErrorRefresh: () => Promise<void>;
+  enqueueOffline?: (id: string, next: TValue, previous: TValue) => Promise<void> | void;
+  getOfflineToast?: (item: TItem, next: TValue) => { message: string; tone?: ToastTone };
 }
 
 /**
- * Shared busy-set + optimistic state patch + Undo toast + rollback hook
- * for pause/resume and kill-switch actions across Dashboard, Services, and Agents.
+ * Shared busy-set + optimistic state patch + Undo toast + rollback + offline
+ * queue hook for pause/resume, kill-switch, vault, and mail actions.
  */
 export function useOptimisticToggle<TItem extends { id: string }, TValue>(
   options: UseOptimisticToggleOptions<TItem, TValue>,
@@ -129,6 +230,8 @@ export function useOptimisticToggle<TItem extends { id: string }, TValue>(
           getErrorMessage: opts.getErrorMessage,
           undoLabel: opts.undoLabel,
           onErrorRefresh: opts.onErrorRefresh,
+          enqueueOffline: opts.enqueueOffline,
+          getOfflineToast: opts.getOfflineToast,
           pushToast: toast.push,
           setBusy,
         },

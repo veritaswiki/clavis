@@ -36,7 +36,6 @@ export const CANONICAL_SHARED_HELPERS = new Set([
 ]);
 
 export const CANONICAL_CLOUDFLARE_API_FILES = new Set([
-  'apps/worker/src/lib/cloudflare-connect.ts',
   'packages/shared/src/gateway/providers.ts',
   'scripts/lib/cloudflare-api.mjs',
 ]);
@@ -198,9 +197,15 @@ export function checkWranglerParity(root, fileTexts, fail) {
   }
 
   // Extended Wrangler bindings parity (`ssot:wrangler-bindings`)
+  // R2 (`MAIL_BUCKET`) is optional in default `wrangler.jsonc` so fresh Cloudflare accounts
+  // can deploy without activating R2 (avoids Error 10042), while `wrangler.test.jsonc` may
+  // declare it to test R2 archival paths. Every prod R2 binding MUST exist in test config,
+  // and every R2 binding declared in either config MUST be typed on `Env`.
   const prodR2 = (prodWrangler.r2_buckets ?? []).map((b) => b.binding).sort();
   const testR2 = (testWrangler.r2_buckets ?? []).map((b) => b.binding).sort();
-  if (JSON.stringify(prodR2) !== JSON.stringify(testR2)) {
+  const testR2Set = new Set(testR2);
+  const missingTestR2 = prodR2.filter((binding) => !testR2Set.has(binding));
+  if (missingTestR2.length > 0) {
     fail(
       'ssot:wrangler-bindings',
       `r2_buckets binding drift: wrangler.jsonc (${prodR2.join(', ')}) !== apps/worker/wrangler.test.jsonc (${testR2.join(', ')})`,
@@ -229,7 +234,8 @@ export function checkWranglerParity(root, fileTexts, fail) {
 
   const envText = fileTexts.get('apps/worker/src/env.ts') ?? '';
   const envBindings = extractEnvBindingNames(envText);
-  for (const name of collectWranglerBindingNames(prodWrangler)) {
+  const allCheckedBindings = new Set([...collectWranglerBindingNames(prodWrangler), ...testR2]);
+  for (const name of allCheckedBindings) {
     if (!envBindings.has(name)) {
       fail(
         'ssot:wrangler-bindings',

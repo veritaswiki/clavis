@@ -252,13 +252,13 @@ describe('Phase PQ-2: Bank-grade KEK rotation, SHA-512 + ML-DSA-65 audit ledger,
     });
     expect(refused.status).toBe(403);
 
-    // 1. Verify intact chains & independently verify ECDSA-P256+ML-DSA-65 checkpoint signature
+    // 1. Verify intact chains & independently verify CNSA 2.0 ECDSA-P384+ML-DSA-87 checkpoint signature
     const verifyRes = await api('/api/v1/audit/verify', { cookie });
     expect(verifyRes.status).toBe(200);
     const verified = await readJson<AuditVerificationDTO>(verifyRes);
     expect(verified.verified).toBe(true);
     expect(verified.hashAlgorithm).toBe('SHA-512');
-    expect(verified.signatureAlgorithm).toBe('ECDSA-P256+ML-DSA-65');
+    expect(verified.signatureAlgorithm).toBe('ECDSA-P384+ML-DSA-87');
     expect(verified.accountLedger.ok).toBe(true);
     expect(verified.accountLedger.chainedEntries).toBeGreaterThanOrEqual(3);
     expect(verified.accountLedger.headSeq).toBe(verified.accountLedger.chainedEntries);
@@ -661,8 +661,8 @@ describe('Phase PQ-2: Bank-grade KEK rotation, SHA-512 + ML-DSA-65 audit ledger,
     expect(posture.crypto.kekVersion).toBe('v2-hkdf-sha512');
     expect(posture.crypto.vapidEncrypted).toBe(true);
     expect(posture.crypto.vaultKdf).toBe('PBKDF2-SHA256');
-    expect(posture.crypto.pqKemAlgorithm).toBe('ECDH-P256+ML-KEM-768');
-    expect(posture.crypto.pqSigAlgorithm).toBe('ECDSA-P256+ML-DSA-65');
+    expect(posture.crypto.pqKemAlgorithm).toBe('ECDH-P384+ML-KEM-1024');
+    expect(posture.crypto.pqSigAlgorithm).toBe('ECDSA-P384+ML-DSA-87');
     expect(posture.auth.hostCookiePrefix).toBe(true);
     expect(posture.auth.idleTimeoutSeconds).toBe(SESSION_IDLE_TTL_SECONDS);
     expect(posture.auth.activeSessions).toBe(1);
@@ -670,7 +670,7 @@ describe('Phase PQ-2: Bank-grade KEK rotation, SHA-512 + ML-DSA-65 audit ledger,
     expect(posture.auth.singleUseProofEnabled).toBe(true);
     expect(posture.audit.hashAlgorithm).toBe('SHA-512');
     expect(posture.audit.hybridSigningReady).toBe(true);
-    expect(posture.audit.signatureKeyId).toMatch(/^pqsig_/);
+    expect(posture.audit.signatureKeyId).toMatch(/^cnsa2sig_/);
     expect(posture.audit.accountChainedEntries).toBeGreaterThanOrEqual(2);
     expect(posture.checks.length).toBeGreaterThanOrEqual(7);
 

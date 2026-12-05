@@ -40,6 +40,12 @@ export interface VerifyAuditHashChainOptions {
   requireGenesis?: boolean;
   /** Optional expected `prevHash` anchor for the first entry of a non-genesis slice. */
   expectedStartPrevHash?: string;
+  /**
+   * Vacuous truth guard (#40): when false (default), an empty entry list fails
+   * with `{ ok: false, reason: 'empty_chain' }`. Pass `true` only when an empty
+   * ledger is explicitly expected.
+   */
+  allowEmpty?: boolean;
 }
 
 export interface AuditChainVerificationResult {
@@ -97,20 +103,33 @@ export async function computeAuditEntryHash(entry: AuditChainEntryInput): Promis
  * Verify a sequence of audit hash-chain entries in ascending `seq` order.
  * Supports both full-ledger verification from genesis (`requireGenesis: true`)
  * and contiguous tail-slice verification (`requireGenesis: false`).
+ * Rejects empty chains by default (`reason: 'empty_chain'`) unless
+ * `{ allowEmpty: true }` is explicitly passed.
  */
 export async function verifyAuditHashChain(
   entries: readonly AuditChainEntry[],
   options: VerifyAuditHashChainOptions = {},
 ): Promise<AuditChainVerificationResult> {
   if (entries.length === 0) {
+    if (options.allowEmpty === true) {
+      return {
+        ok: true,
+        checkedCount: 0,
+        headSeq: 0,
+        headHash: AUDIT_CHAIN_GENESIS_HASH,
+        genesisVerified: true,
+        brokenAtSeq: null,
+        reason: null,
+      };
+    }
     return {
-      ok: true,
+      ok: false,
       checkedCount: 0,
       headSeq: 0,
       headHash: AUDIT_CHAIN_GENESIS_HASH,
-      genesisVerified: true,
+      genesisVerified: false,
       brokenAtSeq: null,
-      reason: null,
+      reason: 'empty_chain',
     };
   }
 

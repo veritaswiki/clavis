@@ -25,6 +25,8 @@ export function Field({
   children: ReactNode;
   className?: string;
 }) {
+  const errorId = htmlFor ? `${htmlFor}-error` : undefined;
+  const hintId = htmlFor ? `${htmlFor}-hint` : undefined;
   return (
     <div className={cn('space-y-1.5', className)}>
       <label htmlFor={htmlFor} className="block text-xs font-medium tracking-wide text-fg-secondary">
@@ -32,18 +34,20 @@ export function Field({
       </label>
       {children}
       {error ? (
-        <p key={error} className="animate-nudge text-xs text-coral-300" role="alert">
+        <p id={errorId} key={error} className="animate-nudge text-xs text-coral-300" role="alert">
           {error}
         </p>
       ) : hint ? (
-        <p className="text-xs leading-relaxed text-fg-subtle">{hint}</p>
+        <p id={hintId} className="text-xs leading-relaxed text-fg-subtle">
+          {hint}
+        </p>
       ) : null}
     </div>
   );
 }
 
 const inputBase =
-  'w-full rounded-lg border border-edge bg-surface-input text-sm text-fg-primary placeholder:text-fg-subtle transition-[border-color,background-color,box-shadow] duration-150 ease-[var(--ease-apple)] hover:border-edge-strong focus:border-edge-accent focus:bg-surface-input-focus focus:outline-none focus:ring-2 focus:ring-brass-300/20';
+  'w-full rounded-lg border border-edge bg-surface-input text-base sm:text-sm text-fg-primary placeholder:text-fg-subtle transition-[border-color,background-color,box-shadow] duration-150 ease-[var(--ease-apple)] hover:border-edge-strong focus:border-edge-accent focus:bg-surface-input-focus focus:outline-none focus:ring-2 focus:ring-brass-300/20';
 
 export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
   return <input className={cn(inputBase, 'h-10 px-3', className)} {...props} />;
@@ -59,16 +63,15 @@ export function PasswordInput({
     <div className="relative">
       <Input
         type={visible ? 'text' : 'password'}
-        className={cn('pr-10', className)}
+        className={cn('pr-11', className)}
         {...props}
       />
       <button
         type="button"
         onClick={() => setVisible((v) => !v)}
-        className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-fg-subtle transition-[color,background-color,transform] duration-150 ease-[var(--ease-snappy)] hover:bg-surface-hover hover:text-fg-primary active:scale-90"
+        className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-fg-subtle transition-[color,background-color,transform] duration-150 ease-[var(--ease-snappy)] hover:bg-surface-hover hover:text-fg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brass-300/60 active:scale-90"
         aria-label={visible ? t('common.hideSecret') : t('common.showSecret')}
         aria-pressed={visible}
-        tabIndex={-1}
       >
         <span className="relative h-4 w-4">
           <EyeIcon
@@ -120,7 +123,7 @@ export function SearchInput({
           }
         }}
         className={cn(
-          'h-10 w-full rounded-lg border border-transparent bg-transparent pl-9 pr-9 text-sm text-fg-primary placeholder:text-fg-subtle transition-[border-color,background-color,box-shadow] duration-150 ease-[var(--ease-apple)] focus:border-edge-accent focus:bg-surface-input focus:outline-none focus:ring-2 focus:ring-brass-300/20',
+          'h-10 w-full rounded-lg border border-transparent bg-transparent pl-9 pr-9 text-base text-fg-primary placeholder:text-fg-subtle transition-[border-color,background-color,box-shadow] duration-150 ease-[var(--ease-apple)] focus:border-edge-accent focus:bg-surface-input focus:outline-none focus:ring-2 focus:ring-brass-300/20 sm:text-sm',
           className,
         )}
         {...props}
@@ -146,7 +149,7 @@ export function SearchInput({
         aria-label={t('common.clearSearch')}
         aria-hidden={!value}
         className={cn(
-          'absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-fg-muted transition-[opacity,transform,background-color,color] duration-150 ease-[var(--ease-apple)] hover:bg-surface-hover hover:text-fg-primary active:scale-90',
+          'absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-fg-muted transition-[opacity,transform,background-color,color] duration-150 ease-[var(--ease-apple)] hover:bg-surface-hover hover:text-fg-primary active:scale-90',
           value ? 'pointer-events-auto scale-100 opacity-100' : 'pointer-events-none scale-75 opacity-0',
         )}
       >

@@ -61,8 +61,10 @@ export async function deleteIdentityMail(
     lastReceivedAt: string | null;
   }>(getIdentityStub(env, input.identityId), `/mail/${encodeURIComponent(input.messageId)}`);
 
-  if (result.r2Keys.length > 0) {
-    await Promise.all(result.r2Keys.map((key) => env.MAIL_BUCKET.delete(key).catch(() => undefined)));
+  const bucket = env.MAIL_BUCKET;
+  const r2ObjectsDeleted = bucket ? result.r2Keys.length : 0;
+  if (bucket && result.r2Keys.length > 0) {
+    await Promise.all(result.r2Keys.map((key) => bucket.delete(key).catch(() => undefined)));
   }
 
   await doPost(
@@ -81,7 +83,7 @@ export async function deleteIdentityMail(
     detail: {
       identityId: input.identityId,
       messageId: input.messageId,
-      r2ObjectsDeleted: result.r2Keys.length,
+      r2ObjectsDeleted,
     },
   });
 
@@ -94,7 +96,7 @@ export async function deleteIdentityMail(
   return {
     ok: true,
     deletedId: result.deletedId,
-    r2ObjectsDeleted: result.r2Keys.length,
+    r2ObjectsDeleted,
     messageCount: result.messageCount,
   };
 }
@@ -119,6 +121,7 @@ export async function runMailRetentionPurge(
   const cutoffIso = new Date(nowMs - settings.retentionDays * 24 * 60 * 60 * 1000).toISOString();
   const identities = await doJson<IdentityDTO[]>(account, '/identities');
 
+  const bucket = env.MAIL_BUCKET;
   let messagesDeleted = 0;
   let r2ObjectsDeleted = 0;
 
@@ -134,11 +137,11 @@ export async function runMailRetentionPurge(
 
     if (purged.deletedCount === 0) continue;
 
-    if (purged.r2Keys.length > 0) {
+    if (bucket && purged.r2Keys.length > 0) {
       // Delete R2 keys in bounded chunks
       for (let i = 0; i < purged.r2Keys.length; i += 25) {
         const slice = purged.r2Keys.slice(i, i + 25);
-        await Promise.all(slice.map((key) => env.MAIL_BUCKET.delete(key).catch(() => undefined)));
+        await Promise.all(slice.map((key) => bucket.delete(key).catch(() => undefined)));
       }
       r2ObjectsDeleted += purged.r2Keys.length;
     }

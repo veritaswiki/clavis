@@ -2,6 +2,29 @@
 (() => {
   const STORAGE_KEY = 'clavis_site_theme';
   const root = document.documentElement;
+  const isZh = (root.lang || '').toLowerCase().startsWith('zh');
+
+  const i18n = isZh
+    ? {
+        toDark: '切换至深色主题',
+        toLight: '切换至浅色主题',
+        lightOn: '已切换至浅色主题',
+        darkOn: '已切换至深色主题',
+        copied: '已复制',
+        copyFailed: '复制失败',
+        copiedAnnounce: '已复制到剪贴板',
+        copyFailedAnnounce: '复制到剪贴板失败',
+      }
+    : {
+        toDark: 'Switch to dark theme',
+        toLight: 'Switch to light theme',
+        lightOn: 'Light theme enabled',
+        darkOn: 'Dark theme enabled',
+        copied: 'Copied',
+        copyFailed: 'Copy failed',
+        copiedAnnounce: 'Copied to clipboard',
+        copyFailedAnnounce: 'Failed to copy to clipboard',
+      };
 
   const liveRegion = document.createElement('div');
   liveRegion.className = 'sr-only';
@@ -23,16 +46,11 @@
 
   function syncThemeControls(theme) {
     const isLight = theme === 'light';
+    const label = isLight ? i18n.toDark : i18n.toLight;
     document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
       btn.setAttribute('aria-pressed', String(isLight));
-      btn.setAttribute(
-        'aria-label',
-        isLight ? 'Switch to dark theme' : 'Switch to light theme',
-      );
-      btn.setAttribute(
-        'title',
-        isLight ? 'Switch to dark theme' : 'Switch to light theme',
-      );
+      btn.setAttribute('aria-label', label);
+      btn.setAttribute('title', label);
     });
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
@@ -43,14 +61,13 @@
   function applyTheme(next) {
     root.classList.add('theme-transitioning');
     root.dataset.theme = next;
-    root.style.colorScheme = next;
     try {
       window.localStorage.setItem(STORAGE_KEY, next);
     } catch {
       // Ignore storage errors.
     }
     syncThemeControls(next);
-    announce(next === 'light' ? 'Light theme enabled' : 'Dark theme enabled');
+    announce(next === 'light' ? i18n.lightOn : i18n.darkOn);
     window.setTimeout(() => {
       root.classList.remove('theme-transitioning');
     }, 240);
@@ -107,12 +124,13 @@
       const ok = await copyText(text);
       if (resetTimer) window.clearTimeout(resetTimer);
       btn.setAttribute('data-copied', ok ? 'true' : 'error');
+      const feedback = ok ? i18n.copied : i18n.copyFailed;
       if (labelEl) {
-        labelEl.textContent = ok ? 'Copied' : 'Copy failed';
+        labelEl.textContent = feedback;
       } else {
-        btn.textContent = ok ? 'Copied' : 'Copy failed';
+        btn.textContent = feedback;
       }
-      announce(ok ? 'Copied to clipboard' : 'Failed to copy to clipboard');
+      announce(ok ? i18n.copiedAnnounce : i18n.copyFailedAnnounce);
 
       resetTimer = window.setTimeout(() => {
         btn.removeAttribute('data-copied');
@@ -181,10 +199,17 @@
     tabs.forEach((tab, index) => {
       tab.addEventListener('click', () => activate(tab));
       tab.addEventListener('keydown', (e) => {
+        let next = null;
         if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-          e.preventDefault();
           const dir = e.key === 'ArrowRight' ? 1 : -1;
-          const next = tabs[(index + dir + tabs.length) % tabs.length];
+          next = tabs[(index + dir + tabs.length) % tabs.length];
+        } else if (e.key === 'Home') {
+          next = tabs[0];
+        } else if (e.key === 'End') {
+          next = tabs[tabs.length - 1];
+        }
+        if (next) {
+          e.preventDefault();
           activate(next);
           next.focus();
         }

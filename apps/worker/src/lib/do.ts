@@ -1,6 +1,40 @@
+import {
+  CLAVIS_DO_LOCK_ORDER,
+  DeadlineExceededError,
+  LockOrderGraph,
+  withBoundedDeadline,
+  type LockScopeGuard,
+} from '@clavis/shared';
+
 export type Binding = string | number | null;
+export type DoResourceName = (typeof CLAVIS_DO_LOCK_ORDER)[number];
 
 const DO_INTERNAL_ORIGIN = 'https://clavis.internal';
+
+/** Default bounded liveness deadline for internal Durable Object RPC calls (ms). */
+export const DEFAULT_DO_TIMEOUT_MS = 15_000;
+
+/** Canonical DAG lock-order graph preventing cross-DO circular waits (deadlocks). */
+export const CLAVIS_DO_LOCK_GRAPH = new LockOrderGraph(CLAVIS_DO_LOCK_ORDER);
+
+/** Create a per-request/per-saga lock scope guard enforcing `CLAVIS_DO_LOCK_ORDER`. */
+export function createDoLockGuard(): LockScopeGuard {
+  return CLAVIS_DO_LOCK_GRAPH.createGuard();
+}
+
+/** Run a cross-DO operation under strict DAG lock-ordering and non-reentrancy checks. */
+export async function withDoLock<T>(
+  guard: LockScopeGuard,
+  resource: DoResourceName,
+  fn: () => Promise<T> | T,
+): Promise<T> {
+  return guard.withLock(resource, fn);
+}
+
+export interface DoFetchOptions extends RequestInit {
+  /** Optional bounded timeout in ms (defaults to `DEFAULT_DO_TIMEOUT_MS`). */
+  timeoutMs?: number;
+}
 
 export class DOError extends Error {
   readonly status: number;
@@ -19,9 +53,24 @@ export class DOError extends Error {
 export async function doRawFetch(
   stub: DurableObjectStub,
   path: string,
-  init: RequestInit = {},
+  init: DoFetchOptions = {},
 ): Promise<Response> {
-  return stub.fetch(`${DO_INTERNAL_ORIGIN}${path}`, init);
+  const { timeoutMs = DEFAULT_DO_TIMEOUT_MS, ...fetchInit } = init;
+  try {
+    return await withBoundedDeadline(
+      () => stub.fetch(`${DO_INTERNAL_ORIGIN}${path}`, fetchInit),
+      timeoutMs,
+      `do.fetch:${path}`,
+    );
+  } catch (err) {
+    if (err instanceof DeadlineExceededError) {
+      throw new DOError(504, 'do_timeout', err.message, {
+        path,
+        timeoutMs: err.timeoutMs,
+      });
+    }
+    throw err;
+  }
 }
 
 export async function doUpgrade(
@@ -35,7 +84,7 @@ export async function doUpgrade(
 export async function doJson<T>(
   stub: DurableObjectStub,
   path: string,
-  init: RequestInit = {},
+  init: DoFetchOptions = {},
 ): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body !== undefined && !headers.has('content-type')) {
