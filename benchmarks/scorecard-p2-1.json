@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "1.0",
+  "milestone": "clavis/p2-1",
+  "baseRef": "b272168f5459d10b573613e68a3e0e2bb0e542e1",
+  "commitSha": "f47d50851e232210720d2af71f0269b9b07136e4",
+  "generatedAt": "2026-12-06T12:03:57.301Z",
+  "offlineDeterministic": true,
+  "hardware": {
+    "cpuModel": "Intel Xeon Processor (Skylake, IBRS)",
+    "cpuCores": 32,
+    "totalMemoryGb": 62.79,
+    "platform": "linux",
+    "arch": "x64",
+    "nodeVersion": "v22.22.0"
+  },
+  "summary": {
+    "totalDimensionsBenchmarked": 4,
+    "passed": 4,
+    "failed": 0
+  },
+  "dimensions": {
+    "dimension1_zk_aead_envelope": {
+      "status": "passed",
+      "tamperChecks": 50,
+      "tamperRejected": 50,
+      "totalOps": 500,
+      "elapsedMs": 105.86,
+      "opsPerSec": 4723,
+      "p50Ms": 0.164,
+      "p95Ms": 0.2844,
+      "p99Ms": 0.4325
+    },
+    "dimension2_oidc_jwt_es256": {
+      "status": "passed",
+      "algorithm": "ES256",
+      "tamperChecks": 30,
+      "tamperRejected": 30,
+      "totalOps": 300,
+      "elapsedMs": 111.94,
+      "opsPerSec": 2680,
+      "p50Ms": 0.3141,
+      "p95Ms": 0.4621,
+      "p99Ms": 0.6135
+    },
+    "dimension4_mv3_active_tab": {
+      "status": "passed",
+      "manifestVersion": 3,
+      "hasActiveTab": true,
+      "hasScripting": true,
+      "mandatoryHostPermissionsCount": 0,
+      "wildcardHostViolations": 0,
+      "staticContentScripts": false
+    },
+    "dimension5_localfirst_chaos": {
+      "status": "passed",
+      "devices": 5,
+      "concurrentOpsPerDevice": 1200,
+      "converged": true,
+      "dataLoss": 0,
+      "uniqueKeys": 120,
+      "totalOps": 6000,
+      "elapsedMs": 7.69,
+      "opsPerSec": 780160,
+      "p50Ms": 0.0002,
+      "p95Ms": 0.0006,
+      "p99Ms": 0.001
+    }
+  }
+}
