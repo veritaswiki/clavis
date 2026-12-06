@@ -12,7 +12,7 @@ import {
 } from '@clavis/shared';
 import type { Env } from '../env';
 import { getAccountStub, getIdentityStub } from '../lib/account';
-import { DOError, doJson, doRpc } from '../lib/do';
+import { DOError, doRpc } from '../lib/do';
 import { extractEmailDomain, resolveEffectiveMailDomain } from '../lib/domain';
 import { broadcastRealtime, recordAudit } from '../lib/effects';
 import { nowIso, sha256Hex, sha256HexBytes } from '../lib/ids';
@@ -215,9 +215,8 @@ async function processInbound(message: ForwardableEmailMessage, env: Env): Promi
     })
   ) {
     try {
-      const forwarding = await doJson<{ enabled: boolean; destination: string | null }>(
-        account,
-        '/settings/otp-forwarding',
+      const forwarding = await doRpc('account.getOtpForwarding', () =>
+        account.getOtpForwardingRpc(),
       );
       if (forwarding.enabled && forwarding.destination && typeof message.forward === 'function') {
         await message.forward(forwarding.destination);

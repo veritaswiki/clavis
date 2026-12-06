@@ -5,6 +5,7 @@ import {
   type ConnectorFamily,
   type ConnectorKind,
   type CredentialOwnerMode,
+  type ServiceCredentialDTO,
   type ServiceCredentialSource,
   type ServiceCredentialStatus,
   type ServiceCredentialType,
@@ -26,11 +27,15 @@ export class GatewayCredentialStore {
     private readonly secrets: SecretBox,
   ) {}
 
-  listCredentials(): Response {
+  listCredentialsResult(): { items: ServiceCredentialDTO[] } {
     const rows = this.sql.all<CredentialRow>(
       'SELECT * FROM service_credentials ORDER BY updated_at DESC',
     );
-    return internalJson({ items: rows.map(toCredentialDto) });
+    return { items: rows.map(toCredentialDto) };
+  }
+
+  listCredentials(): Response {
+    return internalJson(this.listCredentialsResult());
   }
 
   async createCredential(body: unknown): Promise<Response> {

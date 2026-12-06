@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import type { MailAttachmentDTO, MailDetailDTO, MailSummaryDTO, PageDTO } from '@clavis/shared';
+import type { MailAttachmentDTO, MailDetailDTO } from '@clavis/shared';
 import type { AppEnv } from '../env';
 import {
   buildContentDisposition,
@@ -7,7 +7,7 @@ import {
   parseAttachmentsFromRawEmail,
 } from '../email/attachments';
 import { getIdentityStub, requestIp, requireIdentity } from '../lib/account';
-import { doJson, doPost, doRpc } from '../lib/do';
+import { DOError, doJson, doPost, doRpc } from '../lib/do';
 import { ApiError, safeJsonObject } from '../lib/http';
 import { isUuid } from '../lib/ids';
 import { deleteIdentityMail, setIdentityMailArchived } from '../lib/mail-ops';
@@ -21,16 +21,15 @@ mail.use('*', requireAuth);
 mail.get('/', async (c) => {
   const identityId = requireIdentityId(c);
   await requireIdentity(c, identityId);
-  const params = new URLSearchParams();
   const limit = c.req.query('limit');
   const cursor = c.req.query('cursor');
   const view = c.req.query('view');
-  if (limit) params.set('limit', limit);
-  if (cursor) params.set('cursor', cursor);
-  if (view === 'inbox' || view === 'archived' || view === 'all') params.set('view', view);
-  const page = await doJson<PageDTO<MailSummaryDTO>>(
-    getIdentityStub(c.env, identityId),
-    `/mail${params.size ? `?${params.toString()}` : ''}`,
+  const page = await doRpc('identity.listMail', () =>
+    getIdentityStub(c.env, identityId).listMailRpc({
+      limit: limit ?? null,
+      cursor: cursor ?? null,
+      view: view === 'inbox' || view === 'archived' || view === 'all' ? view : null,
+    }),
   );
   return c.json(page);
 });
@@ -165,11 +164,17 @@ mail.post('/:id/read', async (c) => {
   const identityId = requireIdentityId(c);
   await requireIdentity(c, identityId);
   const messageId = requireMessageId(c.req.param('id'));
-  const summary = await doPost<MailSummaryDTO>(
-    getIdentityStub(c.env, identityId),
-    `/mail/${messageId}/read`,
+  const result = await doRpc('identity.markRead', () =>
+    getIdentityStub(c.env, identityId).markReadRpc(messageId),
   );
-  return c.json(summary);
+  if (!result.ok || !result.message) {
+    throw new DOError(
+      result.status ?? 404,
+      result.code ?? 'mail_not_found',
+      result.error ?? 'Message not found',
+    );
+  }
+  return c.json(result.message);
 });
 
 mail.post('/:id/archive', async (c) => {

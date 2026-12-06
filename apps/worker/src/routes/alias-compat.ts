@@ -90,9 +90,8 @@ export const mobileSettingsRoutes = new Hono<AppEnv>();
 mobileSettingsRoutes.use('*', requireAuth, requireWeb);
 
 mobileSettingsRoutes.get('/otp-forwarding', async (c) => {
-  const settings = await doJson<OtpForwardingSettingsDTO>(
-    getAccountStub(c.env),
-    '/settings/otp-forwarding',
+  const settings = await doRpc('account.getOtpForwarding', () =>
+    getAccountStub(c.env).getOtpForwardingRpc(),
   );
   return c.json(settings);
 });
@@ -225,7 +224,9 @@ simpleLoginRoutes.post('/alias/custom/new', async (c) => {
 
 simpleLoginRoutes.get('/v2/aliases', async (c) => {
   await requireAliasGenKey(c, 'simplelogin');
-  const items = await doJson<IdentityDTO[]>(getAccountStub(c.env), '/identities');
+  const items = await doRpc('account.listIdentities', () =>
+    getAccountStub(c.env).listIdentitiesRpc(),
+  );
   return c.json({ aliases: items.map(toSimpleLoginAlias) });
 });
 
@@ -235,7 +236,9 @@ export const addyAliasRoutes = new Hono<AppEnv>();
 
 addyAliasRoutes.get('/', async (c) => {
   await requireAliasGenKey(c, 'addy');
-  const items = await doJson<IdentityDTO[]>(getAccountStub(c.env), '/identities');
+  const items = await doRpc('account.listIdentities', () =>
+    getAccountStub(c.env).listIdentitiesRpc(),
+  );
   return c.json({ data: items.map(toAddyAlias) });
 });
 

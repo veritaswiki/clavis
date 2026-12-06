@@ -5,13 +5,11 @@ import {
   type IdentityDTO,
   type JitLeaseDTO,
   type MailManageAction,
-  type MailSummaryDTO,
-  type PageDTO,
 } from '@clavis/shared';
 import type { Env } from '../env';
 import type { AgentPrincipal } from '../durable/gateway';
 import { getAccountStub, getGatewayStub, getIdentityStub } from './account';
-import { doJson, doPatch, doPost, doRpc } from './do';
+import { DOError, doPatch, doPost, doRpc } from './do';
 import { broadcastRealtime } from './effects';
 import { createMailDraftSchema } from './gateway-schemas';
 import { futureIso, isUuid } from './ids';
@@ -146,13 +144,17 @@ export async function executeCustodyMail(
   let data: unknown;
   if (input.toolName === 'mail.read') {
     if (input.identityId) {
-      const page = await doJson<PageDTO<MailSummaryDTO>>(
-        getIdentityStub(env, input.identityId),
-        `/mail?limit=${Math.min(20, Math.max(1, input.limit ?? 10))}`,
+      const targetId = input.identityId;
+      const page = await doRpc('identity.listMail', () =>
+        getIdentityStub(env, targetId).listMailRpc({
+          limit: Math.min(20, Math.max(1, input.limit ?? 10)),
+        }),
       );
       data = { messages: page.items };
     } else {
-      const identities = await doJson<IdentityDTO[]>(getAccountStub(env), '/identities');
+      const identities = await doRpc('account.listIdentities', () =>
+        getAccountStub(env).listIdentitiesRpc(),
+      );
       data = {
         identities: identities.map((i) => ({
           id: i.id,
@@ -176,10 +178,17 @@ export async function executeCustodyMail(
     const action = input.action!;
     const actor = `agent:${principal.id}`;
     if (action === 'mark_read') {
-      data = await doPost<MailSummaryDTO>(
-        getIdentityStub(env, identityId),
-        `/mail/${encodeURIComponent(input.messageId!)}/read`,
+      const res = await doRpc('identity.markRead', () =>
+        getIdentityStub(env, identityId).markReadRpc(input.messageId!),
       );
+      if (!res.ok || !res.message) {
+        throw new DOError(
+          res.status ?? 404,
+          res.code ?? 'mail_not_found',
+          res.error ?? 'Message not found',
+        );
+      }
+      data = res.message;
     } else if (action === 'archive' || action === 'unarchive') {
       data = await setIdentityMailArchived(env, {
         identityId,

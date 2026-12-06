@@ -311,12 +311,22 @@ export function syncMailStatsBatch(store: AccountStore, body: unknown): Response
   return internalJson({ ok: true, updated: normalized.length });
 }
 
+export function recordVaultCountResult(
+  store: AccountStore,
+  rawId: unknown,
+  rawCount: unknown,
+): { ok: boolean } {
+  const id = typeof rawId === 'string' ? rawId.trim() : '';
+  if (!id) return { ok: false };
+  const count = typeof rawCount === 'number' && Number.isInteger(rawCount) && rawCount >= 0 ? rawCount : 0;
+  store.db.exec('UPDATE identities SET vault_item_count = ? WHERE id = ?', count, id);
+  return { ok: true };
+}
+
 export function recordVaultCount(
   store: AccountStore,
   id: string,
   body: { count?: number },
 ): Response {
-  const count = Number.isInteger(body.count) && (body.count ?? -1) >= 0 ? (body.count as number) : 0;
-  store.db.exec('UPDATE identities SET vault_item_count = ? WHERE id = ?', count, id);
-  return internalJson({ ok: true });
+  return internalJson(recordVaultCountResult(store, id, body?.count));
 }

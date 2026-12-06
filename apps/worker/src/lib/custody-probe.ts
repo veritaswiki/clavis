@@ -2,12 +2,11 @@ import {
   scrubSecretFromText,
   type AuthInjectionConfig,
   type GatewayProbeResultDTO,
-  type ServiceCredentialDTO,
 } from '@clavis/shared';
 import type { AgentPrincipal } from '../durable/gateway';
 import type { Env } from '../env';
 import { getGatewayStub } from './account';
-import { doPost, doRpc } from './do';
+import { DOError, doRpc } from './do';
 import { fetchWithTimeout } from './fetch';
 import { futureIso } from './ids';
 import { collectDerivedSecretsToScrub, prepareOutboundRequestAuth } from './request-signing';
@@ -154,22 +153,22 @@ export async function executeOwnerProbe(
 > {
   const startedAt = Date.now();
   const allowLocalhostHttp = isNonProdEnv(env);
-  const prep = await doPost<{
-    authorized: boolean;
-    status?: number;
-    error?: string;
-    auditId?: string;
-    credential?: ServiceCredentialDTO;
-    secretValue?: string;
-    targetUrl?: string;
-    targetHost?: string;
-  }>(getGatewayStub(env), '/owner-unwrap', {
-    credentialId,
-    toolName: 'credential.probe',
-    httpMethod: 'GET',
-    url: probeUrl,
-    allowLocalhostHttp,
-  });
+  const prep = await doRpc('gateway.ownerUnwrap', () =>
+    getGatewayStub(env).ownerUnwrapRpc({
+      credentialId,
+      toolName: 'credential.probe',
+      httpMethod: 'GET',
+      url: probeUrl,
+      allowLocalhostHttp,
+    }),
+  );
+  if (!prep.authorized && prep.status === 404) {
+    throw new DOError(
+      404,
+      prep.code ?? 'credential_not_found',
+      prep.error ?? 'Service credential not found',
+    );
+  }
   if (!prep.authorized || !prep.credential || !prep.secretValue || !prep.targetUrl || !prep.targetHost) {
     return {
       ok: false,

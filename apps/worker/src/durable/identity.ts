@@ -14,7 +14,9 @@ import {
   insertMailResult,
   latestOtp,
   listMail,
+  listMailResult,
   markRead,
+  markReadResult,
   purgeMailBefore,
   setMailArchived,
   traceSenders,
@@ -26,7 +28,12 @@ import {
   type IdentityRow,
   type IdentityStore,
 } from './identity/vault';
-import type { IdentityDORpc, InsertMailRpcResult } from './rpc-contracts';
+import type {
+  IdentityDORpc,
+  InsertMailRpcResult,
+  ListMailRpcInput,
+  MarkReadRpcResult,
+} from './rpc-contracts';
 
 /**
  * IdentityDO owns one alias: its strict origin binding, status, encrypted
@@ -55,6 +62,16 @@ export class IdentityDO extends DurableObject<Env> implements IdentityDORpc {
   // Strongly-typed hot-path DO RPC methods (share core logic with fetch()).
   async insertMailRpc(message: InboundMailRecord): Promise<InsertMailRpcResult> {
     return insertMailResult(this.store, message);
+  }
+
+  async listMailRpc(
+    options?: ListMailRpcInput,
+  ): Promise<{ items: MailSummaryDTO[]; nextCursor: string | null }> {
+    return listMailResult(this.store, options);
+  }
+
+  async markReadRpc(id: string): Promise<MarkReadRpcResult> {
+    return markReadResult(this.store, id);
   }
 
   async latestOtpRpc(): Promise<MailSummaryDTO | null> {

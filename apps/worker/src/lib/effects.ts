@@ -57,10 +57,8 @@ export async function syncIdentityVaultCount(
   count: number,
 ): Promise<void> {
   try {
-    await doPost(
-      getAccountStub(env),
-      `/identities/${encodeURIComponent(identityId)}/vault-count`,
-      { count },
+    await doRpc('account.recordVaultCount', () =>
+      getAccountStub(env).recordVaultCountRpc(identityId, count),
     );
   } catch (error) {
     console.error('Vault count sync failed', error instanceof Error ? error.message : 'unknown');

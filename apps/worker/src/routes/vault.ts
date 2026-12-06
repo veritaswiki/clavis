@@ -370,7 +370,7 @@ async function ensureLegacyVaultMigrated(env: Env, identityId?: string): Promise
   if (identityId) {
     targetIds = [identityId];
   } else {
-    const identities = await doJson<IdentityDTO[]>(getAccountStub(env), '/identities');
+    const identities = await doRpc('account.listIdentities', () => getAccountStub(env).listIdentitiesRpc());
     targetIds = identities.map((i) => i.id);
   }
 

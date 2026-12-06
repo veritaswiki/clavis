@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { getAccountStub, getRealtimeStub } from '../lib/account';
-import { doPost, doUpgrade } from '../lib/do';
+import { doPost, doRpc, doUpgrade } from '../lib/do';
 import { ApiError } from '../lib/http';
 import { requireAuth } from '../middleware';
 
@@ -28,9 +28,10 @@ realtime.get('/sse', async (c) => {
 async function consumeTicket(c: Parameters<typeof requireAuth>[0]): Promise<void> {
   const ticket = c.req.query('ticket');
   if (!ticket) throw new ApiError(401, 'ticket_required', 'A realtime ticket is required');
-  try {
-    await doPost(getAccountStub(c.env), '/realtime/consume', { ticket });
-  } catch {
+  const res = await doRpc('account.consumeRealtimeTicket', () =>
+    getAccountStub(c.env).consumeRealtimeTicketRpc(ticket),
+  );
+  if (!res.ok) {
     throw new ApiError(401, 'invalid_ticket', 'Realtime ticket is invalid or expired');
   }
 }

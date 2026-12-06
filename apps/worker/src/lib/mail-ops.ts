@@ -1,12 +1,11 @@
 import type {
-  IdentityDTO,
   MailRetentionPurgeResultDTO,
   MailRetentionSettingsDTO,
   MailSummaryDTO,
 } from '@clavis/shared';
 import type { Env } from '../env';
 import { getAccountStub, getIdentityStub } from './account';
-import { doDelete, doJson, doPost } from './do';
+import { doDelete, doJson, doPost, doRpc } from './do';
 import { broadcastRealtime, recordAudit } from './effects';
 import { nowIso } from './ids';
 
@@ -131,7 +130,7 @@ export async function runMailRetentionPurge(
 
   const nowMs = options.nowMs ?? Date.now();
   const cutoffIso = new Date(nowMs - settings.retentionDays * 24 * 60 * 60 * 1000).toISOString();
-  const identities = await doJson<IdentityDTO[]>(account, '/identities');
+  const identities = await doRpc('account.listIdentities', () => account.listIdentitiesRpc());
 
   const bucket = env.MAIL_BUCKET;
   let messagesDeleted = 0;

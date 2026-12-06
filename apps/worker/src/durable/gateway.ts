@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
+import type { ServiceCredentialDTO } from '@clavis/shared';
 import type { Env } from '../env';
 import { internalError, internalJson } from '../lib/do';
 import { DoSql } from '../lib/do-sql';
@@ -16,6 +17,8 @@ import type {
   AgentAuthRpcResult,
   AuthorizeRpcResult,
   GatewayDORpc,
+  OwnerUnwrapRpcInput,
+  OwnerUnwrapRpcResult,
   RecordExecutionRpcInput,
   RecordExecutionRpcResult,
 } from './rpc-contracts';
@@ -66,6 +69,14 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
 
   async authorizeAndUnwrapRpc(input: AuthorizeInput): Promise<AuthorizeRpcResult> {
     return this.authorizer.authorizeAndUnwrapResult(input);
+  }
+
+  async ownerUnwrapRpc(input: OwnerUnwrapRpcInput): Promise<OwnerUnwrapRpcResult> {
+    return this.authorizer.ownerUnwrapResult(input);
+  }
+
+  async listCredentialsRpc(): Promise<{ items: ServiceCredentialDTO[] }> {
+    return this.credentials.listCredentialsResult();
   }
 
   async recordExecutionRpc(input: RecordExecutionRpcInput): Promise<RecordExecutionRpcResult> {

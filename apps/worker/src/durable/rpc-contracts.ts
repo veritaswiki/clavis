@@ -3,6 +3,8 @@ import type {
   CustodyOutcome,
   IdentityDTO,
   MailSummaryDTO,
+  MailView,
+  OtpForwardingSettingsDTO,
   RealtimeEvent,
   ServiceCredentialDTO,
 } from '@clavis/shared';
@@ -54,14 +56,45 @@ export interface OwnerAuthProofRpcInput {
   sig: string;
 }
 
+export interface IdempotencyBeginRpcInput {
+  key: string;
+  fingerprint: string;
+  ttlSeconds?: number;
+}
+
+export interface IdempotencyBeginRpcResult {
+  ok: boolean;
+  state?: 'acquired' | 'in_flight' | 'replay' | 'fingerprint_mismatch';
+  responseStatus?: number;
+  responseBody?: string;
+  responseContentType?: string;
+  error?: string;
+}
+
+export interface IdempotencyCompleteRpcInput {
+  key: string;
+  fingerprint: string;
+  responseStatus?: number;
+  responseBody?: string;
+  responseContentType?: string;
+  ttlSeconds?: number;
+}
+
 export interface AccountDORpc extends Rpc.DurableObjectBranded {
   validateSessionRpc(token: string): Promise<SessionValidation>;
   getIdentityRpc(id: string): Promise<IdentityDTO | null>;
+  listIdentitiesRpc(): Promise<IdentityDTO[]>;
   getAccountStateRpc(): Promise<AccountState>;
   resolveAliasRpc(localPart: string, domain: string): Promise<{ identity: IdentityDTO | null }>;
   recordAuditRpc(input: AccountAuditRpcInput): Promise<{ ok: boolean }>;
   recordMailStatsRpc(id: string, receivedAt?: string): Promise<{ ok: boolean }>;
+  recordVaultCountRpc(id: string, count: number): Promise<{ ok: boolean }>;
+  getOtpForwardingRpc(): Promise<OtpForwardingSettingsDTO>;
+  consumeRealtimeTicketRpc(ticket: string): Promise<{ ok: boolean }>;
   consumeOwnerAuthProofRpc(proof: OwnerAuthProofRpcInput): Promise<{ valid: boolean }>;
+  beginIdempotencyRpc(input: IdempotencyBeginRpcInput): Promise<IdempotencyBeginRpcResult>;
+  completeIdempotencyRpc(input: IdempotencyCompleteRpcInput): Promise<{ ok: boolean }>;
+  abortIdempotencyRpc(key: string): Promise<{ ok: boolean }>;
 }
 
 export interface AgentAuthRpcResult {
@@ -110,9 +143,31 @@ export interface RecordExecutionRpcResult {
   error?: string;
 }
 
+export interface OwnerUnwrapRpcInput {
+  credentialId: string;
+  toolName?: 'credential.probe' | 'mail.send';
+  httpMethod?: string;
+  url?: string;
+  allowLocalhostHttp?: boolean;
+}
+
+export interface OwnerUnwrapRpcResult {
+  authorized: boolean;
+  status?: number;
+  code?: string;
+  error?: string;
+  auditId?: string;
+  credential?: ServiceCredentialDTO;
+  secretValue?: string;
+  targetUrl?: string;
+  targetHost?: string;
+}
+
 export interface GatewayDORpc extends Rpc.DurableObjectBranded {
   authenticateTokenRpc(token: string): Promise<AgentAuthRpcResult>;
   authorizeAndUnwrapRpc(input: AuthorizeInput): Promise<AuthorizeRpcResult>;
+  ownerUnwrapRpc(input: OwnerUnwrapRpcInput): Promise<OwnerUnwrapRpcResult>;
+  listCredentialsRpc(): Promise<{ items: ServiceCredentialDTO[] }>;
   recordExecutionRpc(input: RecordExecutionRpcInput): Promise<RecordExecutionRpcResult>;
 }
 
@@ -158,7 +213,23 @@ export interface InsertMailRpcResult {
   error?: string;
 }
 
+export interface ListMailRpcInput {
+  limit?: number | string | null;
+  cursor?: string | null;
+  view?: MailView | string | null;
+}
+
+export interface MarkReadRpcResult {
+  ok: boolean;
+  status?: 400 | 404;
+  code?: string;
+  error?: string;
+  message?: MailSummaryDTO;
+}
+
 export interface IdentityDORpc extends Rpc.DurableObjectBranded {
   insertMailRpc(message: InboundMailRecord): Promise<InsertMailRpcResult>;
+  listMailRpc(options?: ListMailRpcInput): Promise<{ items: MailSummaryDTO[]; nextCursor: string | null }>;
+  markReadRpc(id: string): Promise<MarkReadRpcResult>;
   latestOtpRpc(): Promise<MailSummaryDTO | null>;
 }

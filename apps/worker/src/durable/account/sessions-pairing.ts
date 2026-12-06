@@ -385,20 +385,31 @@ export async function createRealtimeTicket(store: AccountStore): Promise<Respons
   return internalJson({ ticket, expiresAt });
 }
 
-export async function consumeRealtimeTicket(
+export async function consumeRealtimeTicketResult(
   store: AccountStore,
-  body: { ticket?: string },
-): Promise<Response> {
-  const ticket = typeof body.ticket === 'string' ? body.ticket : '';
-  if (!ticket) return internalError(401, 'invalid_ticket', 'Realtime ticket is invalid');
+  rawTicket: unknown,
+): Promise<{ ok: boolean }> {
+  const ticket = typeof rawTicket === 'string' ? rawTicket : '';
+  if (!ticket || ticket.length > 256) return { ok: false };
   const hash = await sha256Hex(`realtime:${ticket}`);
   const row = store.db.all<{ ticket_hash: string; expires_at: string; used_at: string | null }>(
     'SELECT * FROM realtime_tickets WHERE ticket_hash = ?',
     hash,
   )[0];
   if (!row || row.used_at || Date.parse(row.expires_at) <= Date.now()) {
-    return internalError(401, 'invalid_ticket', 'Realtime ticket is invalid or expired');
+    return { ok: false };
   }
   store.db.exec('UPDATE realtime_tickets SET used_at = ? WHERE ticket_hash = ?', nowIso(), hash);
-  return internalJson({ ok: true });
+  return { ok: true };
+}
+
+export async function consumeRealtimeTicket(
+  store: AccountStore,
+  body: { ticket?: string },
+): Promise<Response> {
+  const result = await consumeRealtimeTicketResult(store, body?.ticket);
+  if (!result.ok) {
+    return internalError(401, 'invalid_ticket', 'Realtime ticket is invalid or expired');
+  }
+  return internalJson(result);
 }

@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import type { IdentityDTO } from '@clavis/shared';
+import type { IdentityDTO, OtpForwardingSettingsDTO } from '@clavis/shared';
 import type { Env } from '../env';
 import { internalError, internalJson } from '../lib/do';
 import { DoSql, SlidingWindowRateLimiter } from '../lib/do-sql';
@@ -29,8 +29,11 @@ import { handleAppendEvents, handleReadStream, handleSaveSnapshot } from './acco
 import { getFeatureFlagOverrides, setFeatureFlagOverrides } from './account/feature-flags';
 import {
   abortIdempotency,
+  abortIdempotencyResult,
   beginIdempotency,
+  beginIdempotencyResult,
   completeIdempotency,
+  completeIdempotencyResult,
   purgeExpiredIdempotencyKeys,
 } from './account/idempotency-store';
 import {
@@ -38,6 +41,7 @@ import {
   addAuditResult,
   consumePairing,
   consumeRealtimeTicket,
+  consumeRealtimeTicketResult,
   countActiveSessions,
   createPairing,
   createRealtimeTicket,
@@ -61,6 +65,7 @@ import {
   recordMailStats,
   recordMailStatsResult,
   recordVaultCount,
+  recordVaultCountResult,
   resolveAlias,
   resolveAliasResult,
   syncMailStats,
@@ -109,6 +114,9 @@ import {
 import type {
   AccountAuditRpcInput,
   AccountDORpc,
+  IdempotencyBeginRpcInput,
+  IdempotencyBeginRpcResult,
+  IdempotencyCompleteRpcInput,
   OwnerAuthProofRpcInput,
 } from './rpc-contracts';
 
@@ -147,6 +155,10 @@ export class AccountDO extends DurableObject<Env> implements AccountDORpc {
     return findIdentity(this.store, id);
   }
 
+  async listIdentitiesRpc(): Promise<IdentityDTO[]> {
+    return listIdentities(this.store);
+  }
+
   async getAccountStateRpc(): Promise<AccountState> {
     return getAccountStateSnapshot(this.store);
   }
@@ -166,8 +178,32 @@ export class AccountDO extends DurableObject<Env> implements AccountDORpc {
     return recordMailStatsResult(this.store, id, receivedAt);
   }
 
+  async recordVaultCountRpc(id: string, count: number): Promise<{ ok: boolean }> {
+    return recordVaultCountResult(this.store, id, count);
+  }
+
+  async getOtpForwardingRpc(): Promise<OtpForwardingSettingsDTO> {
+    return getOtpForwarding(this.store);
+  }
+
+  async consumeRealtimeTicketRpc(ticket: string): Promise<{ ok: boolean }> {
+    return consumeRealtimeTicketResult(this.store, ticket);
+  }
+
   async consumeOwnerAuthProofRpc(proof: OwnerAuthProofRpcInput): Promise<{ valid: boolean }> {
     return consumeOwnerAuthProofResult(this.store, proof);
+  }
+
+  async beginIdempotencyRpc(input: IdempotencyBeginRpcInput): Promise<IdempotencyBeginRpcResult> {
+    return beginIdempotencyResult(this.store, input);
+  }
+
+  async completeIdempotencyRpc(input: IdempotencyCompleteRpcInput): Promise<{ ok: boolean }> {
+    return completeIdempotencyResult(this.store, input);
+  }
+
+  async abortIdempotencyRpc(key: string): Promise<{ ok: boolean }> {
+    return abortIdempotencyResult(this.store, key);
   }
 
   override async alarm(): Promise<void> {

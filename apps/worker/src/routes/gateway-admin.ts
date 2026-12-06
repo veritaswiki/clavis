@@ -16,7 +16,7 @@ import {
 import type { AppEnv } from '../env';
 import { getGatewayStub } from '../lib/account';
 import { executeOwnerProbe } from '../lib/custody-probe';
-import { doDelete, doJson, doPatch, doPost, doPut } from '../lib/do';
+import { doDelete, doJson, doPatch, doPost, doPut, doRpc } from '../lib/do';
 import { broadcastRealtime } from '../lib/effects';
 import {
   createAgentSchema,
@@ -49,9 +49,8 @@ gatewayAdminRoutes.get('/summary', requireAuth, async (c) => {
 
 // Credentials: web + extension can create & list (supports Chrome extension one-click API key capture)
 gatewayAdminRoutes.get('/credentials', requireAuth, async (c) => {
-  const data = await doJson<{ items: ServiceCredentialDTO[] }>(
-    getGatewayStub(c.env),
-    '/credentials',
+  const data = await doRpc('gateway.listCredentials', () =>
+    getGatewayStub(c.env).listCredentialsRpc(),
   );
   return c.json(data);
 });

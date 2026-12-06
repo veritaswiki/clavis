@@ -31,7 +31,7 @@ const UpdateSchema = z.object({
 identities.use('*', requireAuth);
 
 identities.get('/', async (c) => {
-  return c.json({ items: await doJson<IdentityDTO[]>(getAccountStub(c.env), '/identities') });
+  return c.json({ items: await doRpc('account.listIdentities', () => getAccountStub(c.env).listIdentitiesRpc()) });
 });
 
 identities.post('/', async (c) => {

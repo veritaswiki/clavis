@@ -205,21 +205,22 @@ async function sendViaByoProvider(
   }
 
   const startedAt = Date.now();
-  const unwrapped = await doPost<{
-    authorized: boolean;
-    status?: number;
-    error?: string;
-    credential?: ServiceCredentialDTO;
-    secretValue?: string;
-    targetUrl?: string;
-    targetHost?: string;
-  }>(gateway, '/owner-unwrap', {
-    credentialId: chosenCred.id,
-    toolName: 'mail.send',
-    httpMethod: 'POST',
-    url: provider.url,
-    allowLocalhostHttp: isNonProdEnv(env),
-  });
+  const unwrapped = await doRpc('gateway.ownerUnwrap', () =>
+    gateway.ownerUnwrapRpc({
+      credentialId: chosenCred.id,
+      toolName: 'mail.send',
+      httpMethod: 'POST',
+      url: provider.url,
+      allowLocalhostHttp: isNonProdEnv(env),
+    }),
+  );
+  if (!unwrapped.authorized && unwrapped.status === 404) {
+    throw new DOError(
+      404,
+      unwrapped.code ?? 'credential_not_found',
+      unwrapped.error ?? 'Service credential not found',
+    );
+  }
 
   if (!unwrapped.authorized || !unwrapped.credential || !unwrapped.secretValue || !unwrapped.targetUrl) {
     return {
@@ -348,7 +349,7 @@ export async function sendMailDraft(
     throw new DOError(404, 'identity_not_found', 'Identity not found');
   }
 
-  const creds = await doJson<{ items: ServiceCredentialDTO[] }>(gateway, '/credentials');
+  const creds = await doRpc('gateway.listCredentials', () => gateway.listCredentialsRpc());
 
   // Explicit BYO provider selection bypasses native SEND_EMAIL as requested by the user.
   if (input.credentialId) {

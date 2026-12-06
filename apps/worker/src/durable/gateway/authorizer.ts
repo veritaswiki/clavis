@@ -6,7 +6,7 @@ import {
 import { internalError, internalJson } from '../../lib/do';
 import type { DoSql } from '../../lib/do-sql';
 import { futureIso, nowIso, randomToken } from '../../lib/ids';
-import type { AuthorizeRpcResult } from '../rpc-contracts';
+import type { AuthorizeRpcResult, OwnerUnwrapRpcResult } from '../rpc-contracts';
 import { expireStaleApprovals } from './approvals';
 import {
   canConsumeApprovalRow,
@@ -51,29 +51,43 @@ export class CustodyAuthorizer {
    * or send mail drafts via BYO providers, while enforcing active credential status,
    * strict anti-SSRF validation, and accurate tool-attributed audit logging.
    */
-  async ownerUnwrap(body: unknown): Promise<Response> {
-    const input = body as {
-      credentialId: string;
-      toolName?: 'credential.probe' | 'mail.send';
-      httpMethod?: string;
-      url?: string;
-      allowLocalhostHttp?: boolean;
-    };
-    const toolName = input.toolName === 'mail.send' ? 'mail.send' : 'credential.probe';
+  async ownerUnwrapResult(body: unknown): Promise<OwnerUnwrapRpcResult> {
+    const input = (body && typeof body === 'object' ? body : null) as {
+      credentialId?: unknown;
+      toolName?: unknown;
+      httpMethod?: unknown;
+      url?: unknown;
+      allowLocalhostHttp?: unknown;
+    } | null;
+    const credentialId = typeof input?.credentialId === 'string' ? input.credentialId.trim() : '';
+    if (!credentialId) {
+      return {
+        authorized: false,
+        status: 404,
+        code: 'credential_not_found',
+        error: 'Service credential not found',
+      };
+    }
+    const toolName = input?.toolName === 'mail.send' ? 'mail.send' : 'credential.probe';
     const httpMethod =
-      typeof input.httpMethod === 'string' && input.httpMethod.trim()
+      typeof input?.httpMethod === 'string' && input.httpMethod.trim()
         ? input.httpMethod.trim().toUpperCase()
         : toolName === 'mail.send'
           ? 'POST'
           : 'GET';
     const cred = this.sql.one<CredentialRow>(
       'SELECT * FROM service_credentials WHERE id = ?',
-      input.credentialId,
+      credentialId,
     );
     if (!cred) {
-      return internalError(404, 'credential_not_found', 'Service credential not found');
+      return {
+        authorized: false,
+        status: 404,
+        code: 'credential_not_found',
+        error: 'Service credential not found',
+      };
     }
-    const refuseOwner = async (reason: string, actionSummary: string): Promise<Response> => {
+    const refuseOwner = async (reason: string, actionSummary: string): Promise<OwnerUnwrapRpcResult> => {
       const auditId = await this.quotas.insertAudit({
         outcome: 'refused',
         refusalReason: reason,
@@ -89,7 +103,7 @@ export class CustodyAuthorizer {
         costEstimateUsd: 0,
         latencyMs: 0,
       });
-      return internalJson({ authorized: false, status: 403, error: reason, auditId });
+      return { authorized: false, status: 403, error: reason, auditId };
     };
     if (cred.status !== 'active') {
       return refuseOwner(
@@ -98,23 +112,36 @@ export class CustodyAuthorizer {
       );
     }
     const allowedDomains = JSON.parse(cred.allowed_domains_json) as string[];
+    const url = typeof input?.url === 'string' ? input.url : undefined;
     const targetUrl =
-      input.url ?? cred.probe_url ?? `https://${allowedDomains[0].replace(/^\*\./, '')}/`;
+      url ?? cred.probe_url ?? `https://${allowedDomains[0].replace(/^\*\./, '')}/`;
     const targetCheck = validateUpstreamTarget(targetUrl, allowedDomains, {
-      allowLocalhostHttp: input.allowLocalhostHttp,
+      allowLocalhostHttp: input?.allowLocalhostHttp === true,
     });
     if (!targetCheck.ok) {
       return refuseOwner(targetCheck.reason, `Owner ${toolName} blocked (${targetUrl})`);
     }
     const secretValue = await this.secrets.decryptSecret(cred);
     this.sql.exec('UPDATE service_credentials SET last_used_at = ? WHERE id = ?', nowIso(), cred.id);
-    return internalJson({
+    return {
       authorized: true,
       credential: toCredentialDto(cred),
       secretValue,
       targetUrl: targetCheck.url.toString(),
       targetHost: targetCheck.hostname,
-    });
+    };
+  }
+
+  async ownerUnwrap(body: unknown): Promise<Response> {
+    const result = await this.ownerUnwrapResult(body);
+    if (!result.authorized && result.status === 404) {
+      return internalError(
+        404,
+        result.code ?? 'credential_not_found',
+        result.error ?? 'Service credential not found',
+      );
+    }
+    return internalJson(result);
   }
 
   async authorizeAndUnwrap(body: unknown): Promise<Response> {

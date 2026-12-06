@@ -11,7 +11,7 @@ import {
 } from '@clavis/shared';
 import type { InboundMailRecord } from '../../email/types';
 import { internalError, internalJson } from '../../lib/do';
-import type { InsertMailRpcResult } from '../rpc-contracts';
+import type { InsertMailRpcResult, ListMailRpcInput, MarkReadRpcResult } from '../rpc-contracts';
 import { nowIso } from '../../lib/ids';
 import { mailR2Keys } from '../../lib/r2-keys';
 import type { IdentityStore } from './vault';
@@ -289,13 +289,14 @@ export function insertMail(store: IdentityStore, body: { message?: InboundMailRe
   );
 }
 
-export function listMail(
+export function listMailResult(
   store: IdentityStore,
-  url: URL,
+  options?: ListMailRpcInput | null,
 ): { items: MailSummaryDTO[]; nextCursor: string | null } {
-  const limit = Math.min(MAX_MAIL_PAGE, Math.max(1, Number(url.searchParams.get('limit') ?? 20) || 20));
-  const cursor = decodeCursor(url.searchParams.get('cursor'));
-  const rawView = url.searchParams.get('view');
+  const rawLimit = options?.limit;
+  const limit = Math.min(MAX_MAIL_PAGE, Math.max(1, Number(rawLimit ?? 20) || 20));
+  const cursor = decodeCursor(typeof options?.cursor === 'string' ? options.cursor : null);
+  const rawView = options?.view;
   const view: MailView =
     rawView === 'archived' || rawView === 'all' ? rawView : 'inbox';
 
@@ -323,6 +324,17 @@ export function listMail(
   };
 }
 
+export function listMail(
+  store: IdentityStore,
+  url: URL,
+): { items: MailSummaryDTO[]; nextCursor: string | null } {
+  return listMailResult(store, {
+    limit: url.searchParams.get('limit'),
+    cursor: url.searchParams.get('cursor'),
+    view: url.searchParams.get('view'),
+  });
+}
+
 export function getMail(store: IdentityStore, id: string): Response {
   const row = store.db.all<MessageRow>('SELECT * FROM messages WHERE id = ?', id)[0];
   if (!row) return internalError(404, 'mail_not_found', 'Message not found');
@@ -337,12 +349,30 @@ export function latestOtp(store: IdentityStore): MailSummaryDTO | null {
   return row ? toSummary(row) : null;
 }
 
-export function markRead(store: IdentityStore, id: string): Response {
+export function markReadResult(store: IdentityStore, rawId: unknown): MarkReadRpcResult {
+  const id = typeof rawId === 'string' ? rawId.trim() : '';
+  if (!id) {
+    return { ok: false, status: 400, code: 'invalid_request', error: 'Message id is required' };
+  }
   const row = store.db.all<MessageRow>('SELECT * FROM messages WHERE id = ?', id)[0];
-  if (!row) return internalError(404, 'mail_not_found', 'Message not found');
+  if (!row) {
+    return { ok: false, status: 404, code: 'mail_not_found', error: 'Message not found' };
+  }
   store.db.exec('UPDATE messages SET read_at = COALESCE(read_at, ?) WHERE id = ?', nowIso(), id);
   const updated = store.db.all<MessageRow>('SELECT * FROM messages WHERE id = ?', id)[0];
-  return internalJson(toSummary(updated));
+  return { ok: true, message: toSummary(updated) };
+}
+
+export function markRead(store: IdentityStore, id: string): Response {
+  const result = markReadResult(store, id);
+  if (!result.ok || !result.message) {
+    return internalError(
+      result.status ?? 404,
+      result.code ?? 'mail_not_found',
+      result.error ?? 'Message not found',
+    );
+  }
+  return internalJson(result.message);
 }
 
 export function setMailArchived(
