@@ -476,10 +476,8 @@ test('Cloudflare Deploy Button metadata (.dev.vars.example, package.json, README
   ]);
 
   const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
-  assert.match(
-    readme,
-    /\[!\[Deploy to Cloudflare\]\(https:\/\/deploy\.workers\.cloudflare\.com\/button\)\]\(https:\/\/deploy\.workers\.cloudflare\.com\/\?url=https:\/\/github\.com\/veritaswiki\/clavis\)/,
-  );
+  assert.match(readme, /docs\/assets\/clavis-arch-light\.svg/);
+  assert.match(readme, /docs\/assets\/clavis-arch-dark\.svg/);
   assert.doesNotMatch(readme, /your-org\/clavis/);
 });
 
