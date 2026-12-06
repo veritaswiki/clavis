@@ -31,7 +31,8 @@
     "./resilience": "./src/resilience.ts",
     "./event-sourcing": "./src/event-sourcing.ts",
     "./anomaly": "./src/anomaly.ts",
-    "./invariants": "./src/invariants.ts"
+    "./invariants": "./src/invariants.ts",
+    "./localfirst-compat": "./src/localfirst-compat.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

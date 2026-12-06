@@ -6,6 +6,7 @@ import {
   type MailManageAction,
 } from '@clavis/shared';
 import type { AppEnv } from '../env';
+import type { AgentPrincipal } from '../durable/gateway';
 import { getGatewayStub } from '../lib/account';
 import {
   authenticateAgentRequest,
@@ -16,14 +17,25 @@ import { executeCustodyProbe } from '../lib/custody-probe';
 import { executeCustodyMail } from '../lib/custody-tools';
 import { DOError, doRpc } from '../lib/do';
 import { createMailDraftSchema, invokeSchema } from '../lib/gateway-schemas';
+import { extractBearerToken } from '../lib/http';
+import { isUuid } from '../lib/ids';
+import {
+  MCP_ALLOWED_HTTP_METHODS,
+  MCP_SUPPORTED_METHODS,
+  actionableHintForDoError,
+  buildActionableRpcError,
+  findForbiddenMcpHeader,
+  formatBoundedMcpToolResult,
+  formatZodActionableError,
+  validateMailManageArgs,
+} from '../lib/mcp-contract';
 
 /**
  * Single Remote MCP Endpoint (`https://clavis.yourdomain.com/mcp`, Blueprint Section 7.2).
  *
- * Implements the MCP Streamable HTTP JSON-RPC 2.0 transport so Amp, Claude Code,
- * Cursor, ChatGPT, OpenClaw, and cloud Orbs share one URL, one semantic permission
- * matrix, one per-tool Daily Limits circuit breaker, and one immutable audit ledger.
- * Plaintext keys never cross this boundary.
+ * Implements the MCP Streamable HTTP JSON-RPC 2.0 transport with Anthropic MCP 4 Laws:
+ * actionable errors, bounded tool outputs, and secret-scrubbed lethal-trifecta egress
+ * convergence. Plaintext keys never cross this boundary.
  */
 
 interface JsonRpcRequest {
@@ -152,21 +164,36 @@ const MCP_TOOL_CATALOG = [
   },
 ];
 
+function visibleToolsForPrincipal(principal: AgentPrincipal) {
+  return principal.kind === 'capability'
+    ? MCP_TOOL_CATALOG.filter(
+        (t) =>
+          t.name !== MCP_TOOLS.mailRead &&
+          t.name !== MCP_TOOLS.mailDraft &&
+          t.name !== MCP_TOOLS.mailManage,
+      )
+    : MCP_TOOL_CATALOG;
+}
+
 function rpcOk(id: string | number | null | undefined, result: unknown) {
   return { jsonrpc: '2.0', id: id ?? null, result };
 }
 
-function rpcErr(
+function mcpTextResult(
   id: string | number | null | undefined,
-  code: number,
-  message: string,
-  data?: unknown,
+  payload: unknown,
+  isError: boolean,
+  extraSecrets: readonly string[],
 ) {
-  return {
-    jsonrpc: '2.0',
-    id: id ?? null,
-    error: { code, message, ...(data !== undefined ? { data } : {}) },
-  };
+  return rpcOk(id, {
+    content: [
+      {
+        type: 'text',
+        text: formatBoundedMcpToolResult(payload, { extraSecrets }),
+      },
+    ],
+    isError,
+  });
 }
 
 export const mcpRoutes = new Hono<AppEnv>();
@@ -184,22 +211,41 @@ mcpRoutes.get('/', (c) =>
 );
 
 mcpRoutes.post('/', async (c) => {
+  const callerToken = extractBearerToken(c.req.header('authorization') ?? '');
+  const extraSecrets = callerToken ? [callerToken] : [];
+
   const principal = await authenticateAgentRequest(c.env, c.req.raw);
   if (!principal) {
     return c.json(
-      rpcErr(null, -32001, 'Unauthorized: provide a valid Clavis Agent or Capability Bearer token'),
+      buildActionableRpcError(null, -32001, {
+        category: 'auth',
+        field: 'Authorization',
+        summary: 'Unauthorized: provide a valid Clavis Agent or Capability Bearer token.',
+        hint: 'Send header "Authorization: Bearer <clv_ag_... or clv_cap_...>" issued from the Clavis Gateway Connections dashboard.',
+        extraSecrets,
+      }),
       401,
     );
   }
   if (principal.status === 'killed') {
     return c.json(
-      rpcErr(null, -32003, 'Connection has been shut off by the Clavis kill switch'),
+      buildActionableRpcError(null, -32003, {
+        category: 'policy_refusal',
+        summary: 'Connection has been shut off by the Clavis kill switch.',
+        hint: 'Ask the vault owner to re-enable this AI connection in the Clavis Gateway dashboard before retrying.',
+        extraSecrets,
+      }),
       403,
     );
   }
   if (principal.status === 'expired') {
     return c.json(
-      rpcErr(null, -32003, 'Connection access deadline has expired'),
+      buildActionableRpcError(null, -32003, {
+        category: 'policy_refusal',
+        summary: 'Connection access deadline has expired.',
+        hint: 'Ask the vault owner to extend the deadline or issue a fresh agent/capability token.',
+        extraSecrets,
+      }),
       403,
     );
   }
@@ -208,23 +254,73 @@ mcpRoutes.post('/', async (c) => {
   try {
     raw = await c.req.json();
   } catch {
-    return c.json(rpcErr(null, -32700, 'Parse error: body must be JSON'), 400);
+    return c.json(
+      buildActionableRpcError(null, -32700, {
+        category: 'parse',
+        summary: 'Parse error: request body must be valid JSON.',
+        allowedValues: MCP_SUPPORTED_METHODS,
+        hint: 'Send a JSON-RPC 2.0 object with Content-Type: application/json.',
+        example: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
+        extraSecrets,
+      }),
+      400,
+    );
   }
 
   // M5: Reject JSON null, arrays, primitives, or non-2.0 JSON-RPC requests
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return c.json(rpcErr(null, -32600, 'Invalid Request: JSON-RPC payload must be an object'), 400);
+    return c.json(
+      buildActionableRpcError(null, -32600, {
+        category: 'parse',
+        summary: 'Invalid Request: JSON-RPC payload must be a JSON object.',
+        allowedValues: MCP_SUPPORTED_METHODS,
+        hint: 'Send a single JSON-RPC 2.0 object (not null, array, or primitive).',
+        example: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
+        extraSecrets,
+      }),
+      400,
+    );
   }
   const body = raw as JsonRpcRequest;
   const { id, method, params, jsonrpc } = body;
   if (jsonrpc !== '2.0') {
-    return c.json(rpcErr(id ?? null, -32600, 'Invalid Request: jsonrpc must be "2.0"'), 400);
+    return c.json(
+      buildActionableRpcError(id ?? null, -32600, {
+        category: 'parse',
+        field: 'jsonrpc',
+        allowedValues: ['2.0'],
+        summary: 'Invalid Request: jsonrpc must be "2.0".',
+        hint: 'Include "jsonrpc": "2.0" in every MCP JSON-RPC request.',
+        extraSecrets,
+      }),
+      400,
+    );
   }
   if (!method || typeof method !== 'string') {
-    return c.json(rpcErr(id ?? null, -32600, 'Invalid Request: method is required'), 400);
+    return c.json(
+      buildActionableRpcError(id ?? null, -32600, {
+        category: 'parse',
+        field: 'method',
+        allowedValues: MCP_SUPPORTED_METHODS,
+        summary: 'Invalid Request: "method" must be a non-empty string.',
+        hint: `Specify one of the supported MCP methods: ${MCP_SUPPORTED_METHODS.join(', ')}.`,
+        extraSecrets,
+      }),
+      400,
+    );
   }
   if (params !== undefined && (params === null || typeof params !== 'object' || Array.isArray(params))) {
-    return c.json(rpcErr(id ?? null, -32602, 'Invalid params: params must be an object'), 400);
+    return c.json(
+      buildActionableRpcError(id ?? null, -32602, {
+        category: 'invalid_arguments',
+        field: 'params',
+        summary: 'Invalid params: "params" must be a JSON object.',
+        hint: 'Pass an object for params (or omit params when empty).',
+        example: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'clavis_list_services', arguments: {} } },
+        extraSecrets,
+      }),
+      400,
+    );
   }
 
   if (method === 'notifications/initialized') {
@@ -248,23 +344,16 @@ mcpRoutes.post('/', async (c) => {
   }
 
   if (method === 'tools/list') {
-    const tools =
-      principal.kind === 'capability'
-        ? MCP_TOOL_CATALOG.filter(
-            (t) =>
-              t.name !== MCP_TOOLS.mailRead &&
-              t.name !== MCP_TOOLS.mailDraft &&
-              t.name !== MCP_TOOLS.mailManage,
-          )
-        : MCP_TOOL_CATALOG;
-    return c.json(rpcOk(id, { tools }));
+    return c.json(rpcOk(id, { tools: visibleToolsForPrincipal(principal) }));
   }
 
   if (method === 'tools/call') {
     const toolName = typeof params?.name === 'string' ? params.name : '';
-    const args = (params?.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments)
-      ? params.arguments
-      : {}) as Record<string, unknown>;
+    const args = (
+      params?.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments)
+        ? params.arguments
+        : {}
+    ) as Record<string, unknown>;
 
     try {
       if (toolName === MCP_TOOLS.listServices) {
@@ -283,12 +372,7 @@ mcpRoutes.post('/', async (c) => {
           allowedMethods: item.allowedMethods,
           ownerMode: item.ownerMode,
         }));
-        return c.json(
-          rpcOk(id, {
-            content: [{ type: 'text', text: JSON.stringify({ services: visible }, null, 2) }],
-            isError: false,
-          }),
-        );
+        return c.json(mcpTextResult(id, { services: visible }, false, extraSecrets));
       }
 
       if (toolName === MCP_TOOLS.httpRequest) {
@@ -299,21 +383,30 @@ mcpRoutes.post('/', async (c) => {
         const parsed = invokeSchema.safeParse(normalizedArgs);
         if (!parsed.success) {
           return c.json(
-            rpcErr(
-              id,
-              -32602,
-              parsed.error.issues[0]?.message ?? 'Invalid clavis_http_request arguments',
-            ),
+            formatZodActionableError(id, MCP_TOOLS.httpRequest, parsed.error, {
+              allowedValuesByField: { method: MCP_ALLOWED_HTTP_METHODS },
+              hint: 'Call clavis_list_services first to inspect allowedDomains, allowedPaths, and allowedMethods.',
+              example: { service: 'GitHub', method: 'GET', url: 'https://api.github.com/user' },
+              extraSecrets,
+            }),
+            400,
+          );
+        }
+        const forbiddenHeader = findForbiddenMcpHeader(parsed.data.headers);
+        if (forbiddenHeader) {
+          return c.json(
+            buildActionableRpcError(id, -32602, {
+              category: 'invalid_arguments',
+              field: `headers.${forbiddenHeader}`,
+              summary: `Raw credential header "${forbiddenHeader}" is forbidden in clavis_http_request.`,
+              hint: `Remove "${forbiddenHeader}" from headers; Clavis injects the bound service credential automatically at the Cloudflare edge ("No Keys in the AI").`,
+              extraSecrets,
+            }),
             400,
           );
         }
         const { result } = await executeCustodyHttp(c.env, principal, parsed.data);
-        return c.json(
-          rpcOk(id, {
-            content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-            isError: result.outcome === 'refused',
-          }),
-        );
+        return c.json(mcpTextResult(id, result, result.outcome === 'refused', extraSecrets));
       }
 
       if (toolName === MCP_TOOLS.probeService) {
@@ -323,21 +416,14 @@ mcpRoutes.post('/', async (c) => {
           url: typeof args.url === 'string' ? args.url : undefined,
         });
         return c.json(
-          rpcOk(id, {
-            content: [
-              {
-                type: 'text',
-                text: JSON.stringify(
-                  out.status === 200
-                    ? { ok: true, probe: out.probe, auditId: out.auditId }
-                    : { ok: false, error: out.error, auditId: out.auditId },
-                  null,
-                  2,
-                ),
-              },
-            ],
-            isError: out.status !== 200,
-          }),
+          mcpTextResult(
+            id,
+            out.status === 200
+              ? { ok: true, probe: out.probe, auditId: out.auditId }
+              : { ok: false, error: out.error, auditId: out.auditId },
+            out.status !== 200,
+            extraSecrets,
+          ),
         );
       }
 
@@ -348,21 +434,14 @@ mcpRoutes.post('/', async (c) => {
           limit: typeof args.limit === 'number' ? args.limit : undefined,
         });
         return c.json(
-          rpcOk(id, {
-            content: [
-              {
-                type: 'text',
-                text: JSON.stringify(
-                  out.status === 200
-                    ? { ok: true, data: out.data, auditId: out.auditId }
-                    : { ok: false, error: out.error, stoppedForToday: out.stoppedForToday, auditId: out.auditId },
-                  null,
-                  2,
-                ),
-              },
-            ],
-            isError: out.status !== 200,
-          }),
+          mcpTextResult(
+            id,
+            out.status === 200
+              ? { ok: true, data: out.data, auditId: out.auditId }
+              : { ok: false, error: out.error, stoppedForToday: out.stoppedForToday, auditId: out.auditId },
+            out.status !== 200,
+            extraSecrets,
+          ),
         );
       }
 
@@ -370,11 +449,16 @@ mcpRoutes.post('/', async (c) => {
         const parsed = createMailDraftSchema.safeParse(args);
         if (!parsed.success) {
           return c.json(
-            rpcErr(
-              id,
-              -32602,
-              parsed.error.issues[0]?.message ?? 'Invalid clavis_mail_draft arguments',
-            ),
+            formatZodActionableError(id, MCP_TOOLS.mailDraft, parsed.error, {
+              hint: 'Call clavis_mail_read with {} first to discover valid identityId UUIDs, and supply a valid toAddress email and non-empty subject.',
+              example: {
+                identityId: '<identity-uuid>',
+                toAddress: 'recipient@example.com',
+                subject: 'Follow-up',
+                body: 'Draft content',
+              },
+              extraSecrets,
+            }),
             400,
           );
         }
@@ -383,54 +467,54 @@ mcpRoutes.post('/', async (c) => {
           ...parsed.data,
         });
         return c.json(
-          rpcOk(id, {
-            content: [
-              {
-                type: 'text',
-                text: JSON.stringify(
-                  out.status === 200
-                    ? { ok: true, draft: out.data, auditId: out.auditId }
-                    : { ok: false, error: out.error, stoppedForToday: out.stoppedForToday, auditId: out.auditId },
-                  null,
-                  2,
-                ),
-              },
-            ],
-            isError: out.status !== 200,
-          }),
+          mcpTextResult(
+            id,
+            out.status === 200
+              ? { ok: true, draft: out.data, auditId: out.auditId }
+              : { ok: false, error: out.error, stoppedForToday: out.stoppedForToday, auditId: out.auditId },
+            out.status !== 200,
+            extraSecrets,
+          ),
         );
       }
 
       if (toolName === MCP_TOOLS.mailManage) {
+        const invalidManage = validateMailManageArgs(id, args, extraSecrets);
+        if (invalidManage) {
+          return c.json(invalidManage, 400);
+        }
         const out = await executeCustodyMail(c.env, principal, {
           toolName: 'mail.manage',
-          action: typeof args.action === 'string' ? (args.action as MailManageAction) : undefined,
-          identityId: typeof args.identityId === 'string' ? args.identityId : undefined,
+          action: args.action as MailManageAction,
+          identityId: args.identityId as string,
           messageId: typeof args.messageId === 'string' ? args.messageId : undefined,
         });
         return c.json(
-          rpcOk(id, {
-            content: [
-              {
-                type: 'text',
-                text: JSON.stringify(
-                  out.status === 200
-                    ? { ok: true, result: out.data, auditId: out.auditId }
-                    : { ok: false, error: out.error, stoppedForToday: out.stoppedForToday, auditId: out.auditId },
-                  null,
-                  2,
-                ),
-              },
-            ],
-            isError: out.status !== 200,
-          }),
+          mcpTextResult(
+            id,
+            out.status === 200
+              ? { ok: true, result: out.data, auditId: out.auditId }
+              : { ok: false, error: out.error, stoppedForToday: out.stoppedForToday, auditId: out.auditId },
+            out.status !== 200,
+            extraSecrets,
+          ),
         );
       }
 
       if (toolName === MCP_TOOLS.checkApproval) {
-        const approvalId = typeof args.approvalId === 'string' ? args.approvalId : '';
-        if (!approvalId) {
-          return c.json(rpcErr(id, -32602, 'clavis_check_approval requires approvalId'), 400);
+        const approvalId = typeof args.approvalId === 'string' ? args.approvalId.trim() : '';
+        if (!approvalId || !isUuid(approvalId)) {
+          return c.json(
+            buildActionableRpcError(id, -32602, {
+              category: 'invalid_arguments',
+              field: 'approvalId',
+              summary: 'clavis_check_approval requires a valid UUID "approvalId".',
+              hint: 'Pass the approval.id UUID returned by clavis_http_request when outcome is "pending_approval".',
+              example: { approvalId: '<approval-uuid>' },
+              extraSecrets,
+            }),
+            400,
+          );
         }
         const approval = await doRpc('gateway.getApproval', () =>
           getGatewayStub(c.env).getApprovalRpc(approvalId),
@@ -439,27 +523,76 @@ mcpRoutes.post('/', async (c) => {
           throw new DOError(404, 'approval_not_found', 'Approval request not found');
         }
         if (approval.agentId !== principal.id) {
-          return c.json(rpcErr(id, -32003, 'Approval does not belong to this agent'), 403);
+          return c.json(
+            buildActionableRpcError(id, -32003, {
+              category: 'policy_refusal',
+              field: 'approvalId',
+              summary: 'Approval does not belong to this agent.',
+              hint: 'Only poll approvalIds created by this authenticated connection.',
+              extraSecrets,
+            }),
+            403,
+          );
         }
-        return c.json(
-          rpcOk(id, {
-            content: [{ type: 'text', text: JSON.stringify({ approval }, null, 2) }],
-            isError: false,
-          }),
-        );
+        return c.json(mcpTextResult(id, { approval }, false, extraSecrets));
       }
 
-      return c.json(rpcErr(id, -32601, `Unknown MCP tool: ${toolName}`), 404);
+      const availableTools = visibleToolsForPrincipal(principal).map((t) => t.name);
+      return c.json(
+        buildActionableRpcError(id, -32601, {
+          category: 'tool_not_found',
+          field: 'params.name',
+          allowedValues: availableTools,
+          summary: toolName ? `Unknown MCP tool: ${toolName}.` : 'Missing MCP tool name.',
+          hint: `Use one of the permitted tools for this connection (${availableTools.join(', ')}) or call tools/list to inspect inputSchema.`,
+          extraSecrets,
+        }),
+        404,
+      );
     } catch (err) {
       if (err instanceof DOError) {
         const rpcCode = err.status === 404 ? -32004 : err.status === 403 ? -32003 : -32000;
-        const safeMessage = err.status >= 500 ? 'Internal MCP error' : err.message;
-        return c.json(rpcErr(id, rpcCode, safeMessage), err.status as 400);
+        const category =
+          err.status === 404
+            ? 'not_found'
+            : err.status === 403
+              ? 'policy_refusal'
+              : err.status >= 500
+                ? 'internal'
+                : 'invalid_arguments';
+        const safeSummary = err.status >= 500 ? 'Internal MCP error.' : err.message;
+        return c.json(
+          buildActionableRpcError(id, rpcCode, {
+            category,
+            summary: safeSummary,
+            hint: actionableHintForDoError(err.code, err.status),
+            extraSecrets,
+          }),
+          err.status as 400,
+        );
       }
       console.error('MCP handler error', err);
-      return c.json(rpcErr(id, -32603, 'Internal MCP error'), 500);
+      return c.json(
+        buildActionableRpcError(id, -32603, {
+          category: 'internal',
+          summary: 'Internal MCP error.',
+          hint: 'Retry the request or inspect gateway health if the issue persists.',
+          extraSecrets,
+        }),
+        500,
+      );
     }
   }
 
-  return c.json(rpcErr(id, -32601, `Method not found: ${method}`), 404);
+  return c.json(
+    buildActionableRpcError(id, -32601, {
+      category: 'method_not_found',
+      field: 'method',
+      allowedValues: MCP_SUPPORTED_METHODS,
+      summary: `Method not found: ${method}.`,
+      hint: `Use one of the supported MCP JSON-RPC methods: ${MCP_SUPPORTED_METHODS.join(', ')}.`,
+      extraSecrets,
+    }),
+    404,
+  );
 });

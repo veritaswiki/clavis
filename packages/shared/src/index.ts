@@ -24,3 +24,4 @@ export * from './feature-flags';
 export * from './resilience';
 export * from './event-sourcing';
 export * from './anomaly';
+export * from './localfirst-compat';
