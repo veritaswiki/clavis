@@ -1,15 +1,16 @@
 import { DurableObject } from 'cloudflare:workers';
-import type { AliasStatus, IdentityDTO, MailSummaryDTO } from '@clavis/shared';
+import type { AliasStatus, IdentityDTO, MailSummaryDTO, TraceSenderDTO } from '@clavis/shared';
 import type { InboundMailRecord } from '../email/types';
 import type { Env } from '../env';
 import { getVaultStub } from '../lib/account';
-import { doPost, internalError, internalJson } from '../lib/do';
+import { doRpc, internalError, internalJson } from '../lib/do';
 import { DoSql } from '../lib/do-sql';
 import { canTransition } from '../lib/domain';
 import { nowIso } from '../lib/ids';
 import {
   deleteMail,
   getMail,
+  getMailResult,
   insertMail,
   insertMailResult,
   latestOtp,
@@ -29,6 +30,7 @@ import {
   type IdentityStore,
 } from './identity/vault';
 import type {
+  GetMailRpcResult,
   IdentityDORpc,
   InsertMailRpcResult,
   ListMailRpcInput,
@@ -70,12 +72,20 @@ export class IdentityDO extends DurableObject<Env> implements IdentityDORpc {
     return listMailResult(this.store, options);
   }
 
+  async getMailRpc(id: string): Promise<GetMailRpcResult> {
+    return getMailResult(this.store, id);
+  }
+
   async markReadRpc(id: string): Promise<MarkReadRpcResult> {
     return markReadResult(this.store, id);
   }
 
   async latestOtpRpc(): Promise<MailSummaryDTO | null> {
     return latestOtp(this.store);
+  }
+
+  async traceSendersRpc(): Promise<TraceSenderDTO[]> {
+    return traceSenders(this.store);
   }
 
   private migrate(): void {
@@ -185,9 +195,10 @@ export class IdentityDO extends DurableObject<Env> implements IdentityDORpc {
     if (method === 'POST' && path === '/vault') {
       const res = createVaultItem(s, await request.json());
       if (res.status === 201 && this.env?.VAULT) {
-        await doPost(getVaultStub(this.env), '/native/legacy-reset', {
-          identityId: this.identityRow()?.id,
-        }).catch(() => undefined);
+        const idToReset = this.identityRow()?.id ?? null;
+        await doRpc('vault.resetLegacyMigration', () =>
+          getVaultStub(this.env).resetLegacyMigrationRpc(idToReset),
+        ).catch(() => undefined);
       }
       return res;
     }
@@ -197,9 +208,10 @@ export class IdentityDO extends DurableObject<Env> implements IdentityDORpc {
       if (method === 'DELETE') {
         const res = deleteVaultItem(s, id, url);
         if (res.status === 200 && this.env?.VAULT) {
-          await doPost(getVaultStub(this.env), '/native/legacy-reset', {
-            identityId: this.identityRow()?.id,
-          }).catch(() => undefined);
+          const idToReset = this.identityRow()?.id ?? null;
+          await doRpc('vault.resetLegacyMigration', () =>
+            getVaultStub(this.env).resetLegacyMigrationRpc(idToReset),
+          ).catch(() => undefined);
         }
         return res;
       }

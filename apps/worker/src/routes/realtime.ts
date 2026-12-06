@@ -1,16 +1,15 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { getAccountStub, getRealtimeStub } from '../lib/account';
-import { doPost, doRpc, doUpgrade } from '../lib/do';
+import { doRpc, doUpgrade } from '../lib/do';
 import { ApiError } from '../lib/http';
 import { requireAuth } from '../middleware';
 
 const realtime = new Hono<AppEnv>();
 
 realtime.post('/ticket', requireAuth, async (c) => {
-  const ticket = await doPost<{ ticket: string; expiresAt: string }>(
-    getAccountStub(c.env),
-    '/realtime/ticket',
+  const ticket = await doRpc('account.createRealtimeTicket', () =>
+    getAccountStub(c.env).createRealtimeTicketRpc(),
   );
   return c.json(ticket);
 });

@@ -7,7 +7,7 @@ import {
   parseAttachmentsFromRawEmail,
 } from '../email/attachments';
 import { getIdentityStub, requestIp, requireIdentity } from '../lib/account';
-import { DOError, doJson, doPost, doRpc } from '../lib/do';
+import { DOError, doRpc } from '../lib/do';
 import { ApiError, safeJsonObject } from '../lib/http';
 import { isUuid } from '../lib/ids';
 import { deleteIdentityMail, setIdentityMailArchived } from '../lib/mail-ops';
@@ -233,10 +233,17 @@ async function getMailDetail(
   }
 > {
   const validId = requireMessageId(messageId);
-  const detail = await doJson<MailDetailDTO & { attachmentsIndexed?: boolean }>(
-    getIdentityStub(env, identityId),
-    `/mail/${validId}`,
+  const res = await doRpc('identity.getMail', () =>
+    getIdentityStub(env, identityId).getMailRpc(validId),
   );
+  if (!res.ok || !res.detail) {
+    throw new DOError(
+      res.status ?? 404,
+      res.code ?? 'mail_not_found',
+      res.error ?? 'Message not found',
+    );
+  }
+  const detail = res.detail;
   const keys = mailR2Keys(identityId, validId);
   return {
     ...detail,

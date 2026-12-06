@@ -5,13 +5,12 @@ import {
   CLAVIS_VERSION,
   redactObject,
   redactString,
-  type AuditEntryDTO,
 } from '@clavis/shared';
 import { CNSA2_SUITE_SPEC } from '@clavis/shared/pq';
 import type { AppEnv } from './env';
 import { getAccountStub } from './lib/account';
 import { chaosMiddleware } from './lib/chaos';
-import { DOError, doJson } from './lib/do';
+import { DOError, doRpc } from './lib/do';
 import { ApiError, apiError, errorBody } from './lib/http';
 import { idempotencyMiddleware } from './lib/idempotency';
 import { requestContextMiddleware } from './lib/request-context';
@@ -103,9 +102,8 @@ export function createApp(): Hono<AppEnv> {
 
   api.get('/audit', requireAuth, requireWeb, async (c) => {
     const limit = c.req.query('limit') ?? '50';
-    const entries = await doJson<AuditEntryDTO[]>(
-      getAccountStub(c.env),
-      `/audit?limit=${encodeURIComponent(limit)}`,
+    const entries = await doRpc('account.listAudit', () =>
+      getAccountStub(c.env).listAuditRpc(limit),
     );
     return c.json({ items: entries });
   });

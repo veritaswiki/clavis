@@ -3,12 +3,10 @@ import { z } from 'zod';
 import {
   parseSiteOrigin,
   type IdentityDTO,
-  type IdentityLookupDTO,
-  type TraceSenderDTO,
 } from '@clavis/shared';
 import type { AppEnv } from '../env';
 import { getAccountStub, getIdentityStub, requestIp, requireIdentity } from '../lib/account';
-import { doJson, doPatch, doRpc } from '../lib/do';
+import { DOError, doPatch, doRpc } from '../lib/do';
 import { resolveEffectiveMailDomain } from '../lib/domain';
 import { broadcastRealtime, provisionIdentity } from '../lib/effects';
 import { ApiError } from '../lib/http';
@@ -47,10 +45,12 @@ identities.post('/', async (c) => {
     throw new ApiError(409, 'domain_not_configured', 'Configure your email domain before creating aliases');
   }
 
-  const existing = await doJson<IdentityLookupDTO>(
-    getAccountStub(c.env),
-    `/identities/lookup?origin=${encodeURIComponent(site.origin)}&registrableDomain=${encodeURIComponent(site.registrableDomain)}`,
+  const existing = await doRpc('account.lookupIdentity', () =>
+    getAccountStub(c.env).lookupIdentityRpc(site.origin, site.registrableDomain),
   );
+  if (!existing.ok) {
+    throw new DOError(400, 'invalid_request', existing.error ?? 'origin and registrableDomain are required');
+  }
   if (existing.match === 'exact' && existing.identity) {
     throw new ApiError(409, 'identity_exists', 'An alias already exists for this origin', {
       identity: existing.identity,
@@ -84,11 +84,13 @@ identities.get('/lookup', async (c) => {
   if (!rawOrigin) throw new ApiError(400, 'invalid_origin', 'origin query parameter is required');
   const parsed = parseSiteOrigin(rawOrigin);
   if (!parsed.ok) throw new ApiError(400, 'invalid_origin', parsed.error);
-  const result = await doJson<IdentityLookupDTO>(
-    getAccountStub(c.env),
-    `/identities/lookup?origin=${encodeURIComponent(parsed.value.origin)}&registrableDomain=${encodeURIComponent(parsed.value.registrableDomain)}`,
+  const result = await doRpc('account.lookupIdentity', () =>
+    getAccountStub(c.env).lookupIdentityRpc(parsed.value.origin, parsed.value.registrableDomain),
   );
-  return c.json(result);
+  if (!result.ok) {
+    throw new DOError(400, 'invalid_request', result.error ?? 'origin and registrableDomain are required');
+  }
+  return c.json({ match: result.match, identity: result.identity ?? null });
 });
 
 identities.get('/:id', async (c) => {
@@ -139,7 +141,9 @@ identities.patch('/:id', async (c) => {
 identities.get('/:id/trace', async (c) => {
   const id = c.req.param('id');
   await requireIdentity(c, id);
-  const senders = await doJson<TraceSenderDTO[]>(getIdentityStub(c.env, id), '/trace');
+  const senders = await doRpc('identity.traceSenders', () =>
+    getIdentityStub(c.env, id).traceSendersRpc(),
+  );
   return c.json({ senders });
 });
 

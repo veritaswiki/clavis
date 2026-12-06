@@ -337,8 +337,11 @@ export async function consumePairing(
   return internalJson({ token, expiresAt, label, ownerEmail });
 }
 
-export function listAudit(store: AccountStore, url: URL): AuditEntryDTO[] {
-  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 50) || 50));
+export function listAuditResult(
+  store: AccountStore,
+  rawLimit?: number | string | null,
+): AuditEntryDTO[] {
+  const limit = Math.min(100, Math.max(1, Number(rawLimit ?? 50) || 50));
   return store.db
     .all<AuditRow>('SELECT * FROM audit_log ORDER BY created_at DESC LIMIT ?', limit)
     .map((row) => ({
@@ -349,6 +352,10 @@ export function listAudit(store: AccountStore, url: URL): AuditEntryDTO[] {
       ip: row.ip,
       createdAt: row.created_at,
     }));
+}
+
+export function listAudit(store: AccountStore, url: URL): AuditEntryDTO[] {
+  return listAuditResult(store, url.searchParams.get('limit'));
 }
 
 export async function addAuditResult(
@@ -376,13 +383,19 @@ export async function addAudit(
   return internalJson(result);
 }
 
-export async function createRealtimeTicket(store: AccountStore): Promise<Response> {
+export async function createRealtimeTicketResult(
+  store: AccountStore,
+): Promise<{ ticket: string; expiresAt: string }> {
   store.db.exec('DELETE FROM realtime_tickets WHERE expires_at <= ? OR used_at IS NOT NULL', nowIso());
   const ticket = randomToken(24);
   const hash = await sha256Hex(`realtime:${ticket}`);
   const expiresAt = futureIso(REALTIME_TICKET_TTL_SECONDS);
   store.db.exec('INSERT INTO realtime_tickets (ticket_hash, expires_at) VALUES (?, ?)', hash, expiresAt);
-  return internalJson({ ticket, expiresAt });
+  return { ticket, expiresAt };
+}
+
+export async function createRealtimeTicket(store: AccountStore): Promise<Response> {
+  return internalJson(await createRealtimeTicketResult(store));
 }
 
 export async function consumeRealtimeTicketResult(

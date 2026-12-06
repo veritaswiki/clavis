@@ -39,15 +39,19 @@ export class NativeVaultMigrations {
     return internalJson({ ok: true, legacyMigrationComplete: true });
   }
 
-  resetLegacyMigrationState(body?: { identityId?: string }): Response {
+  resetLegacyMigrationStateResult(identityId?: unknown): { ok: boolean } {
     this.db.transaction(() => {
       this.db.deleteMeta(LEGACY_MIGRATION_COMPLETE_META_KEY);
-      if (typeof body?.identityId === 'string' && isUuid(body.identityId)) {
-        this.db.sql.exec('DELETE FROM legacy_imports WHERE identity_id = ?', body.identityId);
+      if (typeof identityId === 'string' && isUuid(identityId)) {
+        this.db.sql.exec('DELETE FROM legacy_imports WHERE identity_id = ?', identityId);
       }
     });
     this.legacyCompleteCache = false;
-    return internalJson({ ok: true });
+    return { ok: true };
+  }
+
+  resetLegacyMigrationState(body?: { identityId?: string }): Response {
+    return internalJson(this.resetLegacyMigrationStateResult(body?.identityId));
   }
 
   private readKeyRecord(): {

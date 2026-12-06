@@ -63,6 +63,10 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
     return this.bwStore.getRevisionResult();
   }
 
+  async resetLegacyMigrationRpc(identityId?: string | null): Promise<{ ok: boolean }> {
+    return this.nativeMigrations.resetLegacyMigrationStateResult(identityId);
+  }
+
   private migrate(): void {
     this.db.sql.exec(`
       CREATE TABLE IF NOT EXISTS bw_account (

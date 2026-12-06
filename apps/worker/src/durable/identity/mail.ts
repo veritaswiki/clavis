@@ -11,7 +11,12 @@ import {
 } from '@clavis/shared';
 import type { InboundMailRecord } from '../../email/types';
 import { internalError, internalJson } from '../../lib/do';
-import type { InsertMailRpcResult, ListMailRpcInput, MarkReadRpcResult } from '../rpc-contracts';
+import type {
+  GetMailRpcResult,
+  InsertMailRpcResult,
+  ListMailRpcInput,
+  MarkReadRpcResult,
+} from '../rpc-contracts';
 import { nowIso } from '../../lib/ids';
 import { mailR2Keys } from '../../lib/r2-keys';
 import type { IdentityStore } from './vault';
@@ -335,10 +340,28 @@ export function listMail(
   });
 }
 
-export function getMail(store: IdentityStore, id: string): Response {
+export function getMailResult(store: IdentityStore, rawId: unknown): GetMailRpcResult {
+  const id = typeof rawId === 'string' ? rawId.trim() : '';
+  if (!id) {
+    return { ok: false, status: 400, code: 'invalid_request', error: 'Message id is required' };
+  }
   const row = store.db.all<MessageRow>('SELECT * FROM messages WHERE id = ?', id)[0];
-  if (!row) return internalError(404, 'mail_not_found', 'Message not found');
-  return internalJson(toDetail(row));
+  if (!row) {
+    return { ok: false, status: 404, code: 'mail_not_found', error: 'Message not found' };
+  }
+  return { ok: true, detail: toDetail(row) };
+}
+
+export function getMail(store: IdentityStore, id: string): Response {
+  const result = getMailResult(store, id);
+  if (!result.ok || !result.detail) {
+    return internalError(
+      result.status ?? 404,
+      result.code ?? 'mail_not_found',
+      result.error ?? 'Message not found',
+    );
+  }
+  return internalJson(result.detail);
 }
 
 export function latestOtp(store: IdentityStore): MailSummaryDTO | null {

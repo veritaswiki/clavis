@@ -184,7 +184,10 @@ function checkFile(filePath) {
     }
   }
 
-  // 5. Wildcard CORS combined with Allow-Credentials: true
+  // 5. L1 monotonic ratchet against new internal DO HTTP-over-DO glue
+  checkDoHttpGlueRatchet(filePath, lines, cleanLines);
+
+  // 6. Wildcard CORS combined with Allow-Credentials: true
   if (
     /Access-Control-Allow-Origin['"`]\s*[,:]\s*['"`]\*['"`]/.test(clean) &&
     /Access-Control-Allow-Credentials['"`]\s*[,:]\s*['"`]true['"`]/i.test(clean)
@@ -194,6 +197,83 @@ function checkFile(filePath) {
     if (!isSuppressed(lines, ln - 1, 'cf-cors-wildcard-creds')) {
       report('ERROR', 'cf-cors-wildcard-creds', filePath, ln, 'Wildcard CORS (*) paired with Access-Control-Allow-Credentials: true.');
     }
+  }
+}
+
+// L1 monotonic shrinking ratchet for legacy internal DO HTTP-over-DO glue.
+// - `apps/worker/src/lib/do.ts` (helper definitions) and `doUpgrade()` (WebSocket/SSE) are allowlisted.
+// - Any file NOT listed below has cap 0: introducing doJson/doPost/doPut/doPatch/doDelete/doRawFetch
+//   or direct DO stub .fetch() fails closed with ERROR [cf-do-http-glue-ratchet].
+// - Listed files may only shrink; when a file drops below its cap, tighten the ratchet here.
+const DO_HTTP_GLUE_ALLOWLIST_FILES = new Set(['apps/worker/src/lib/do.ts']);
+const DO_HTTP_GLUE_RATCHET = Object.freeze({
+  'apps/worker/src/routes/bitwarden-protocol.ts': 19,
+  'apps/worker/src/routes/gateway-admin.ts': 19,
+  'apps/worker/src/routes/vault.ts': 18,
+  'apps/worker/src/routes/auth.ts': 16,
+  'apps/worker/src/routes/alias-compat.ts': 11,
+  'apps/worker/src/routes/oidc.ts': 10,
+  'apps/worker/src/routes/setup.ts': 10,
+  'apps/worker/src/routes/gateway-drafts-shares.ts': 9,
+  'apps/worker/src/routes/gateway-webauthn.ts': 9,
+  'apps/worker/src/routes/security.ts': 8,
+  'apps/worker/src/lib/mail-ops.ts': 7,
+  'apps/worker/src/lib/webpush.ts': 7,
+  'apps/worker/src/lib/mail-send.ts': 6,
+  'apps/worker/src/routes/bitwarden-admin.ts': 5,
+  'apps/worker/src/routes/domain-settings.ts': 4,
+  'apps/worker/src/lib/custody-tools.ts': 3,
+  'apps/worker/src/lib/effects.ts': 3,
+  'apps/worker/src/routes/identities.ts': 2,
+});
+const DO_HTTP_GLUE_CALL_RX = /\b(?:doJson|doPost|doPut|doPatch|doDelete|doRawFetch)\s*(?:<|\()/g;
+const RAW_DO_STUB_FETCH_RX = /\b(?:get(?:Account|Identity|Gateway|Vault|Realtime)Stub\s*\([^)]*\)|(?:account|identity|gateway|vault|realtime)Stub)\.fetch\s*\(/g;
+
+function checkDoHttpGlueRatchet(filePath, lines, cleanLines) {
+  const relPath = relative(ROOT, filePath).split('\\').join('/');
+  if (!relPath.startsWith('apps/worker/src/') || DO_HTTP_GLUE_ALLOWLIST_FILES.has(relPath)) return;
+
+  const hits = [];
+  for (let i = 0; i < cleanLines.length; i += 1) {
+    const lineText = cleanLines[i];
+    if (!lineText.trim() || lineText.trimStart().startsWith('import ')) continue;
+    for (const m of lineText.matchAll(DO_HTTP_GLUE_CALL_RX)) {
+      if (!isSuppressed(lines, i, 'cf-do-http-glue-ratchet')) {
+        hits.push({ line: i + 1, kind: m[0].replace(/\s*[<(].*$/, '') });
+      }
+    }
+    for (const _m of lineText.matchAll(RAW_DO_STUB_FETCH_RX)) {
+      if (!isSuppressed(lines, i, 'cf-do-http-glue-ratchet')) {
+        report(
+          'ERROR',
+          'cf-do-http-glue-ratchet',
+          filePath,
+          i + 1,
+          'Direct Durable Object stub.fetch() call detected; use strongly-typed DO RPC via doRpc() (or doUpgrade() for WS/SSE).',
+        );
+      }
+    }
+  }
+
+  const cap = Object.prototype.hasOwnProperty.call(DO_HTTP_GLUE_RATCHET, relPath)
+    ? DO_HTTP_GLUE_RATCHET[relPath]
+    : 0;
+  if (hits.length > cap) {
+    report(
+      'ERROR',
+      'cf-do-http-glue-ratchet',
+      filePath,
+      hits[cap].line,
+      `Internal DO HTTP glue count (${hits.length}) exceeds monotonic ratchet cap (${cap}); use strongly-typed DO RPC via doRpc() instead of ${hits[cap].kind}().`,
+    );
+  } else if (cap > 0 && hits.length < cap) {
+    report(
+      'WARN',
+      'cf-do-http-glue-stale-ratchet',
+      filePath,
+      1,
+      `DO HTTP glue count (${hits.length}) is below ratchet cap (${cap}); tighten DO_HTTP_GLUE_RATCHET in scripts/check-cf-security.mjs.`,
+    );
   }
 }
 

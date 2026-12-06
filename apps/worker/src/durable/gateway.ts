@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import type { ServiceCredentialDTO } from '@clavis/shared';
+import type { ApprovalRequestDTO, ServiceCredentialDTO } from '@clavis/shared';
 import type { Env } from '../env';
 import { internalError, internalJson } from '../lib/do';
 import { DoSql } from '../lib/do-sql';
@@ -77,6 +77,10 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
 
   async listCredentialsRpc(): Promise<{ items: ServiceCredentialDTO[] }> {
     return this.credentials.listCredentialsResult();
+  }
+
+  async getApprovalRpc(id: string): Promise<ApprovalRequestDTO | null> {
+    return this.approvals.getApprovalResult(id);
   }
 
   async recordExecutionRpc(input: RecordExecutionRpcInput): Promise<RecordExecutionRpcResult> {

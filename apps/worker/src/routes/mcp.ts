@@ -3,7 +3,6 @@ import {
   API_PATHS,
   CLAVIS_VERSION,
   MCP_TOOLS,
-  type ApprovalRequestDTO,
   type MailManageAction,
 } from '@clavis/shared';
 import type { AppEnv } from '../env';
@@ -15,7 +14,7 @@ import {
 } from '../lib/custody-engine';
 import { executeCustodyProbe } from '../lib/custody-probe';
 import { executeCustodyMail } from '../lib/custody-tools';
-import { DOError, doJson, doRpc } from '../lib/do';
+import { DOError, doRpc } from '../lib/do';
 import { createMailDraftSchema, invokeSchema } from '../lib/gateway-schemas';
 
 /**
@@ -433,10 +432,12 @@ mcpRoutes.post('/', async (c) => {
         if (!approvalId) {
           return c.json(rpcErr(id, -32602, 'clavis_check_approval requires approvalId'), 400);
         }
-        const approval = await doJson<ApprovalRequestDTO>(
-          getGatewayStub(c.env),
-          `/approvals/${encodeURIComponent(approvalId)}`,
+        const approval = await doRpc('gateway.getApproval', () =>
+          getGatewayStub(c.env).getApprovalRpc(approvalId),
         );
+        if (!approval) {
+          throw new DOError(404, 'approval_not_found', 'Approval request not found');
+        }
         if (approval.agentId !== principal.id) {
           return c.json(rpcErr(id, -32003, 'Approval does not belong to this agent'), 403);
         }

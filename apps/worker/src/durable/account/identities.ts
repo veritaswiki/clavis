@@ -161,14 +161,18 @@ export function resolveAlias(
   return internalJson(resolveAliasResult(store, body?.localPart, body?.domain));
 }
 
-export function lookupIdentity(store: AccountStore, url: URL): Response {
-  const origin = url.searchParams.get('origin') ?? '';
-  const registrableDomain = url.searchParams.get('registrableDomain') ?? '';
+export function lookupIdentityResult(
+  store: AccountStore,
+  rawOrigin: unknown,
+  rawRegistrableDomain: unknown,
+): { ok: boolean; match?: 'exact' | 'registrable' | 'none'; identity?: IdentityDTO | null; error?: string } {
+  const origin = typeof rawOrigin === 'string' ? rawOrigin.trim() : '';
+  const registrableDomain = typeof rawRegistrableDomain === 'string' ? rawRegistrableDomain.trim() : '';
   if (!origin || !registrableDomain) {
-    return internalError(400, 'invalid_request', 'origin and registrableDomain are required');
+    return { ok: false, error: 'origin and registrableDomain are required' };
   }
   const exact = store.db.all<IdentityRow>('SELECT * FROM identities WHERE origin = ? LIMIT 1', origin)[0];
-  if (exact) return internalJson({ match: 'exact', identity: toIdentity(exact) });
+  if (exact) return { ok: true, match: 'exact', identity: toIdentity(exact) };
   const sibling = store.db.all<IdentityRow>(
     `SELECT * FROM identities
      WHERE registrable_domain = ? AND status != 'revoked'
@@ -176,8 +180,20 @@ export function lookupIdentity(store: AccountStore, url: URL): Response {
      LIMIT 1`,
     registrableDomain,
   )[0];
-  if (sibling) return internalJson({ match: 'registrable', identity: toIdentity(sibling) });
-  return internalJson({ match: 'none', identity: null });
+  if (sibling) return { ok: true, match: 'registrable', identity: toIdentity(sibling) };
+  return { ok: true, match: 'none', identity: null };
+}
+
+export function lookupIdentity(store: AccountStore, url: URL): Response {
+  const result = lookupIdentityResult(
+    store,
+    url.searchParams.get('origin'),
+    url.searchParams.get('registrableDomain'),
+  );
+  if (!result.ok) {
+    return internalError(400, 'invalid_request', result.error ?? 'origin and registrableDomain are required');
+  }
+  return internalJson({ match: result.match, identity: result.identity ?? null });
 }
 
 export function recordMailStatsResult(

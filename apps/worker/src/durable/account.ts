@@ -45,8 +45,10 @@ import {
   countActiveSessions,
   createPairing,
   createRealtimeTicket,
+  createRealtimeTicketResult,
   listActiveSessions,
   listAudit,
+  listAuditResult,
   listExtensionTokens,
   revokeExtensionToken,
   revokeOtherSessions,
@@ -62,6 +64,7 @@ import {
   getIdentity,
   listIdentities,
   lookupIdentity,
+  lookupIdentityResult,
   recordMailStats,
   recordMailStatsResult,
   recordVaultCount,
@@ -114,9 +117,11 @@ import {
 import type {
   AccountAuditRpcInput,
   AccountDORpc,
+  AuditEntryRpc,
   IdempotencyBeginRpcInput,
   IdempotencyBeginRpcResult,
   IdempotencyCompleteRpcInput,
+  IdentityLookupRpcResult,
   OwnerAuthProofRpcInput,
 } from './rpc-contracts';
 
@@ -159,6 +164,13 @@ export class AccountDO extends DurableObject<Env> implements AccountDORpc {
     return listIdentities(this.store);
   }
 
+  async lookupIdentityRpc(
+    origin: string,
+    registrableDomain: string,
+  ): Promise<IdentityLookupRpcResult> {
+    return lookupIdentityResult(this.store, origin, registrableDomain);
+  }
+
   async getAccountStateRpc(): Promise<AccountState> {
     return getAccountStateSnapshot(this.store);
   }
@@ -168,6 +180,10 @@ export class AccountDO extends DurableObject<Env> implements AccountDORpc {
     domain: string,
   ): Promise<{ identity: IdentityDTO | null }> {
     return resolveAliasResult(this.store, localPart, domain);
+  }
+
+  async listAuditRpc(limit?: number | string | null): Promise<AuditEntryRpc[]> {
+    return listAuditResult(this.store, limit) as AuditEntryRpc[];
   }
 
   async recordAuditRpc(input: AccountAuditRpcInput): Promise<{ ok: boolean }> {
@@ -184,6 +200,10 @@ export class AccountDO extends DurableObject<Env> implements AccountDORpc {
 
   async getOtpForwardingRpc(): Promise<OtpForwardingSettingsDTO> {
     return getOtpForwarding(this.store);
+  }
+
+  async createRealtimeTicketRpc(): Promise<{ ticket: string; expiresAt: string }> {
+    return createRealtimeTicketResult(this.store);
   }
 
   async consumeRealtimeTicketRpc(ticket: string): Promise<{ ok: boolean }> {
