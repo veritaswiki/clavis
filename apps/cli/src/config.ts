@@ -2,6 +2,11 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { normalizeServiceOrigin } from '@clavis/shared/host';
+import {
+  SECURITY_CRITICAL_ENVELOPE_KEYS,
+  hasForbiddenProtoKey,
+  mergeForwardCompatRecord,
+} from '@clavis/shared/localfirst-compat';
 import type { ClavisCliConfig, CliIO } from './types';
 
 export const normalizeBaseUrl = normalizeServiceOrigin;
@@ -38,10 +43,17 @@ export function loadCliConfig(io: CliIO): ClavisCliConfig | null {
   const path = io.configPath ?? defaultConfigPath(env);
   if (!existsSync(path)) return null;
   try {
-    const raw = JSON.parse(readFileSync(path, 'utf8')) as Partial<ClavisCliConfig>;
-    if (typeof raw.baseUrl !== 'string' || typeof raw.token !== 'string') return null;
-    if (!raw.baseUrl || !raw.token) return null;
-    return { baseUrl: normalizeBaseUrl(raw.baseUrl), token: validateCliToken(raw.token) };
+    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    if (hasForbiddenProtoKey(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    // Fail closed if an unsupported security-critical override was injected in config.json
+    for (const key of Object.keys(record)) {
+      if (SECURITY_CRITICAL_ENVELOPE_KEYS.has(key)) return null;
+    }
+    if (typeof record.baseUrl !== 'string' || typeof record.token !== 'string') return null;
+    if (!record.baseUrl || !record.token) return null;
+    return { baseUrl: normalizeBaseUrl(record.baseUrl), token: validateCliToken(record.token) };
   } catch {
     return null;
   }
@@ -59,11 +71,29 @@ export function saveCliConfig(config: ClavisCliConfig, io: CliIO): string {
   } catch {
     // ignore on platforms without POSIX chmod
   }
-  const payload = JSON.stringify(
-    { baseUrl: normalizedBaseUrl, token: validatedToken },
-    null,
-    2,
-  );
+  // Preserve unknown optional non-security fields written by newer CLI versions
+  let existingRecord: Record<string, unknown> | null = null;
+  if (existsSync(path)) {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        existingRecord = parsed as Record<string, unknown>;
+      }
+    } catch {
+      existingRecord = null;
+    }
+  }
+  let merged: Record<string, unknown>;
+  try {
+    merged = mergeForwardCompatRecord(existingRecord, {
+      baseUrl: normalizedBaseUrl,
+      token: validatedToken,
+    });
+  } catch {
+    // If existing file had invalid/blocked extensions, fail closed by writing only validated core config
+    merged = { baseUrl: normalizedBaseUrl, token: validatedToken };
+  }
+  const payload = JSON.stringify(merged, null, 2);
   writeFileSync(path, `${payload}\n`, { mode: 0o600 });
   try {
     chmodSync(path, 0o600);

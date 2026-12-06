@@ -425,8 +425,18 @@ function decodeVaultBlob(
   blob: VaultBlobDTO,
   options: { maxBytes?: number; checkEnvelope?: boolean; envelopeMismatchMessage?: string } = {},
 ): { iv: Uint8Array<ArrayBuffer>; ciphertext: Uint8Array<ArrayBuffer> } {
-  if (!blob || blob.v !== 1 || blob.alg !== 'AES-256-GCM') {
+  if (!blob || typeof blob !== 'object' || blob.v !== 1 || blob.alg !== 'AES-256-GCM') {
     throw new VaultError('invalid_blob', 'Unsupported vault envelope');
+  }
+  const rawBlob = blob as unknown as Record<string, unknown>;
+  if (rawBlob.aadVersion !== undefined && rawBlob.aadVersion !== 1 && rawBlob.aadVersion !== 2) {
+    throw new VaultError('invalid_blob', 'Unsupported vault AAD version');
+  }
+  if (rawBlob.envelope !== undefined && typeof rawBlob.envelope !== 'string') {
+    throw new VaultError('invalid_envelope', 'Vault envelope must be a string');
+  }
+  if (rawBlob.cryptoVersion !== undefined && rawBlob.cryptoVersion !== 'clv1:aes256gcm') {
+    throw new VaultError('unsupported_crypto_version', 'Unsupported vault cryptoVersion');
   }
   let iv: Uint8Array<ArrayBuffer>;
   let ciphertext: Uint8Array<ArrayBuffer>;

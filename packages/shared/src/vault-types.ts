@@ -31,7 +31,11 @@ export interface VaultBlobDTO {
   envelope?: string;
 }
 
-/** Client-side plaintext shape. It must never be sent to the server. */
+/**
+ * Client-side plaintext shape. It must never be sent to the server.
+ * Unknown optional non-security extension fields written by newer clients are
+ * preserved across mixed-version decrypt/edit/encrypt roundtrips.
+ */
 export interface VaultItemPlaintext {
   label: string;
   username: string;
@@ -39,6 +43,7 @@ export interface VaultItemPlaintext {
   url?: string;
   notes?: string;
   totp?: string;
+  [extensionKey: string]: unknown;
 }
 
 export interface VaultItemDTO {
