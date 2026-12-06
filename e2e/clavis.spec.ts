@@ -132,8 +132,8 @@ test.describe('Clavis full-stack console E2E', () => {
         gatewayChainedEntries: number;
       };
     };
-    expect(posture.crypto.pqKemAlgorithm).toContain('ML-KEM-768');
-    expect(posture.crypto.pqSigAlgorithm).toContain('ML-DSA-65');
+    expect(posture.crypto.pqKemAlgorithm).toContain('ML-KEM-1024');
+    expect(posture.crypto.pqSigAlgorithm).toContain('ML-DSA-87');
     expect(posture.crypto.kekVersion).toBe('v2-hkdf-sha512');
     expect(['managed', 'external', 'dev-fallback']).toContain(posture.crypto.kekMode);
     expect(posture.audit.hashAlgorithm).toBe('SHA-512');
@@ -270,7 +270,7 @@ test.describe('Clavis full-stack console E2E', () => {
 
     // Switch light -> dark and confirm persistence across reload
     await themeToggle.click();
-    await expect(themeToggle).toHaveAttribute('aria-label', /Appearance: Dark\. Switch to System\./);
+    await expect(themeToggle).toHaveAttribute('aria-label', /Appearance: Dark\. Switch to Gemini Neon\./);
     await expect
       .poll(() =>
         page.evaluate(() => ({
@@ -297,7 +297,39 @@ test.describe('Clavis full-stack console E2E', () => {
       themeColor: '#07080b',
     });
 
-    await expect(themeToggle).toHaveAttribute('aria-label', /Appearance: Dark\. Switch to System\./);
+    await expect(themeToggle).toHaveAttribute('aria-label', /Appearance: Dark\. Switch to Gemini Neon\./);
     expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe('dark');
+
+    // Switch dark -> gemini-neon and confirm persistence across reload
+    await themeToggle.click();
+    await expect(themeToggle).toHaveAttribute('aria-label', /Appearance: Gemini Neon\. Switch to System\./);
+    await expect
+      .poll(() =>
+        page.evaluate(() => ({
+          stored: window.localStorage.getItem('clavis:theme'),
+          datasetTheme: document.documentElement.dataset.theme,
+          themeColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+        })),
+      )
+      .toEqual({
+        stored: 'gemini-neon',
+        datasetTheme: 'gemini-neon',
+        themeColor: '#04060e',
+      });
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const immediateAfterNeonReload = await page.evaluate(() => ({
+      stored: window.localStorage.getItem('clavis:theme'),
+      datasetTheme: document.documentElement.dataset.theme,
+      themeColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+    }));
+    expect(immediateAfterNeonReload).toEqual({
+      stored: 'gemini-neon',
+      datasetTheme: 'gemini-neon',
+      themeColor: '#04060e',
+    });
+
+    await expect(themeToggle).toHaveAttribute('aria-label', /Appearance: Gemini Neon\. Switch to System\./);
+    expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe('gemini-neon');
   });
 });
