@@ -19,14 +19,14 @@ describe('Chrome & Firefox MV3 extension manifest compliance', () => {
     expect(chromeManifest.homepage_url).toBe('https://clavis.wiki');
     expect(chromeManifest.description.length).toBeGreaterThan(20);
     expect(chromeManifest.description.length).toBeLessThanOrEqual(132);
-    expect(chromeManifest.permissions).toEqual(['storage', 'alarms', 'activeTab']);
+    expect(chromeManifest.permissions).toEqual(['storage', 'alarms', 'activeTab', 'scripting']);
     expect(chromeManifest.optional_host_permissions).toEqual([
       'https://*/*',
       'http://localhost/*',
       'http://127.0.0.1/*',
     ]);
-    expect(chromeManifest.content_scripts).toHaveLength(1);
-    expect(chromeManifest.content_scripts[0]!.matches).toEqual(['https://*/*', 'http://*/*']);
+    expect((chromeManifest as Record<string, unknown>).content_scripts).toBeUndefined();
+    expect((chromeManifest as Record<string, unknown>).host_permissions).toBeUndefined();
 
     for (const size of [16, 32, 48, 128] as const) {
       const iconRel = chromeManifest.icons[String(size) as keyof typeof chromeManifest.icons];
@@ -88,6 +88,6 @@ describe('Chrome & Firefox MV3 extension manifest compliance', () => {
     expect(firefoxManifest.optional_host_permissions).toEqual(
       chromeManifest.optional_host_permissions,
     );
-    expect(firefoxManifest.content_scripts).toEqual(chromeManifest.content_scripts);
+    expect(firefoxManifest.content_scripts).toBeUndefined();
   });
 });

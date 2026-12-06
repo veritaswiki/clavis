@@ -198,7 +198,7 @@ function PageFallback() {
 function Splash() {
   const { t } = useI18n();
   return (
-    <div className="grain flex min-h-screen flex-col items-center justify-center px-6">
+    <div className="grain flex min-h-dvh flex-col items-center justify-center px-6">
       <div className="animate-rise flex flex-col items-center">
         <LogoMark className="h-12 w-12 rounded-2xl" />
         <div className="mt-4 font-display text-2xl tracking-wide text-fg-primary">Clavis</div>

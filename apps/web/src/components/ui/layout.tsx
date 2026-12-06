@@ -159,7 +159,7 @@ export function StandaloneLayout({
   return (
     <div
       className={cn(
-        'grain relative min-h-screen px-4 sm:px-6',
+        'grain relative min-h-dvh px-4 sm:px-6',
         centered ? 'flex flex-col items-center justify-center py-12' : 'py-8 sm:py-12',
         className,
       )}
@@ -231,8 +231,8 @@ export function Stat({
   icon?: ReactNode;
 }) {
   return (
-    <Card className="p-4">
-      <div className="flex items-start justify-between gap-3">
+    <Card className="clavis-stat-card p-4">
+      <div className="clavis-stat-layout">
         <div className="min-w-0">
           <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-fg-subtle">
             {label}

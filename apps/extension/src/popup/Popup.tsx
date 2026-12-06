@@ -4,6 +4,7 @@ import type { ApprovalRequestDTO } from '@clavis/shared/gateway/types';
 import { CLAVIS_VERSION, type IdentityLookupDTO } from '@clavis/shared/types';
 import { statusLabelExt } from '../i18n/index';
 import type { ExtensionStatus } from '../lib/messages';
+import { ensureActiveTabContentScript } from '../lib/content-injector';
 import { send } from '../lib/messages-client';
 import { useExtensionSession } from '../lib/use-extension-session';
 import {
@@ -52,6 +53,7 @@ export function Popup() {
         !next.paired && parsedTab.pathname.startsWith('/pair') ? parsedTab.origin : null,
       );
       if (next.paired) {
+        void ensureActiveTabContentScript(tab);
         try {
           const result = await send({
             type: 'LOOKUP',
@@ -133,7 +135,14 @@ export function Popup() {
         }
       />
 
-      {session.error ? <div className="alert alert-danger nudge">{session.error}</div> : null}
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {copied ? t('popup.copiedAliasAria') : ''}
+      </div>
+      {session.error ? (
+        <div className="alert alert-danger nudge" role="alert" aria-live="assertive">
+          {session.error}
+        </div>
+      ) : null}
 
       {!status?.paired ? (
         <>

@@ -97,8 +97,14 @@ export function Options() {
           </p>
         </div>
 
-        {session.error ? <div className="alert alert-danger nudge">{session.error}</div> : null}
-        {session.notice ? <div className="alert alert-success enter">{session.notice}</div> : null}
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {session.notice ? <div className="alert alert-success enter">{session.notice}</div> : null}
+        </div>
+        {session.error ? (
+          <div className="alert alert-danger nudge" role="alert" aria-live="assertive">
+            {session.error}
+          </div>
+        ) : null}
 
         <LanguageSelect
           value={session.localePreference}
