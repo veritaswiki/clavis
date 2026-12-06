@@ -1,12 +1,9 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import {
-  parseSiteOrigin,
-  type IdentityDTO,
-} from '@clavis/shared';
+import { parseSiteOrigin } from '@clavis/shared';
 import type { AppEnv } from '../env';
 import { getAccountStub, getIdentityStub, requestIp, requireIdentity } from '../lib/account';
-import { DOError, doPatch, doRpc } from '../lib/do';
+import { DOError, doRpc } from '../lib/do';
 import { resolveEffectiveMailDomain } from '../lib/domain';
 import { broadcastRealtime, provisionIdentity } from '../lib/effects';
 import { ApiError } from '../lib/http';
@@ -108,20 +105,40 @@ identities.patch('/:id', async (c) => {
 
   const auth = c.get('auth');
   const actor = auth.scope === 'extension' ? `extension:${auth.tokenId}` : 'owner';
-  const registry = await doPatch<IdentityDTO>(
-    getAccountStub(c.env),
-    `/identities/${encodeURIComponent(id)}`,
-    { status: body.status, label: body.label, actor, ip: requestIp(c) },
-  );
-  let updated = registry;
-  try {
-    const identityState = await doPatch<IdentityDTO>(getIdentityStub(c.env, id), '/identity', {
+  const regRes = await doRpc('account.updateIdentity', () =>
+    getAccountStub(c.env).updateIdentityRpc(id, {
       status: body.status,
       label: body.label,
-    });
+      actor,
+      ip: requestIp(c),
+    }),
+  );
+  if (!regRes.ok || !regRes.identity) {
+    throw new DOError(
+      regRes.status ?? 400,
+      regRes.code ?? 'invalid_request',
+      regRes.error ?? 'Failed to update identity',
+    );
+  }
+  const registry = regRes.identity;
+  let updated = registry;
+  try {
+    const idRes = await doRpc('identity.updateIdentity', () =>
+      getIdentityStub(c.env, id).updateIdentityRpc({
+        status: body.status,
+        label: body.label,
+      }),
+    );
+    if (!idRes.ok || !idRes.identity) {
+      throw new DOError(
+        idRes.status ?? 400,
+        idRes.code ?? 'invalid_request',
+        idRes.error ?? 'Failed to update identity',
+      );
+    }
     // AccountDO owns authoritative vaultItemCount (VaultDO syncs it there; IdentityDO's legacy table is empty).
     updated = {
-      ...identityState,
+      ...idRes.identity,
       vaultItemCount: registry.vaultItemCount,
     };
   } catch (error) {

@@ -10,7 +10,7 @@ import {
 import type { AppEnv, Env } from '../env';
 import { checkCustomDomainReachability } from '../email/dns';
 import { getAccountStub, requestIp } from '../lib/account';
-import { doJson, doPut } from '../lib/do';
+import { DOError, doRpc } from '../lib/do';
 import {
   resolveEffectiveCustomDomain,
   resolveEffectiveMailDomain,
@@ -75,7 +75,9 @@ export const domainSettingsRoutes = new Hono<AppEnv>();
 domainSettingsRoutes.use('*', requireAuth, requireWeb);
 
 domainSettingsRoutes.get('/', async (c) => {
-  const state = await doJson<AccountDomainState>(getAccountStub(c.env), '/settings/domain');
+  const state = await doRpc('account.getCustomDomainState', () =>
+    getAccountStub(c.env).getCustomDomainStateRpc(),
+  );
   return c.json(buildSettingsDto(c.env, c.req.url, state));
 });
 
@@ -90,21 +92,39 @@ domainSettingsRoutes.put('/', async (c) => {
     canonical = parsed.value.hostname;
   }
 
-  const state = await doPut<AccountDomainState>(getAccountStub(c.env), '/settings/domain', {
-    customDomain: canonical,
-    envDomain: resolveEnvCustomDomain(c.env),
-    ip: requestIp(c),
-  });
-  return c.json(buildSettingsDto(c.env, c.req.url, state));
+  const res = await doRpc('account.setCustomDomainState', () =>
+    getAccountStub(c.env).setCustomDomainStateRpc({
+      customDomain: canonical,
+      envDomain: resolveEnvCustomDomain(c.env),
+      ip: requestIp(c),
+    }),
+  );
+  if (!res.ok || !res.state) {
+    throw new DOError(
+      res.status ?? 400,
+      res.code ?? 'invalid_custom_domain',
+      res.error ?? 'Invalid custom domain',
+    );
+  }
+  return c.json(buildSettingsDto(c.env, c.req.url, res.state));
 });
 
 domainSettingsRoutes.delete('/', async (c) => {
-  const state = await doPut<AccountDomainState>(getAccountStub(c.env), '/settings/domain', {
-    customDomain: null,
-    envDomain: resolveEnvCustomDomain(c.env),
-    ip: requestIp(c),
-  });
-  return c.json(buildSettingsDto(c.env, c.req.url, state));
+  const res = await doRpc('account.setCustomDomainState', () =>
+    getAccountStub(c.env).setCustomDomainStateRpc({
+      customDomain: null,
+      envDomain: resolveEnvCustomDomain(c.env),
+      ip: requestIp(c),
+    }),
+  );
+  if (!res.ok || !res.state) {
+    throw new DOError(
+      res.status ?? 400,
+      res.code ?? 'invalid_custom_domain',
+      res.error ?? 'Invalid custom domain',
+    );
+  }
+  return c.json(buildSettingsDto(c.env, c.req.url, res.state));
 });
 
 domainSettingsRoutes.post('/verify', async (c) => {
@@ -113,7 +133,9 @@ domainSettingsRoutes.post('/verify', async (c) => {
     fallbackMessage: 'Invalid custom domain payload',
   });
 
-  const state = await doJson<AccountDomainState>(getAccountStub(c.env), '/settings/domain');
+  const state = await doRpc('account.getCustomDomainState', () =>
+    getAccountStub(c.env).getCustomDomainStateRpc(),
+  );
   const resolved = resolveEffectiveCustomDomain(c.env, state);
   const targetInput = parsedBody.customDomain ?? resolved.customDomain ?? '';
   if (!targetInput) {

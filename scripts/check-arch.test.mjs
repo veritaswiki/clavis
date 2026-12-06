@@ -1050,12 +1050,18 @@ test('check-cf-security enforces L1 monotonic DO HTTP glue ratchet and allowlist
         }
       `,
       'apps/worker/src/routes/identities.ts': `
+        export async function zeroed(env: unknown) {
+          return doPatch(getAccountStub(env), '/identities/1', {});
+        }
+      `,
+      'apps/worker/src/lib/effects.ts': `
         export async function excess(env: unknown) {
-          await doPatch(getAccountStub(env), '/identities/1', {});
-          await doPatch(getIdentityStub(env, '1'), '/identity', {});
+          await doPost(getAccountStub(env), '/identities', {});
+          await doDelete(getAccountStub(env), '/identities/1');
+          await doPost(getIdentityStub(env, '1'), '/init', {});
           return doPost<{
             ok: boolean;
-          }>(getAccountStub(env), '/identities', {});
+          }>(getAccountStub(env), '/extra', {});
         }
       `,
       'apps/worker/src/routes/raw.ts': `
@@ -1069,8 +1075,9 @@ test('check-cf-security enforces L1 monotonic DO HTTP glue ratchet and allowlist
       assert.equal(res.status, 1, 'expected check-cf-security to fail closed on DO HTTP glue regressions');
       assert.match(res.stdout, /ERROR \[cf-do-http-glue-ratchet\] apps\/worker\/src\/routes\/mcp\.ts/);
       assert.match(res.stdout, /ERROR \[cf-do-http-glue-ratchet\] apps\/worker\/src\/routes\/identities\.ts/);
+      assert.match(res.stdout, /ERROR \[cf-do-http-glue-ratchet\] apps\/worker\/src\/lib\/effects\.ts/);
       assert.match(res.stdout, /ERROR \[cf-do-http-glue-ratchet\] apps\/worker\/src\/routes\/raw\.ts/);
-      assert.match(res.stdout, /3 error\(s\), 0 warning\(s\)/);
+      assert.match(res.stdout, /4 error\(s\), 0 warning\(s\)/);
     },
   );
 });

@@ -35,6 +35,8 @@ import type {
   InsertMailRpcResult,
   ListMailRpcInput,
   MarkReadRpcResult,
+  UpdateIdentityRpcResult,
+  UpdateLocalIdentityRpcInput,
 } from './rpc-contracts';
 
 /**
@@ -62,6 +64,10 @@ export class IdentityDO extends DurableObject<Env> implements IdentityDORpc {
   }
 
   // Strongly-typed hot-path DO RPC methods (share core logic with fetch()).
+  async updateIdentityRpc(input: UpdateLocalIdentityRpcInput): Promise<UpdateIdentityRpcResult> {
+    return this.updateIdentityResult(input);
+  }
+
   async insertMailRpc(message: InboundMailRecord): Promise<InsertMailRpcResult> {
     return insertMailResult(this.store, message);
   }
@@ -260,15 +266,26 @@ export class IdentityDO extends DurableObject<Env> implements IdentityDORpc {
     return internalJson(this.toIdentity(this.identityRow()));
   }
 
-  private updateIdentity(body: { status?: AliasStatus; label?: string }): Response {
+  private updateIdentityResult(rawBody: unknown): UpdateIdentityRpcResult {
     const row = this.identityRow();
-    if (!row) return internalError(404, 'identity_not_found', 'Identity is not initialized');
+    if (!row) {
+      return { ok: false, status: 404, code: 'identity_not_found', error: 'Identity is not initialized' };
+    }
+    const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as {
+      status?: AliasStatus;
+      label?: unknown;
+    };
     const status = body.status ?? row.status;
     if (status !== 'active' && status !== 'paused' && status !== 'revoked') {
-      return internalError(400, 'invalid_status', 'Unknown alias status');
+      return { ok: false, status: 400, code: 'invalid_status', error: 'Unknown alias status' };
     }
     if (!canTransition(row.status, status)) {
-      return internalError(409, 'invalid_transition', `Cannot change a ${row.status} alias to ${status}`);
+      return {
+        ok: false,
+        status: 409,
+        code: 'invalid_transition',
+        error: `Cannot change a ${row.status} alias to ${status}`,
+      };
     }
     const label = typeof body.label === 'string' ? body.label.trim().slice(0, 60) : row.label;
     this.db.exec(
@@ -278,7 +295,19 @@ export class IdentityDO extends DurableObject<Env> implements IdentityDORpc {
       nowIso(),
       row.id,
     );
-    return internalJson(this.toIdentity(this.identityRow()));
+    return { ok: true, identity: this.toIdentity(this.identityRow()) };
+  }
+
+  private updateIdentity(body: { status?: AliasStatus; label?: string }): Response {
+    const result = this.updateIdentityResult(body);
+    if (!result.ok || !result.identity) {
+      return internalError(
+        result.status ?? 400,
+        result.code ?? 'invalid_request',
+        result.error ?? 'Failed to update identity',
+      );
+    }
+    return internalJson(result.identity);
   }
 
   private identityRow(): IdentityRow | null {

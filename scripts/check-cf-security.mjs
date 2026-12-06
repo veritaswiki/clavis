@@ -214,17 +214,12 @@ const DO_HTTP_GLUE_RATCHET = Object.freeze({
   'apps/worker/src/routes/alias-compat.ts': 11,
   'apps/worker/src/routes/oidc.ts': 10,
   'apps/worker/src/routes/setup.ts': 10,
-  'apps/worker/src/routes/gateway-drafts-shares.ts': 9,
   'apps/worker/src/routes/gateway-webauthn.ts': 9,
   'apps/worker/src/routes/security.ts': 8,
   'apps/worker/src/lib/mail-ops.ts': 7,
   'apps/worker/src/lib/webpush.ts': 7,
-  'apps/worker/src/lib/mail-send.ts': 6,
   'apps/worker/src/routes/bitwarden-admin.ts': 5,
-  'apps/worker/src/routes/domain-settings.ts': 4,
-  'apps/worker/src/lib/custody-tools.ts': 3,
   'apps/worker/src/lib/effects.ts': 3,
-  'apps/worker/src/routes/identities.ts': 2,
 });
 const DO_HTTP_GLUE_CALL_RX = /\b(?:doJson|doPost|doPut|doPatch|doDelete|doRawFetch)\s*(?:<|\()/g;
 const RAW_DO_STUB_FETCH_RX = /\b(?:get(?:Account|Identity|Gateway|Vault|Realtime)Stub\s*\([^)]*\)|(?:account|identity|gateway|vault|realtime)Stub)\.fetch\s*\(/g;

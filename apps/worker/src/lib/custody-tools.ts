@@ -2,14 +2,13 @@ import {
   DEFAULT_JIT_LEASE_TTL_SECONDS,
   computeApprovalScopeDigest,
   type ApprovalRequestDTO,
-  type IdentityDTO,
   type JitLeaseDTO,
   type MailManageAction,
 } from '@clavis/shared';
 import type { Env } from '../env';
 import type { AgentPrincipal } from '../durable/gateway';
 import { getAccountStub, getGatewayStub, getIdentityStub } from './account';
-import { DOError, doPatch, doPost, doRpc } from './do';
+import { DOError, doRpc } from './do';
 import { broadcastRealtime } from './effects';
 import { createMailDraftSchema } from './gateway-schemas';
 import { futureIso, isUuid } from './ids';
@@ -166,13 +165,23 @@ export async function executeCustodyMail(
       };
     }
   } else if (input.toolName === 'mail.draft') {
-    data = await doPost(getGatewayStub(env), '/mail-drafts', {
-      agentId: principal.id,
-      identityId: input.identityId,
-      toAddress: input.toAddress,
-      subject: input.subject,
-      body: input.body ?? '',
-    });
+    const draftRes = await doRpc('gateway.createMailDraft', () =>
+      getGatewayStub(env).createMailDraftRpc({
+        agentId: principal.id,
+        identityId: input.identityId!,
+        toAddress: input.toAddress!,
+        subject: input.subject!,
+        body: input.body ?? '',
+      }),
+    );
+    if (!draftRes.ok || !draftRes.draft) {
+      throw new DOError(
+        draftRes.status ?? 400,
+        draftRes.code ?? 'invalid_draft',
+        draftRes.error ?? 'Failed to create mail draft',
+      );
+    }
+    data = draftRes.draft;
   } else {
     const identityId = input.identityId!;
     const action = input.action!;
@@ -206,14 +215,28 @@ export async function executeCustodyMail(
       });
     } else {
       const nextStatus = action === 'pause_alias' ? 'paused' : 'active';
-      const updated = await doPatch<IdentityDTO>(
-        getAccountStub(env),
-        `/identities/${encodeURIComponent(identityId)}`,
-        { status: nextStatus, actor, ip: null },
+      const updRes = await doRpc('account.updateIdentity', () =>
+        getAccountStub(env).updateIdentityRpc(identityId, { status: nextStatus, actor, ip: null }),
       );
-      await doPatch(getIdentityStub(env, identityId), '/identity', { status: nextStatus });
-      await broadcastRealtime(env, { type: 'identity.updated', identity: updated });
-      data = { identity: updated };
+      if (!updRes.ok || !updRes.identity) {
+        throw new DOError(
+          updRes.status ?? 400,
+          updRes.code ?? 'invalid_request',
+          updRes.error ?? 'Failed to update identity',
+        );
+      }
+      const localRes = await doRpc('identity.updateIdentity', () =>
+        getIdentityStub(env, identityId).updateIdentityRpc({ status: nextStatus }),
+      );
+      if (!localRes.ok) {
+        throw new DOError(
+          localRes.status ?? 400,
+          localRes.code ?? 'invalid_request',
+          localRes.error ?? 'Failed to update identity',
+        );
+      }
+      await broadcastRealtime(env, { type: 'identity.updated', identity: updRes.identity });
+      data = { identity: updRes.identity };
     }
   }
 

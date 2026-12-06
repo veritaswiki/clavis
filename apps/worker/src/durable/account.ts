@@ -74,6 +74,7 @@ import {
   syncMailStats,
   syncMailStatsBatch,
   updateIdentity,
+  updateIdentityResult,
 } from './account/identities';
 import {
   createAliasKey,
@@ -89,6 +90,7 @@ import {
   revokeAliasKey,
   savePushSubscription,
   setCustomDomainState,
+  setCustomDomainStateResult,
   setMailRetention,
   setOtpForwarding,
   validateAliasKey,
@@ -117,12 +119,17 @@ import {
 import type {
   AccountAuditRpcInput,
   AccountDORpc,
+  AccountDomainStateRpc,
   AuditEntryRpc,
   IdempotencyBeginRpcInput,
   IdempotencyBeginRpcResult,
   IdempotencyCompleteRpcInput,
   IdentityLookupRpcResult,
   OwnerAuthProofRpcInput,
+  SetCustomDomainRpcInput,
+  SetCustomDomainRpcResult,
+  UpdateAccountIdentityRpcInput,
+  UpdateIdentityRpcResult,
 } from './rpc-contracts';
 
 export type { AccountState, SessionValidation };
@@ -171,6 +178,13 @@ export class AccountDO extends DurableObject<Env> implements AccountDORpc {
     return lookupIdentityResult(this.store, origin, registrableDomain);
   }
 
+  async updateIdentityRpc(
+    id: string,
+    input: UpdateAccountIdentityRpcInput,
+  ): Promise<UpdateIdentityRpcResult> {
+    return updateIdentityResult(this.store, id, input);
+  }
+
   async getAccountStateRpc(): Promise<AccountState> {
     return getAccountStateSnapshot(this.store);
   }
@@ -196,6 +210,14 @@ export class AccountDO extends DurableObject<Env> implements AccountDORpc {
 
   async recordVaultCountRpc(id: string, count: number): Promise<{ ok: boolean }> {
     return recordVaultCountResult(this.store, id, count);
+  }
+
+  async getCustomDomainStateRpc(): Promise<AccountDomainStateRpc> {
+    return getCustomDomainState(this.store);
+  }
+
+  async setCustomDomainStateRpc(input: SetCustomDomainRpcInput): Promise<SetCustomDomainRpcResult> {
+    return setCustomDomainStateResult(this.store, input);
   }
 
   async getOtpForwardingRpc(): Promise<OtpForwardingSettingsDTO> {

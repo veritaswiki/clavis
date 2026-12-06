@@ -9,7 +9,7 @@ import {
 import type { GatewayDORpc } from '../durable/rpc-contracts';
 import type { Env } from '../env';
 import { getAccountStub, getGatewayStub } from './account';
-import { DOError, doJson, doPost, doRpc } from './do';
+import { DOError, doRpc } from './do';
 import { extractEmailDomain, sanitizeHeaderValue } from './domain';
 import { fetchWithTimeout } from './fetch';
 import { applyAuthInjection } from './request-signing';
@@ -289,15 +289,11 @@ async function sendViaByoProvider(
     }),
   );
 
-  const updated = await doPost<MailDraftDTO>(
-    gateway,
-    `/mail-drafts/${encodeURIComponent(draft.id)}/status`,
-    {
-      ok: sendOk,
-      sentVia: sendOk ? provider.name : null,
-      error: sendError,
-    },
-  );
+  const updated = await recordDraftStatus(gateway, draft.id, {
+    ok: sendOk,
+    sentVia: sendOk ? provider.name : null,
+    error: sendError,
+  });
 
   return {
     ok: sendOk,
@@ -309,6 +305,20 @@ async function sendViaByoProvider(
   };
 }
 
+async function recordDraftStatus(
+  gateway: DurableObjectStub<GatewayDORpc>,
+  draftId: string,
+  input: { ok: boolean; sentVia?: string | null; error?: string | null },
+): Promise<MailDraftDTO> {
+  const res = await doRpc('gateway.recordMailDraftStatus', () =>
+    gateway.recordMailDraftStatusRpc(draftId, input),
+  );
+  if (!res.ok || !res.draft) {
+    throw new DOError(res.status ?? 404, res.code ?? 'draft_not_found', res.error ?? 'Mail draft not found');
+  }
+  return res.draft;
+}
+
 export async function sendMailDraft(
   env: Env,
   input: {
@@ -318,7 +328,17 @@ export async function sendMailDraft(
   },
 ): Promise<SendMailDraftResult> {
   const gateway = getGatewayStub(env);
-  const draft = await doJson<MailDraftDTO>(gateway, `/mail-drafts/${encodeURIComponent(input.draftId)}`);
+  const draftRes = await doRpc('gateway.getMailDraft', () =>
+    gateway.getMailDraftRpc(input.draftId),
+  );
+  if (!draftRes.ok || !draftRes.draft) {
+    throw new DOError(
+      draftRes.status ?? 404,
+      draftRes.code ?? 'draft_not_found',
+      draftRes.error ?? 'Mail draft not found',
+    );
+  }
+  const draft = draftRes.draft;
 
   if (draft.status !== 'draft') {
     return {
@@ -334,11 +354,7 @@ export async function sendMailDraft(
   }
 
   if (input.markSentManually) {
-    const updated = await doPost<MailDraftDTO>(
-      gateway,
-      `/mail-drafts/${encodeURIComponent(draft.id)}/status`,
-      { ok: true, sentVia: 'manual' },
-    );
+    const updated = await recordDraftStatus(gateway, draft.id, { ok: true, sentVia: 'manual' });
     return { ok: true, status: 200, draft: updated, provider: 'manual' };
   }
 
@@ -403,15 +419,11 @@ export async function sendMailDraft(
         }),
       ).catch(() => undefined);
 
-      const updated = await doPost<MailDraftDTO>(
-        gateway,
-        `/mail-drafts/${encodeURIComponent(draft.id)}/status`,
-        {
-          ok: true,
-          sentVia: CLOUDFLARE_NATIVE_PROVIDER,
-          error: null,
-        },
-      );
+      const updated = await recordDraftStatus(gateway, draft.id, {
+        ok: true,
+        sentVia: CLOUDFLARE_NATIVE_PROVIDER,
+        error: null,
+      });
 
       return {
         ok: true,
@@ -448,15 +460,11 @@ export async function sendMailDraft(
         });
       }
 
-      const updated = await doPost<MailDraftDTO>(
-        gateway,
-        `/mail-drafts/${encodeURIComponent(draft.id)}/status`,
-        {
-          ok: false,
-          sentVia: null,
-          error: classified.message,
-        },
-      );
+      const updated = await recordDraftStatus(gateway, draft.id, {
+        ok: false,
+        sentVia: null,
+        error: classified.message,
+      });
 
       return {
         ok: false,
@@ -479,15 +487,11 @@ export async function sendMailDraft(
 
   const unavailableError =
     'Cloudflare native SEND_EMAIL binding is unavailable and no active BYO outbound email provider (Resend, Postmark, or SendGrid) is configured in AI Gateway. Enable the SEND_EMAIL binding in wrangler.jsonc / Cloudflare Dashboard, add a BYO provider under Services, or export .eml to send manually.';
-  const updated = await doPost<MailDraftDTO>(
-    gateway,
-    `/mail-drafts/${encodeURIComponent(draft.id)}/status`,
-    {
-      ok: false,
-      sentVia: null,
-      error: unavailableError,
-    },
-  );
+  const updated = await recordDraftStatus(gateway, draft.id, {
+    ok: false,
+    sentVia: null,
+    error: unavailableError,
+  });
 
   return {
     ok: false,

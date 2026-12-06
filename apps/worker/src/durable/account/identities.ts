@@ -93,26 +93,36 @@ export async function createIdentity(
   return internalJson(toIdentity(row), 201);
 }
 
-export async function updateIdentity(
+export async function updateIdentityResult(
   store: AccountStore,
-  id: string,
-  body: {
+  rawId: unknown,
+  rawBody: unknown,
+): Promise<{ ok: boolean; status?: 400 | 404 | 409; code?: string; error?: string; identity?: IdentityDTO }> {
+  const id = typeof rawId === 'string' ? rawId.trim() : '';
+  if (!id) return { ok: false, status: 404, code: 'identity_not_found', error: 'Identity not found' };
+  const row = store.db.all<IdentityRow>('SELECT * FROM identities WHERE id = ?', id)[0];
+  if (!row) return { ok: false, status: 404, code: 'identity_not_found', error: 'Identity not found' };
+  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as {
     status?: AliasStatus;
     label?: string;
     actor?: string;
     ip?: string | null;
     audit?: IdentityAuditInput;
-  },
-): Promise<Response> {
-  const row = store.db.all<IdentityRow>('SELECT * FROM identities WHERE id = ?', id)[0];
-  if (!row) return internalError(404, 'identity_not_found', 'Identity not found');
+  };
   const nextStatus = body.status ?? row.status;
-  if (!isStatus(nextStatus)) return internalError(400, 'invalid_status', 'Unknown alias status');
+  if (!isStatus(nextStatus)) {
+    return { ok: false, status: 400, code: 'invalid_status', error: 'Unknown alias status' };
+  }
   if (!canTransition(row.status, nextStatus)) {
-    return internalError(409, 'invalid_transition', `Cannot change a ${row.status} alias to ${nextStatus}`);
+    return {
+      ok: false,
+      status: 409,
+      code: 'invalid_transition',
+      error: `Cannot change a ${row.status} alias to ${nextStatus}`,
+    };
   }
   const label = body.label === undefined ? row.label : sanitizeLabel(body.label);
-  if (!label) return internalError(400, 'invalid_label', 'Label is required');
+  if (!label) return { ok: false, status: 400, code: 'invalid_label', error: 'Label is required' };
   store.db.exec(
     'UPDATE identities SET status = ?, label = ?, updated_at = ? WHERE id = ?',
     nextStatus,
@@ -130,7 +140,29 @@ export async function updateIdentity(
     ip,
   );
   const updated = store.db.all<IdentityRow>('SELECT * FROM identities WHERE id = ?', id)[0];
-  return internalJson(toIdentity(updated));
+  return { ok: true, identity: toIdentity(updated) };
+}
+
+export async function updateIdentity(
+  store: AccountStore,
+  id: string,
+  body: {
+    status?: AliasStatus;
+    label?: string;
+    actor?: string;
+    ip?: string | null;
+    audit?: IdentityAuditInput;
+  },
+): Promise<Response> {
+  const result = await updateIdentityResult(store, id, body);
+  if (!result.ok || !result.identity) {
+    return internalError(
+      result.status ?? 400,
+      result.code ?? 'invalid_request',
+      result.error ?? 'Failed to update identity',
+    );
+  }
+  return internalJson(result.identity);
 }
 
 export function deleteIdentity(store: AccountStore, id: string): Response {

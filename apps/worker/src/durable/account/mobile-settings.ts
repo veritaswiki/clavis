@@ -304,17 +304,31 @@ export function getCustomDomainState(store: AccountStore): {
   };
 }
 
-export async function setCustomDomainState(
+export async function setCustomDomainStateResult(
   store: AccountStore,
-  body: { customDomain?: string | null; envDomain?: string | null; ip?: string | null },
-): Promise<Response> {
+  rawBody: unknown,
+): Promise<{
+  ok: boolean;
+  status?: 400;
+  code?: string;
+  error?: string;
+  state?: ReturnType<typeof getCustomDomainState>;
+}> {
+  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as {
+    customDomain?: unknown;
+    envDomain?: unknown;
+    ip?: unknown;
+  };
   const raw = typeof body.customDomain === 'string' ? body.customDomain.trim() : '';
   const ip = typeof body.ip === 'string' ? body.ip : null;
 
   if (!raw) {
     const previous = getMeta(store, 'custom_domain');
     store.db.exec("DELETE FROM meta WHERE key = 'custom_domain'");
-    const envDomain = typeof body.envDomain === 'string' && body.envDomain.trim() ? body.envDomain.trim().toLowerCase() : null;
+    const envDomain =
+      typeof body.envDomain === 'string' && body.envDomain.trim()
+        ? body.envDomain.trim().toLowerCase()
+        : null;
     if (envDomain) {
       setMeta(store, 'custom_domain_cleared_env', envDomain);
     } else {
@@ -327,12 +341,12 @@ export async function setCustomDomainState(
       { previous: previous ?? envDomain ?? null },
       ip,
     );
-    return internalJson(getCustomDomainState(store));
+    return { ok: true, state: getCustomDomainState(store) };
   }
 
   const parsed = parseCustomDomain(raw);
   if (!parsed.ok) {
-    return internalError(400, 'invalid_custom_domain', parsed.error);
+    return { ok: false, status: 400, code: 'invalid_custom_domain', error: parsed.error };
   }
 
   setMeta(store, 'custom_domain', parsed.value.hostname);
@@ -344,7 +358,22 @@ export async function setCustomDomainState(
     { customDomain: parsed.value.hostname },
     ip,
   );
-  return internalJson(getCustomDomainState(store));
+  return { ok: true, state: getCustomDomainState(store) };
+}
+
+export async function setCustomDomainState(
+  store: AccountStore,
+  body: { customDomain?: string | null; envDomain?: string | null; ip?: string | null },
+): Promise<Response> {
+  const result = await setCustomDomainStateResult(store, body);
+  if (!result.ok || !result.state) {
+    return internalError(
+      result.status ?? 400,
+      result.code ?? 'invalid_custom_domain',
+      result.error ?? 'Invalid custom domain',
+    );
+  }
+  return internalJson(result.state);
 }
 
 // ---------------------------------------------------------------- Mail Retention Policy

@@ -1,14 +1,19 @@
 import type {
+  AliasStatus,
   ApprovalRequestDTO,
   CustodyOutcome,
   IdentityDTO,
   IdentityLookupDTO,
   MailDetailDTO,
+  MailDraftDTO,
+  MailDraftStatus,
   MailSummaryDTO,
   MailView,
   OtpForwardingSettingsDTO,
   RealtimeEvent,
+  SecretShareDTO,
   ServiceCredentialDTO,
+  ShareCryptoVersion,
   TraceSenderDTO,
 } from '@clavis/shared';
 import type { InboundMailRecord } from '../email/types';
@@ -102,17 +107,56 @@ export interface IdentityLookupRpcResult {
   error?: string;
 }
 
+export interface UpdateAccountIdentityRpcInput {
+  status?: AliasStatus;
+  label?: string;
+  actor?: string;
+  ip?: string | null;
+}
+
+export interface UpdateIdentityRpcResult {
+  ok: boolean;
+  status?: 400 | 404 | 409;
+  code?: string;
+  error?: string;
+  identity?: IdentityDTO;
+}
+
+export interface AccountDomainStateRpc {
+  customDomain: string | null;
+  customDomainClearedEnv: string | null;
+  mailDomain: string | null;
+  mailDomainMxOk: boolean;
+}
+
+export interface SetCustomDomainRpcInput {
+  customDomain?: string | null;
+  envDomain?: string | null;
+  ip?: string | null;
+}
+
+export interface SetCustomDomainRpcResult {
+  ok: boolean;
+  status?: 400;
+  code?: string;
+  error?: string;
+  state?: AccountDomainStateRpc;
+}
+
 export interface AccountDORpc extends Rpc.DurableObjectBranded {
   validateSessionRpc(token: string): Promise<SessionValidation>;
   getIdentityRpc(id: string): Promise<IdentityDTO | null>;
   listIdentitiesRpc(): Promise<IdentityDTO[]>;
   lookupIdentityRpc(origin: string, registrableDomain: string): Promise<IdentityLookupRpcResult>;
+  updateIdentityRpc(id: string, input: UpdateAccountIdentityRpcInput): Promise<UpdateIdentityRpcResult>;
   getAccountStateRpc(): Promise<AccountState>;
   resolveAliasRpc(localPart: string, domain: string): Promise<{ identity: IdentityDTO | null }>;
   listAuditRpc(limit?: number | string | null): Promise<AuditEntryRpc[]>;
   recordAuditRpc(input: AccountAuditRpcInput): Promise<{ ok: boolean }>;
   recordMailStatsRpc(id: string, receivedAt?: string): Promise<{ ok: boolean }>;
   recordVaultCountRpc(id: string, count: number): Promise<{ ok: boolean }>;
+  getCustomDomainStateRpc(): Promise<AccountDomainStateRpc>;
+  setCustomDomainStateRpc(input: SetCustomDomainRpcInput): Promise<SetCustomDomainRpcResult>;
   getOtpForwardingRpc(): Promise<OtpForwardingSettingsDTO>;
   createRealtimeTicketRpc(): Promise<{ ticket: string; expiresAt: string }>;
   consumeRealtimeTicketRpc(ticket: string): Promise<{ ok: boolean }>;
@@ -188,6 +232,69 @@ export interface OwnerUnwrapRpcResult {
   targetHost?: string;
 }
 
+export interface CreateShareRpcInput {
+  label: string;
+  cryptoVersion: ShareCryptoVersion;
+  envelope: string;
+  senderPublicKeyJwkJson?: string | null;
+  burnAfterReading?: boolean;
+  maxViews?: number;
+  expiresInHours?: number;
+}
+
+export interface CreateShareRpcResult {
+  ok: boolean;
+  status?: 400;
+  code?: string;
+  error?: string;
+  share?: SecretShareDTO;
+}
+
+export interface ClaimShareRpcResult {
+  ok: boolean;
+  status?: 404 | 410;
+  code?: string;
+  error?: string;
+  id?: string;
+  label?: string;
+  cryptoVersion?: ShareCryptoVersion;
+  envelope?: string;
+  senderPublicKeyJwkJson?: string | null;
+  burnAfterReading?: boolean;
+  remainingViews?: number;
+  expiresAt?: string;
+}
+
+export interface CreateMailDraftRpcInput {
+  agentId?: string;
+  identityId: string;
+  toAddress: string;
+  subject: string;
+  body?: string;
+}
+
+export interface UpdateMailDraftRpcInput {
+  identityId?: string;
+  toAddress?: string;
+  subject?: string;
+  body?: string;
+  status?: MailDraftStatus;
+}
+
+export interface RecordMailDraftStatusRpcInput {
+  ok: boolean;
+  sentVia?: string | null;
+  error?: string | null;
+}
+
+export interface MailDraftRpcResult {
+  ok: boolean;
+  status?: 400 | 404;
+  code?: string;
+  error?: string;
+  draft?: MailDraftDTO;
+}
+
 export interface GatewayDORpc extends Rpc.DurableObjectBranded {
   authenticateTokenRpc(token: string): Promise<AgentAuthRpcResult>;
   authorizeAndUnwrapRpc(input: AuthorizeInput): Promise<AuthorizeRpcResult>;
@@ -195,6 +302,16 @@ export interface GatewayDORpc extends Rpc.DurableObjectBranded {
   listCredentialsRpc(): Promise<{ items: ServiceCredentialDTO[] }>;
   getApprovalRpc(id: string): Promise<ApprovalRequestDTO | null>;
   recordExecutionRpc(input: RecordExecutionRpcInput): Promise<RecordExecutionRpcResult>;
+  listSharesRpc(): Promise<{ items: SecretShareDTO[] }>;
+  createShareRpc(input: CreateShareRpcInput): Promise<CreateShareRpcResult>;
+  revokeShareRpc(id: string): Promise<{ ok: boolean }>;
+  claimShareRpc(id: string): Promise<ClaimShareRpcResult>;
+  listMailDraftsRpc(status?: string | null): Promise<{ items: MailDraftDTO[] }>;
+  getMailDraftRpc(id: string): Promise<MailDraftRpcResult>;
+  createMailDraftRpc(input: CreateMailDraftRpcInput): Promise<MailDraftRpcResult>;
+  updateMailDraftRpc(id: string, input: UpdateMailDraftRpcInput): Promise<MailDraftRpcResult>;
+  deleteMailDraftRpc(id: string): Promise<{ ok: boolean; status?: 404; code?: string; error?: string }>;
+  recordMailDraftStatusRpc(id: string, input: RecordMailDraftStatusRpcInput): Promise<MailDraftRpcResult>;
 }
 
 export interface VaultTokenVerifyRpcResult {
@@ -262,7 +379,13 @@ export interface GetMailRpcResult {
   detail?: MailDetailDTO & { attachmentsIndexed: boolean };
 }
 
+export interface UpdateLocalIdentityRpcInput {
+  status?: AliasStatus;
+  label?: string;
+}
+
 export interface IdentityDORpc extends Rpc.DurableObjectBranded {
+  updateIdentityRpc(input: UpdateLocalIdentityRpcInput): Promise<UpdateIdentityRpcResult>;
   insertMailRpc(message: InboundMailRecord): Promise<InsertMailRpcResult>;
   listMailRpc(options?: ListMailRpcInput): Promise<{ items: MailSummaryDTO[]; nextCursor: string | null }>;
   getMailRpc(id: string): Promise<GetMailRpcResult>;

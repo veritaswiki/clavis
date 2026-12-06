@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import type { ApprovalRequestDTO, ServiceCredentialDTO } from '@clavis/shared';
+import type { ApprovalRequestDTO, MailDraftDTO, SecretShareDTO, ServiceCredentialDTO } from '@clavis/shared';
 import type { Env } from '../env';
 import { internalError, internalJson } from '../lib/do';
 import { DoSql } from '../lib/do-sql';
@@ -16,11 +16,18 @@ import { SecretShareStore } from './gateway/shares';
 import type {
   AgentAuthRpcResult,
   AuthorizeRpcResult,
+  ClaimShareRpcResult,
+  CreateMailDraftRpcInput,
+  CreateShareRpcInput,
+  CreateShareRpcResult,
   GatewayDORpc,
+  MailDraftRpcResult,
   OwnerUnwrapRpcInput,
   OwnerUnwrapRpcResult,
   RecordExecutionRpcInput,
   RecordExecutionRpcResult,
+  RecordMailDraftStatusRpcInput,
+  UpdateMailDraftRpcInput,
 } from './rpc-contracts';
 
 export type { AgentPrincipal } from './gateway/types';
@@ -85,6 +92,51 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
 
   async recordExecutionRpc(input: RecordExecutionRpcInput): Promise<RecordExecutionRpcResult> {
     return this.quotas.recordExecutionResult(input);
+  }
+
+  async listSharesRpc(): Promise<{ items: SecretShareDTO[] }> {
+    return this.shares.listSharesResult();
+  }
+
+  async createShareRpc(input: CreateShareRpcInput): Promise<CreateShareRpcResult> {
+    return this.shares.createShareResult(input);
+  }
+
+  async revokeShareRpc(id: string): Promise<{ ok: boolean }> {
+    return this.shares.revokeShareResult(id);
+  }
+
+  async claimShareRpc(id: string): Promise<ClaimShareRpcResult> {
+    return this.shares.claimShareResult(id);
+  }
+
+  async listMailDraftsRpc(status?: string | null): Promise<{ items: MailDraftDTO[] }> {
+    return this.drafts.listDraftsResult(status);
+  }
+
+  async getMailDraftRpc(id: string): Promise<MailDraftRpcResult> {
+    return this.drafts.getDraftResult(id);
+  }
+
+  async createMailDraftRpc(input: CreateMailDraftRpcInput): Promise<MailDraftRpcResult> {
+    return this.drafts.createDraftResult(input);
+  }
+
+  async updateMailDraftRpc(id: string, input: UpdateMailDraftRpcInput): Promise<MailDraftRpcResult> {
+    return this.drafts.updateDraftResult(id, input);
+  }
+
+  async deleteMailDraftRpc(
+    id: string,
+  ): Promise<{ ok: boolean; status?: 404; code?: string; error?: string }> {
+    return this.drafts.deleteDraftResult(id);
+  }
+
+  async recordMailDraftStatusRpc(
+    id: string,
+    input: RecordMailDraftStatusRpcInput,
+  ): Promise<MailDraftRpcResult> {
+    return this.drafts.recordSendStatusResult(id, input);
   }
 
   private initSchema(): void {
