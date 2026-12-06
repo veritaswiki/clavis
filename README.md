@@ -19,7 +19,7 @@ Clavis is a self-hosted personal identity plane, zero-knowledge password vault, 
 
 ## Benchmarks & Invariants
 
-All invariants below are enforced by `pnpm check:arch` and verified across the workspace test suites:
+All invariants below are enforced by `pnpm check:arch` and verified across the workspace test suites (see [BENCHMARKS.md](BENCHMARKS.md) for the authoritative P2-1 adversarial benchmark suite, formal invariants, and reproducible scorecard):
 
 | Milestone / Gate | Anchor | Verified Invariants & Metrics |
 | --- | --- | --- |
@@ -63,6 +63,7 @@ After deployment, visit `/setup` on your Worker domain to register your owner Pa
 | [Varlock Integration](docs/varlock.md) | `clavis varlock-schema`, `clavis-varlock-plugin`, `varlock proxy run --sandbox`, and security boundary comparison. |
 | [Privacy Policy](docs/privacy.md) | Zero developer servers, zero telemetry, zero-knowledge client-side vault architecture, and extension permission disclosures. |
 | [Design System](DESIGN.md) | VeritasWiki v2.0 aligned tokens, Crisp White Studio / Warm Paper Editorial / Carbon Noir Workbench palettes, and WCAG AA contrast contracts. |
+| [Benchmarks & Invariants Paper](BENCHMARKS.md) | Authoritative P2-1 zero-knowledge AEAD/KDF, OIDC/Lease, WebAuthn HITL, MV3, and Local-First benchmark suite & scorecard. |
 | [Security Policy](SECURITY.md) | Threat model, cryptographic primitives, vulnerability disclosure process, and edge hardening checklist. |
 | [Contributing](CONTRIBUTING.md) | Development workflow, architecture gates, and pull request requirements. |
 | [Changelog](CHANGELOG.md) | Release history and notable architectural milestones. |
