@@ -33,6 +33,7 @@ jobs:
       - run: pnpm build
       - run: pnpm build:extension:firefox
       - run: pnpm package:extension
+      - run: pnpm package:cli
 
       - name: Upload packaged extension artifacts
         uses: actions/upload-artifact@v4

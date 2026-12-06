@@ -1,6 +1,6 @@
 {
   "name": "clavis",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "private": true,
   "description": "Self-hosted, zero-knowledge email identity, password vault, and AI key-custody gateway on Cloudflare.",
   "homepage": "https://clavis.wiki",
@@ -26,6 +26,7 @@
     "build:extension:firefox": "pnpm --filter @clavis/extension build:firefox",
     "package:extension": "node scripts/package-extensions.mjs",
     "build:cli": "pnpm --filter clavis-cli build",
+    "package:cli": "node scripts/package-cli.mjs",
     "build:varlock-plugin": "pnpm --filter clavis-varlock-plugin build",
     "build:worker": "wrangler deploy --dry-run --outdir .wrangler/build",
     "check:arch": "node scripts/check-arch.mjs",
