@@ -7,7 +7,7 @@ ${SHADOW_TOKENS_CSS}
   position: fixed;
   top: 16px;
   right: 16px;
-  z-index: 2147483646;
+  z-index: var(--z-overlay-max);
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
 }
 .card {

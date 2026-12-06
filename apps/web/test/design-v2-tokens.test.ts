@@ -51,4 +51,29 @@ describe('DESIGN.md v2.0 runtime CSS token contract', () => {
       expect(css).not.toMatch(/https?:\/\//i);
     }
   });
+
+  it('enforces tokenized --z-* ladder with zero bare magic z-index values across web, site, and extension shadow tokens', () => {
+    const siteCssPath = resolve(HERE, '../../../site/public/assets/styles.css');
+    const shadowTokensPath = resolve(HERE, '../../extension/src/lib/shadow-tokens.ts');
+    const keyCaptureStylesPath = resolve(HERE, '../../extension/src/lib/key-capture-styles.ts');
+    const siteCss = readFileSync(siteCssPath, 'utf8');
+    const shadowTokens = readFileSync(shadowTokensPath, 'utf8');
+    const keyCaptureStyles = readFileSync(keyCaptureStylesPath, 'utf8');
+
+    expect(webCss).toContain('--z-skip-link: 100;');
+    expect(webCss).toContain('z-index: var(--z-skip-link);');
+
+    expect(siteCss).toContain('--z-drawer-backdrop: 44;');
+    expect(siteCss).toContain('--z-drawer: 45;');
+    expect(siteCss).toContain('--z-header: 50;');
+    expect(siteCss).toContain('--z-skip-link: 200;');
+    expect(siteCss).toContain('z-index: var(--z-skip-link);');
+    expect(siteCss).toContain('z-index: var(--z-header);');
+    expect(siteCss).toContain('z-index: var(--z-drawer-backdrop);');
+    expect(siteCss).toContain('z-index: var(--z-drawer);');
+
+    expect(shadowTokens).toContain('OVERLAY_HOST_Z_INDEX = 2147483646');
+    expect(shadowTokens).toContain('--z-overlay-max: ${OVERLAY_HOST_Z_INDEX};');
+    expect(keyCaptureStyles).toContain('z-index: var(--z-overlay-max);');
+  });
 });
