@@ -24,8 +24,9 @@ Run before claiming completion or committing locally:
 - **DO fan-out control**: batch cross-DO metadata sync (e.g., `/identities/mail-stats/sync-batch`) inside `transactionSync`; offload large async fan-outs to Queues/Alarms.
 - **Observability**: emit structured JSON logs; keep `observability.traces` (`head_sampling_rate`) and `upload_source_maps: true` enabled in `wrangler.jsonc`. Do not use `Date.now()`/`performance.now()` for pure sync CPU/SQL micro-benchmarks in production.
 
-## Hard Red Lines
-- Never run `git push`, `wrangler deploy`, `wrangler secret put`, or any live Cloudflare/online action unless explicitly approved by the user.
+## Delivery & Three-Lane SSOT
+- **Green-lane PRs**: Reversible `feature`/`fix`/`chore` PRs are authorized to `git push`, squash-merge, and immediately clean up their worktree once all local gates, GitHub CI, and (for UI/layout changes) `xhigh` 2× DPR dual-state blind review pass (narrow explicit exemption only for pure computed-value-equivalent CSS token swaps).
+- **Red-lane (explicit human approval required)**: `wrangler deploy`, `wrangler secret put`, or any live Cloudflare/online action; Kill Date `2026-12-13` protected `clavis-test` Worker; publishing releases.
 - Never rename Durable Object classes or alter `wrangler.jsonc` `migrations` tags.
 - Never print, log, commit, or hardcode secrets, tokens, keys, or personal PII.
 - Before deleting security checks or modifying auth/crypto/quota code, check `git blame`, assess blast radius, and add deterministic regression tests.
