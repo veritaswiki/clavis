@@ -41,6 +41,7 @@ export class SecretBox {
       storage,
       label: 'Gateway credentials',
       managedLabel: 'Gateway',
+      requireExternalInProd: true,
     });
   }
 

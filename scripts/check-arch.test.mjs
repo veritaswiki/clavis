@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1007,6 +1008,76 @@ test('sec:kek-hkdf-v2 requires HKDF + SHA-512 deriveKey and wrapped:v2: prefix i
       assert.equal(errors.length, 2);
       assert.ok(errors.some((e) => e.includes('[sec:kek-hkdf-v2]') && e.includes('SHA-512')));
       assert.ok(errors.some((e) => e.includes('[sec:kek-hkdf-v2]') && e.includes('wrapped:v2:')));
+    },
+  );
+});
+
+test('check-cf-security enforces L1 monotonic DO HTTP glue ratchet and allowlists doUpgrade/lib/do.ts', () => {
+  const scriptPath = join(REPO_ROOT, 'scripts/check-cf-security.mjs');
+
+  // Positive: real repository passes with 0 errors and 0 warnings
+  const realRun = spawnSync(process.execPath, [scriptPath], { encoding: 'utf8' });
+  assert.equal(realRun.status, 0, realRun.stdout + realRun.stderr);
+  assert.match(realRun.stdout, /check-cf-security: 0 error\(s\), 0 warning\(s\)/);
+
+  // Positive: allowlisted doUpgrade() and lib/do.ts definitions pass with 0 errors
+  withTempFixture(
+    {
+      'apps/worker/src/lib/do.ts': `
+        export async function doJson(stub: { fetch: typeof fetch }, path: string) {
+          return stub.fetch(path);
+        }
+      `,
+      'apps/worker/src/routes/realtime.ts': `
+        export function ws(stub: unknown, headers: Headers) {
+          return doUpgrade(stub, '/ws', headers);
+        }
+      `,
+    },
+    (root) => {
+      const res = spawnSync(process.execPath, [scriptPath, '--root', root], { encoding: 'utf8' });
+      assert.equal(res.status, 0, res.stdout + res.stderr);
+      assert.match(res.stdout, /0 error\(s\), 0 warning\(s\)/);
+    },
+  );
+
+  // Negative: new DO HTTP glue in zeroed/new file, multiline generic exceeding ratchet cap, and raw stub.fetch()
+  withTempFixture(
+    {
+      'apps/worker/src/routes/mcp.ts': `
+        export async function call(env: unknown) {
+          return doJson(getGatewayStub(env), '/credentials');
+        }
+      `,
+      'apps/worker/src/routes/identities.ts': `
+        export async function zeroed(env: unknown) {
+          return doPatch(getAccountStub(env), '/identities/1', {});
+        }
+      `,
+      'apps/worker/src/lib/effects.ts': `
+        export async function excess(env: unknown) {
+          await doPost(getAccountStub(env), '/identities', {});
+          await doDelete(getAccountStub(env), '/identities/1');
+          await doPost(getIdentityStub(env, '1'), '/init', {});
+          return doPost<{
+            ok: boolean;
+          }>(getAccountStub(env), '/extra', {});
+        }
+      `,
+      'apps/worker/src/routes/raw.ts': `
+        export async function raw(env: unknown) {
+          return getAccountStub(env).fetch('https://clavis.internal/state');
+        }
+      `,
+    },
+    (root) => {
+      const res = spawnSync(process.execPath, [scriptPath, '--root', root], { encoding: 'utf8' });
+      assert.equal(res.status, 1, 'expected check-cf-security to fail closed on DO HTTP glue regressions');
+      assert.match(res.stdout, /ERROR \[cf-do-http-glue-ratchet\] apps\/worker\/src\/routes\/mcp\.ts/);
+      assert.match(res.stdout, /ERROR \[cf-do-http-glue-ratchet\] apps\/worker\/src\/routes\/identities\.ts/);
+      assert.match(res.stdout, /ERROR \[cf-do-http-glue-ratchet\] apps\/worker\/src\/lib\/effects\.ts/);
+      assert.match(res.stdout, /ERROR \[cf-do-http-glue-ratchet\] apps\/worker\/src\/routes\/raw\.ts/);
+      assert.match(res.stdout, /4 error\(s\), 0 warning\(s\)/);
     },
   );
 });

@@ -299,20 +299,20 @@ export async function verifyOwnerPassphrase(
   return internalJson({ valid: true, ownerAuthProof });
 }
 
-export async function consumeOwnerAuthProof(
+export async function consumeOwnerAuthProofResult(
   store: AccountStore,
   body: unknown,
-): Promise<Response> {
+): Promise<{ valid: boolean }> {
   if (!isOwnerAuthProofShape(body)) {
-    return internalJson({ valid: false });
+    return { valid: false };
   }
   const accountSecret = getMeta(store, OWNER_AUTH_PROOF_META_KEY);
   if (!accountSecret) {
-    return internalJson({ valid: false });
+    return { valid: false };
   }
   const sigOk = await verifyPasskeyDeleteProofWithSecret(accountSecret, body.credentialId, body);
   if (!sigOk) {
-    return internalJson({ valid: false });
+    return { valid: false };
   }
   const sigHash = await sha256Hex(body.sig);
   const now = nowIso();
@@ -329,7 +329,14 @@ export async function consumeOwnerAuthProof(
     store.db.exec('DELETE FROM owner_auth_proofs WHERE sig_hash = ?', sigHash);
     return true;
   });
-  return internalJson({ valid });
+  return { valid };
+}
+
+export async function consumeOwnerAuthProof(
+  store: AccountStore,
+  body: unknown,
+): Promise<Response> {
+  return internalJson(await consumeOwnerAuthProofResult(store, body));
 }
 
 export async function changeOwnerPassword(

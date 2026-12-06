@@ -46,12 +46,12 @@ function pruneExpiredSessions(store: AccountStore, nowMs = Date.now()): void {
   );
 }
 
-export async function validateSession(
+export async function validateSessionResult(
   store: AccountStore,
-  body: { token?: string },
-): Promise<Response> {
-  const token = typeof body.token === 'string' ? body.token : '';
-  if (!token || token.length > 256) return internalJson({ valid: false } satisfies SessionValidation);
+  rawToken: unknown,
+): Promise<SessionValidation> {
+  const token = typeof rawToken === 'string' ? rawToken : '';
+  if (!token || token.length > 256) return { valid: false };
   const hash = await sha256Hex(token);
   const now = Date.now();
   const session = store.db.all<SessionRow>('SELECT * FROM sessions WHERE token_hash = ?', hash)[0];
@@ -67,16 +67,16 @@ export async function validateSession(
         nowIso(),
         hash,
       );
-      return internalJson({
+      return {
         valid: true,
         kind: 'web',
         scope: 'web',
         tokenId: sessionId,
         label: null,
-      } satisfies SessionValidation);
+      };
     }
     store.db.exec('DELETE FROM sessions WHERE token_hash = ?', hash);
-    return internalJson({ valid: false } satisfies SessionValidation);
+    return { valid: false };
   }
   const extension = store.db.all<ExtensionTokenRow>(
     'SELECT * FROM extension_tokens WHERE token_hash = ? AND revoked_at IS NULL',
@@ -84,16 +84,23 @@ export async function validateSession(
   )[0];
   if (extension && Date.parse(extension.expires_at) > now) {
     store.db.exec('UPDATE extension_tokens SET last_used_at = ? WHERE id = ?', nowIso(), extension.id);
-    return internalJson({
+    return {
       valid: true,
       kind: 'extension',
       scope: 'extension',
       tokenId: extension.id,
       label: extension.label,
-    } satisfies SessionValidation);
+    };
   }
   pruneExpiredSessions(store, now);
-  return internalJson({ valid: false } satisfies SessionValidation);
+  return { valid: false };
+}
+
+export async function validateSession(
+  store: AccountStore,
+  body: { token?: string },
+): Promise<Response> {
+  return internalJson(await validateSessionResult(store, body?.token));
 }
 
 export function listActiveSessions(
@@ -330,8 +337,11 @@ export async function consumePairing(
   return internalJson({ token, expiresAt, label, ownerEmail });
 }
 
-export function listAudit(store: AccountStore, url: URL): AuditEntryDTO[] {
-  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 50) || 50));
+export function listAuditResult(
+  store: AccountStore,
+  rawLimit?: number | string | null,
+): AuditEntryDTO[] {
+  const limit = Math.min(100, Math.max(1, Number(rawLimit ?? 50) || 50));
   return store.db
     .all<AuditRow>('SELECT * FROM audit_log ORDER BY created_at DESC LIMIT ?', limit)
     .map((row) => ({
@@ -344,42 +354,75 @@ export function listAudit(store: AccountStore, url: URL): AuditEntryDTO[] {
     }));
 }
 
+export function listAudit(store: AccountStore, url: URL): AuditEntryDTO[] {
+  return listAuditResult(store, url.searchParams.get('limit'));
+}
+
+export async function addAuditResult(
+  store: AccountStore,
+  body: { event?: unknown; actor?: unknown; detail?: unknown; ip?: unknown } | null | undefined,
+): Promise<{ ok: boolean }> {
+  const event = typeof body?.event === 'string' ? body.event.trim().slice(0, 80) : '';
+  if (!event) return { ok: false };
+  const actor = typeof body?.actor === 'string' ? body.actor.slice(0, 80) : 'system';
+  const detail =
+    body?.detail && typeof body.detail === 'object' && !Array.isArray(body.detail)
+      ? (body.detail as Record<string, unknown>)
+      : {};
+  const ip = typeof body?.ip === 'string' ? body.ip : null;
+  await recordAudit(store, event, actor, detail, ip);
+  return { ok: true };
+}
+
 export async function addAudit(
   store: AccountStore,
   body: { event?: string; actor?: string; detail?: unknown; ip?: string },
 ): Promise<Response> {
-  const event = typeof body.event === 'string' ? body.event.slice(0, 80) : '';
-  if (!event) return internalError(400, 'invalid_event', 'Audit event is required');
-  const actor = typeof body.actor === 'string' ? body.actor.slice(0, 80) : 'system';
-  const detail =
-    body.detail && typeof body.detail === 'object' ? (body.detail as Record<string, unknown>) : {};
-  await recordAudit(store, event, actor, detail, body.ip ?? null);
-  return internalJson({ ok: true });
+  const result = await addAuditResult(store, body);
+  if (!result.ok) return internalError(400, 'invalid_event', 'Audit event is required');
+  return internalJson(result);
 }
 
-export async function createRealtimeTicket(store: AccountStore): Promise<Response> {
+export async function createRealtimeTicketResult(
+  store: AccountStore,
+): Promise<{ ticket: string; expiresAt: string }> {
   store.db.exec('DELETE FROM realtime_tickets WHERE expires_at <= ? OR used_at IS NOT NULL', nowIso());
   const ticket = randomToken(24);
   const hash = await sha256Hex(`realtime:${ticket}`);
   const expiresAt = futureIso(REALTIME_TICKET_TTL_SECONDS);
   store.db.exec('INSERT INTO realtime_tickets (ticket_hash, expires_at) VALUES (?, ?)', hash, expiresAt);
-  return internalJson({ ticket, expiresAt });
+  return { ticket, expiresAt };
 }
 
-export async function consumeRealtimeTicket(
+export async function createRealtimeTicket(store: AccountStore): Promise<Response> {
+  return internalJson(await createRealtimeTicketResult(store));
+}
+
+export async function consumeRealtimeTicketResult(
   store: AccountStore,
-  body: { ticket?: string },
-): Promise<Response> {
-  const ticket = typeof body.ticket === 'string' ? body.ticket : '';
-  if (!ticket) return internalError(401, 'invalid_ticket', 'Realtime ticket is invalid');
+  rawTicket: unknown,
+): Promise<{ ok: boolean }> {
+  const ticket = typeof rawTicket === 'string' ? rawTicket : '';
+  if (!ticket || ticket.length > 256) return { ok: false };
   const hash = await sha256Hex(`realtime:${ticket}`);
   const row = store.db.all<{ ticket_hash: string; expires_at: string; used_at: string | null }>(
     'SELECT * FROM realtime_tickets WHERE ticket_hash = ?',
     hash,
   )[0];
   if (!row || row.used_at || Date.parse(row.expires_at) <= Date.now()) {
-    return internalError(401, 'invalid_ticket', 'Realtime ticket is invalid or expired');
+    return { ok: false };
   }
   store.db.exec('UPDATE realtime_tickets SET used_at = ? WHERE ticket_hash = ?', nowIso(), hash);
-  return internalJson({ ok: true });
+  return { ok: true };
+}
+
+export async function consumeRealtimeTicket(
+  store: AccountStore,
+  body: { ticket?: string },
+): Promise<Response> {
+  const result = await consumeRealtimeTicketResult(store, body?.ticket);
+  if (!result.ok) {
+    return internalError(401, 'invalid_ticket', 'Realtime ticket is invalid or expired');
+  }
+  return internalJson(result);
 }

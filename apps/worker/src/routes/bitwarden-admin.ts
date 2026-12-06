@@ -9,13 +9,11 @@ import {
   MIN_ARGON2_MEMORY_MIB,
   MIN_ARGON2_PARALLELISM,
   isValidCipherString,
-  type BitwardenKeyMaterialDTO,
-  type BitwardenStatusDTO,
 } from '@clavis/shared';
 import type { AppEnv } from '../env';
 import { getAccountStub, getVaultStub, requestIp } from '../lib/account';
 import { disconnectBitwardenSockets } from '../lib/bitwarden-http';
-import { doJson, doPost } from '../lib/do';
+import { DOError, doRpc } from '../lib/do';
 import { recordAudit } from '../lib/effects';
 import { ApiError } from '../lib/http';
 import { parseJson } from '../lib/validate';
@@ -80,52 +78,78 @@ export const bitwardenAdminRoutes = new Hono<AppEnv>();
 bitwardenAdminRoutes.use('*', requireAuth, requireWeb);
 
 bitwardenAdminRoutes.get('/status', async (c) => {
-  const status = await doJson<BitwardenStatusDTO>(getVaultStub(c.env), '/status');
+  const status = await doRpc('vault.getBitwardenStatus', () =>
+    getVaultStub(c.env).getBitwardenStatusRpc(),
+  );
   return c.json(status);
 });
 
 bitwardenAdminRoutes.get('/key-material', async (c) => {
-  const material = await doJson<BitwardenKeyMaterialDTO>(getVaultStub(c.env), '/key-material');
-  return c.json(material);
+  const res = await doRpc('vault.getBitwardenKeyMaterial', () =>
+    getVaultStub(c.env).getBitwardenKeyMaterialRpc(),
+  );
+  if (!res.ok || !res.material) {
+    throw new DOError(
+      res.status ?? 404,
+      res.code ?? 'vault_not_configured',
+      res.error ?? 'Mobile sync vault is not configured',
+    );
+  }
+  return c.json(res.material);
 });
 
 bitwardenAdminRoutes.post('/configure', async (c) => {
   const body = await parseJson(c, ConfigureSchema);
-  const accountState = await doJson<{ email: string | null }>(getAccountStub(c.env), '/state');
+  const accountState = await doRpc('account.getAccountState', () =>
+    getAccountStub(c.env).getAccountStateRpc(),
+  );
   const email = body.email ?? accountState.email;
   if (!email) {
     throw new ApiError(400, 'email_required', 'Complete owner setup or provide an email address');
   }
-  const status = await doPost<BitwardenStatusDTO>(getVaultStub(c.env), '/configure', {
-    ...body,
-    email,
-  });
+  const res = await doRpc('vault.configureBitwarden', () =>
+    getVaultStub(c.env).configureBitwardenRpc(JSON.stringify({ ...body, email })),
+  );
+  if (!res.ok || !res.vaultStatus) {
+    throw new DOError(
+      res.status ?? 400,
+      res.code ?? 'invalid_request',
+      res.error ?? 'Bitwarden configure failed',
+    );
+  }
   await recordAudit(c.env, {
     event: 'bitwarden.configured',
     detail: { kdf: body.kdf, kdfIterations: body.kdfIterations, hasBridgeKey: Boolean(body.bridgeKey) },
     ip: requestIp(c),
   });
-  return c.json(status);
+  return c.json(res.vaultStatus);
 });
 
 bitwardenAdminRoutes.post('/rotate', async (c) => {
   const body = await parseJson(c, RotateSchema);
-  const res = await doPost<{
-    status: BitwardenStatusDTO;
-    previousSecurityStamp: string;
-    securityStamp: string;
-  }>(getVaultStub(c.env), '/rotate', body);
+  const res = await doRpc('vault.rotateBitwarden', () =>
+    getVaultStub(c.env).rotateBitwardenRpc(JSON.stringify(body)),
+  );
+  if (!res.ok || !res.vaultStatus) {
+    throw new DOError(
+      res.status ?? 400,
+      res.code ?? 'invalid_request',
+      res.error ?? 'Bitwarden rotate failed',
+    );
+  }
   await disconnectBitwardenSockets(c.env, `sstamp:${res.previousSecurityStamp}`, 'credentials rotated');
   await recordAudit(c.env, {
     event: 'bitwarden.credentials_rotated',
     detail: { mode: body.mode, kdf: body.kdf, kdfIterations: body.kdfIterations },
     ip: requestIp(c),
   });
-  return c.json(res.status);
+  return c.json(res.vaultStatus);
 });
 
 bitwardenAdminRoutes.post('/revoke-sessions', async (c) => {
-  await doPost(getVaultStub(c.env), '/revoke-sessions');
+  await doRpc('vault.revokeBitwardenSessions', () =>
+    getVaultStub(c.env).revokeBitwardenSessionsRpc(),
+  );
   await disconnectBitwardenSockets(c.env, 'scope:bitwarden', 'sessions revoked');
   await recordAudit(c.env, { event: 'bitwarden.sessions_revoked', detail: {}, ip: requestIp(c) });
   return c.json({ ok: true });

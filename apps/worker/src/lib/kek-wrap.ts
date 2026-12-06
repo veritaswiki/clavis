@@ -10,7 +10,10 @@ const KEK_HKDF_V2_SALT = 'clavis:kek-hkdf-v2';
 const DEV_FALLBACK_KEK = 'clavis-dev-fallback:local';
 
 export type TransactionStorage = Pick<DurableObjectStorage, 'transactionSync'>;
-export type KekEnv = Pick<Env, 'GATEWAY_KEK' | 'GATEWAY_KEK_PREVIOUS' | 'ENVIRONMENT'>;
+export type KekEnv = Pick<
+  Env,
+  'GATEWAY_KEK' | 'GATEWAY_KEK_PREVIOUS' | 'ALLOW_MANAGED_KEK' | 'ENVIRONMENT'
+>;
 export type EnvelopeVersion = 'v1' | 'v2';
 
 export interface EnvelopeWrapConfig {
@@ -23,6 +26,8 @@ export interface EnvelopeWrapConfig {
   label?: string;
   /** Label used when a DO-managed wrapping key row is unexpectedly absent. */
   managedLabel?: string;
+  /** When true, fail closed in production if GATEWAY_KEK is unset unless ALLOW_MANAGED_KEK=true. */
+  requireExternalInProd?: boolean;
 }
 
 export interface WrappedEnvelopeParts {
@@ -55,6 +60,10 @@ export function isWrappedEnvelope(value: string): boolean {
     value.startsWith(WRAPPED_PREFIX) ||
     value.startsWith(MANAGED_PREFIX)
   );
+}
+
+export function isManagedKekAllowed(env: Pick<Env, 'ALLOW_MANAGED_KEK'>): boolean {
+  return env.ALLOW_MANAGED_KEK?.trim().toLowerCase() === 'true';
 }
 
 /**
@@ -97,6 +106,7 @@ export class EnvelopeWrapManager {
   private readonly storage?: TransactionStorage;
   private readonly label: string;
   private readonly managedLabel: string;
+  private readonly requireExternalInProd: boolean;
 
   constructor(config: EnvelopeWrapConfig) {
     this.metaTable = config.metaTable;
@@ -106,6 +116,15 @@ export class EnvelopeWrapManager {
     this.storage = config.storage;
     this.label = config.label ?? 'envelope keys';
     this.managedLabel = config.managedLabel ?? 'envelope';
+    this.requireExternalInProd = config.requireExternalInProd ?? false;
+  }
+
+  private assertExternalInProd(hasExternal: boolean, isNonProd: boolean, env: KekEnv): void {
+    if (this.requireExternalInProd && !hasExternal && !isNonProd && !isManagedKekAllowed(env)) {
+      throw new Error(
+        `${this.label} require GATEWAY_KEK (>=32 characters) in production; set ALLOW_MANAGED_KEK=true to explicitly allow DO-managed wrapping keys.`,
+      );
+    }
   }
 
   runTx<T>(fn: () => T): T {
@@ -231,6 +250,7 @@ export class EnvelopeWrapManager {
     env: KekEnv,
   ): Promise<WrappedEnvelopeParts> {
     const { configured, hasExternal, isNonProd } = await resolveGatewayKekSecret(env);
+    this.assertExternalInProd(hasExternal, isNonProd, env);
     const useExternalOrDev = hasExternal || isNonProd;
     const wrapKey = useExternalOrDev
       ? await this.deriveExternalWrapKeyV2(configured || DEV_FALLBACK_KEK)
@@ -257,6 +277,7 @@ export class EnvelopeWrapManager {
   async unwrapParts(input: UnwrapPartsInput): Promise<Uint8Array<ArrayBuffer>> {
     const { configured, hasExternal, isNonProd } = await resolveGatewayKekSecret(input.env);
     if (input.isManaged) {
+      this.assertExternalInProd(hasExternal, isNonProd, input.env);
       const managedKey = await this.loadExistingManagedWrapKey();
       const plain = await this.decryptWithKey(managedKey, input.ivB64, input.ctB64, input.aad);
       if (hasExternal && configured && input.onUpgrade) {

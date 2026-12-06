@@ -5,10 +5,68 @@ const E2E_SECRET = 'correct-horse-battery-staple';
 const E2E_NEW_SECRET = 'rotated-admin-passphrase-2026!';
 const E2E_DOMAIN = 'e2e.test';
 
+function attachZeroErrorGuards(page: import('@playwright/test').Page): {
+  assertClean: (contextLabel: string) => void;
+} {
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      consoleErrors.push(msg.text());
+    }
+  });
+  page.on('pageerror', (err) => {
+    pageErrors.push(err instanceof Error ? err.message : String(err));
+  });
+  return {
+    assertClean(contextLabel: string) {
+      expect(pageErrors, `uncaught pageerror(s) during ${contextLabel}`).toEqual([]);
+      expect(consoleErrors, `console.error(s) during ${contextLabel}`).toEqual([]);
+    },
+  };
+}
+
+async function assertNoHorizontalOverflow(
+  page: import('@playwright/test').Page,
+  routeLabel: string,
+): Promise<void> {
+  const metrics = await page.evaluate(() => {
+    const doc = document.documentElement;
+    const body = document.body;
+    const offenders: Array<{ tag: string; cls: string; right: number }> = [];
+    for (const el of Array.from(document.querySelectorAll('*'))) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0 && rect.right > doc.clientWidth + 1) {
+        const style = window.getComputedStyle(el);
+        if (style.position !== 'fixed' && style.overflowX !== 'hidden') {
+          offenders.push({
+            tag: el.tagName.toLowerCase(),
+            cls: typeof el.className === 'string' ? el.className.slice(0, 80) : '',
+            right: Math.round(rect.right),
+          });
+          if (offenders.length >= 5) break;
+        }
+      }
+    }
+    return {
+      clientWidth: doc.clientWidth,
+      docScrollWidth: doc.scrollWidth,
+      bodyScrollWidth: body ? body.scrollWidth : 0,
+      offenders,
+    };
+  });
+  expect(
+    metrics.docScrollWidth,
+    `horizontal overflow on ${routeLabel}: docScrollWidth=${metrics.docScrollWidth} > clientWidth=${metrics.clientWidth}; offenders=${JSON.stringify(metrics.offenders)}`,
+  ).toBeLessThanOrEqual(metrics.clientWidth);
+}
+
 test.describe('Clavis full-stack console E2E', () => {
   test('completes 1-step setup, password change, login, alias/legacy redirect, mail retention, OIDC IdP consent, PQC security posture/audit verify, gateway drafts, and locale switch', async ({
     page,
   }) => {
+    const errorGuard = attachZeroErrorGuards(page);
+
     // 1. Fresh instance redirects / -> /setup and completes 1-step setup straight to Dashboard
     await page.goto('/');
     await expect(page).toHaveURL(/\/setup$/);
@@ -132,8 +190,8 @@ test.describe('Clavis full-stack console E2E', () => {
         gatewayChainedEntries: number;
       };
     };
-    expect(posture.crypto.pqKemAlgorithm).toContain('ML-KEM-768');
-    expect(posture.crypto.pqSigAlgorithm).toContain('ML-DSA-65');
+    expect(posture.crypto.pqKemAlgorithm).toContain('ML-KEM-1024');
+    expect(posture.crypto.pqSigAlgorithm).toContain('ML-DSA-87');
     expect(posture.crypto.kekVersion).toBe('v2-hkdf-sha512');
     expect(['managed', 'external', 'dev-fallback']).toContain(posture.crypto.kekMode);
     expect(posture.audit.hashAlgorithm).toBe('SHA-512');
@@ -173,6 +231,7 @@ test.describe('Clavis full-stack console E2E', () => {
     await page.getByRole('button', { name: /Language:/ }).click();
     await page.getByRole('menuitemradio', { name: /简体中文/ }).click();
     await expect(page.getByRole('heading', { name: 'AI 托管网关' })).toBeVisible();
+    errorGuard.assertClean('full-stack console E2E');
   });
 
   test('renders [admin]@suggestedDomain prefix mode and collapsible separate vault passphrase option on /setup', async ({
@@ -270,7 +329,7 @@ test.describe('Clavis full-stack console E2E', () => {
 
     // Switch light -> dark and confirm persistence across reload
     await themeToggle.click();
-    await expect(themeToggle).toHaveAttribute('aria-label', /Appearance: Dark\. Switch to System\./);
+    await expect(themeToggle).toHaveAttribute('aria-label', /Appearance: Dark\. Switch to Gemini Neon\./);
     await expect
       .poll(() =>
         page.evaluate(() => ({
@@ -297,7 +356,111 @@ test.describe('Clavis full-stack console E2E', () => {
       themeColor: '#07080b',
     });
 
-    await expect(themeToggle).toHaveAttribute('aria-label', /Appearance: Dark\. Switch to System\./);
+    await expect(themeToggle).toHaveAttribute('aria-label', /Appearance: Dark\. Switch to Gemini Neon\./);
     expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe('dark');
+
+    // Switch dark -> gemini-neon and confirm persistence across reload
+    await themeToggle.click();
+    await expect(themeToggle).toHaveAttribute('aria-label', /Appearance: Gemini Neon\. Switch to System\./);
+    await expect
+      .poll(() =>
+        page.evaluate(() => ({
+          stored: window.localStorage.getItem('clavis:theme'),
+          datasetTheme: document.documentElement.dataset.theme,
+          themeColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+        })),
+      )
+      .toEqual({
+        stored: 'gemini-neon',
+        datasetTheme: 'gemini-neon',
+        themeColor: '#04060e',
+      });
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const immediateAfterNeonReload = await page.evaluate(() => ({
+      stored: window.localStorage.getItem('clavis:theme'),
+      datasetTheme: document.documentElement.dataset.theme,
+      themeColor: document.querySelector('meta[name="theme-color"]')?.getAttribute('content'),
+    }));
+    expect(immediateAfterNeonReload).toEqual({
+      stored: 'gemini-neon',
+      datasetTheme: 'gemini-neon',
+      themeColor: '#04060e',
+    });
+
+    await expect(themeToggle).toHaveAttribute('aria-label', /Appearance: Gemini Neon\. Switch to System\./);
+    expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe('gemini-neon');
+  });
+
+  test('renders core routes at 360px mobile viewport without horizontal overflow or console/page errors across CNSA 2.0 and 4-state themes', async ({
+    page,
+  }) => {
+    const errorGuard = attachZeroErrorGuards(page);
+    await page.setViewportSize({ width: 360, height: 800 });
+
+    // Authenticated session (owner created in test 1; sign in via /login at 360px)
+    await page.goto('/login');
+    await expect(page.locator('#login-email')).toBeVisible();
+    await assertNoHorizontalOverflow(page, '/login (360px)');
+
+    await page.fill('#login-email', E2E_EMAIL);
+    await page.fill('#login-secret', E2E_NEW_SECRET);
+    await page.locator('form button[type="submit"]').click();
+    await expect(page).toHaveURL(/\/$/);
+
+    const routes: Array<{ path: string; readyText: RegExp }> = [
+      { path: '/', readyText: /Dashboard|Inbox|Aliases|Clavis/i },
+      { path: '/mail', readyText: /Archived|Choose alias|Mail/i },
+      { path: '/vault', readyText: /Vault|Zero-knowledge|Bitwarden/i },
+      { path: '/gateway', readyText: /Gateway|Drafts|Credentials|AI/i },
+      { path: '/settings', readyText: /Security & post-quantum posture/i },
+    ];
+
+    for (const r of routes) {
+      await page.goto(r.path);
+      await expect(page.locator('main')).toBeVisible();
+      await expect(page.locator('main').getByText(r.readyText).first()).toBeVisible();
+      await assertNoHorizontalOverflow(page, `${r.path} (360px)`);
+    }
+
+    // Verify CNSA 2.0 posture card and 4-state Settings theme selector at 360px without overflow
+    const themeRadios: Array<{ label: string; expectedTheme: string }> = [
+      { label: 'Light', expectedTheme: 'light' },
+      { label: 'Dark', expectedTheme: 'dark' },
+      { label: 'Gemini Neon', expectedTheme: 'gemini-neon' },
+    ];
+    for (const { label, expectedTheme } of themeRadios) {
+      await page.getByRole('radio', { name: label }).click();
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.dataset.theme))
+        .toBe(expectedTheme);
+      await assertNoHorizontalOverflow(page, `/settings (360px, theme=${expectedTheme})`);
+    }
+
+    // Verify /setup at 360px via mocked pre-setup session
+    await page.route('**/api/v1/auth/session', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          authenticated: false,
+          owner: null,
+          setup: {
+            ownerCreated: false,
+            domain: null,
+            domainMxOk: false,
+            customDomain: null,
+            suggestedDomain: 'example.com',
+            vaultConfigured: false,
+            completed: false,
+          },
+        }),
+      });
+    });
+    await page.goto('/setup');
+    await expect(page.locator('#setup-email-prefix')).toBeVisible();
+    await assertNoHorizontalOverflow(page, '/setup (360px)');
+
+    errorGuard.assertClean('360px mobile viewport & 4-state theme E2E');
   });
 });

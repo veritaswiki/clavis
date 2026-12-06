@@ -1,9 +1,8 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { API_PREFIX } from '@clavis/shared';
-import type { SessionValidation } from './durable/account/types';
 import type { AppEnv, AuthContext } from './env';
 import { getAccountStub } from './lib/account';
-import { doPost } from './lib/do';
+import { doRpc } from './lib/do';
 import {
   apiError,
   extractBearerToken,
@@ -162,9 +161,9 @@ export async function resolveAuth(c: Context<AppEnv>): Promise<AuthContext | nul
   const token = bearer || cookie;
   if (!token) return null;
 
-  const result = await doPost<SessionValidation>(getAccountStub(c.env), '/sessions/validate', {
-    token,
-  });
+  const result = await doRpc('account.validateSession', () =>
+    getAccountStub(c.env).validateSessionRpc(token),
+  );
   if (!result.valid || !result.scope || !result.kind || !result.tokenId) return null;
   return {
     kind: result.kind,

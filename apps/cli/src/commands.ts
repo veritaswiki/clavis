@@ -1,4 +1,5 @@
 import { errorMessage } from '@clavis/shared/format';
+import { scrubSecretFromText } from '@clavis/shared/gateway';
 import {
   DEFAULT_JIT_LEASE_TTL_SECONDS,
   MAX_JIT_LEASE_TTL_SECONDS,
@@ -6,6 +7,7 @@ import {
   MIN_JIT_LEASE_TTL_SECONDS,
   type GatewayInvokeResultDTO,
   type GatewayProbeResultDTO,
+  type JitLeaseDTO,
   type ServiceCredentialDTO,
 } from '@clavis/shared/gateway/types';
 import { API_PATHS, CLAVIS_VERSION } from '@clavis/shared/types';
@@ -19,6 +21,56 @@ import {
   writeVarlockSchemaFile,
   type VarlockSchemaServiceInput,
 } from './varlock-schema';
+
+const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+const PROTECTED_ENV_VARS = new Set([
+  'PATH',
+  'LD_PRELOAD',
+  'LD_LIBRARY_PATH',
+  'DYLD_INSERT_LIBRARIES',
+  'DYLD_LIBRARY_PATH',
+  'NODE_OPTIONS',
+  'PYTHONPATH',
+  'RUBYOPT',
+  'PERL5OPT',
+  'BASH_ENV',
+  'ENV',
+  'IFS',
+  'SHELL',
+  'HOME',
+  'CLAVIS_TOKEN',
+  'CLAVIS_URL',
+  '__PROTO__',
+  'CONSTRUCTOR',
+  'PROTOTYPE',
+]);
+
+export function validateLeaseForChildEnv(
+  lease: JitLeaseDTO,
+  nowMs: number = Date.now(),
+): { ok: true } | { ok: false; reason: string } {
+  if (typeof lease.envVarName !== 'string' || !ENV_VAR_NAME_RE.test(lease.envVarName)) {
+    return { ok: false, reason: 'Invalid environment variable name in JIT lease' };
+  }
+  if (PROTECTED_ENV_VARS.has(lease.envVarName.toUpperCase())) {
+    return {
+      ok: false,
+      reason: `Refusing to inject JIT lease into protected environment variable "${lease.envVarName}"`,
+    };
+  }
+  if (typeof lease.secretValue !== 'string' || lease.secretValue.length === 0) {
+    return { ok: false, reason: 'JIT lease secret value is empty' };
+  }
+  if (lease.secretValue.includes('\0')) {
+    return { ok: false, reason: 'JIT lease secret value contains NUL byte' };
+  }
+  const parsedExpiry = Date.parse(lease.expiresAt);
+  if (Number.isFinite(parsedExpiry) && parsedExpiry <= nowMs) {
+    return { ok: false, reason: 'JIT lease is already expired' };
+  }
+  return { ok: true };
+}
 
 async function defaultReadStdin(): Promise<string> {
   const chunks: Buffer[] = [];
@@ -231,10 +283,16 @@ async function runLeaseCommand(
     }
 
     if (!ok || !body?.lease) {
-      io.stderr(
-        `JIT lease refused (${status}): ${body?.error?.message ?? body?.outcome ?? 'unknown error'}\n`,
-      );
+      const rawDetail = body?.error?.message ?? body?.outcome ?? 'unknown error';
+      const safeDetail = scrubSecretFromText(rawDetail, config.token).scrubbed;
+      io.stderr(`JIT lease refused (${status}): ${safeDetail}\n`);
       return status === 202 ? 3 : 1;
+    }
+
+    const leaseCheck = validateLeaseForChildEnv(body.lease);
+    if (!leaseCheck.ok) {
+      io.stderr(`JIT lease rejected: ${leaseCheck.reason}\n`);
+      return 1;
     }
 
     // Inject leased secret ONLY into the child process's memory environment.

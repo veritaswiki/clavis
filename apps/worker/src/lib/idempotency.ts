@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from 'hono';
 import { bytesToHex, utf8 } from '@clavis/shared';
 import type { AppEnv } from '../env';
 import { getAccountStub } from './account';
-import { doPost } from './do';
+import { doRpc } from './do';
 import { apiError } from './http';
 
 /**
@@ -71,11 +71,13 @@ export const idempotencyMiddleware: MiddlewareHandler<AppEnv> = async (c, next) 
   const scopedKey = `${c.req.method}:${path}:${rawKey}`;
   const accountStub = getAccountStub(c.env);
 
-  const begin = await doPost<IdempotencyBeginResult>(accountStub, '/idempotency/begin', {
-    key: scopedKey,
-    fingerprint,
-    ttlSeconds: DEFAULT_TTL_SECONDS,
-  });
+  const begin = await doRpc('account.beginIdempotency', () =>
+    accountStub.beginIdempotencyRpc({
+      key: scopedKey,
+      fingerprint,
+      ttlSeconds: DEFAULT_TTL_SECONDS,
+    }),
+  );
 
   if (begin.state === 'in_flight') {
     return apiError(
@@ -109,12 +111,16 @@ export const idempotencyMiddleware: MiddlewareHandler<AppEnv> = async (c, next) 
   try {
     await next();
   } catch (err) {
-    await doPost(accountStub, '/idempotency/abort', { key: scopedKey }).catch(() => undefined);
+    await doRpc('account.abortIdempotency', () =>
+      accountStub.abortIdempotencyRpc(scopedKey),
+    ).catch(() => undefined);
     throw err;
   }
 
   if (c.res.status >= 500) {
-    await doPost(accountStub, '/idempotency/abort', { key: scopedKey }).catch(() => undefined);
+    await doRpc('account.abortIdempotency', () =>
+      accountStub.abortIdempotencyRpc(scopedKey),
+    ).catch(() => undefined);
     return;
   }
 
@@ -127,12 +133,14 @@ export const idempotencyMiddleware: MiddlewareHandler<AppEnv> = async (c, next) 
   const responseContentType = c.res.headers.get('content-type') ?? 'application/json; charset=utf-8';
   c.header('Idempotency-Key', rawKey);
 
-  await doPost(accountStub, '/idempotency/complete', {
-    key: scopedKey,
-    fingerprint,
-    responseStatus: c.res.status,
-    responseBody,
-    responseContentType,
-    ttlSeconds: DEFAULT_TTL_SECONDS,
-  }).catch(() => undefined);
+  await doRpc('account.completeIdempotency', () =>
+    accountStub.completeIdempotencyRpc({
+      key: scopedKey,
+      fingerprint,
+      responseStatus: c.res.status,
+      responseBody,
+      responseContentType,
+      ttlSeconds: DEFAULT_TTL_SECONDS,
+    }),
+  ).catch(() => undefined);
 };

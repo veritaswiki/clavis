@@ -7,8 +7,10 @@ import {
   EventUpcasterRegistry,
   type EventProjection,
 } from '@clavis/shared';
+import type { AccountDO } from '../src/durable/account';
 import { SqliteEventStore } from '../src/durable/account/event-store';
 import { SqliteWorkflowStore } from '../src/durable/account/workflow-store';
+import type { IdentityDORpc } from '../src/durable/rpc-contracts';
 import { createQueryBatcher, DoSql } from '../src/lib/do-sql';
 import { provisionIdentity } from '../src/lib/effects';
 import { env, resetState, seedOwner } from './helpers';
@@ -192,7 +194,7 @@ describe('Schema Migrations (#15), Query Batching (#16), Event Sourcing (#9), Wo
          VALUES ('expired-k', 'fp', 'completed', '2020-01-01T00:00:00.000Z', '2020-01-02T00:00:00.000Z')`,
       );
 
-      await instance.alarm?.();
+      await (instance as unknown as AccountDO).alarm?.();
 
       const after = wfStore.get('wf-stalled-1');
       expect(after?.status).toBe('paused');
@@ -216,8 +218,14 @@ describe('Schema Migrations (#15), Query Batching (#16), Event Sourcing (#9), Wo
                 { error: { code: 'identity_init_boom', message: 'Simulated IdentityDO failure' } },
                 { status: 500 },
               ),
+            initIdentityRpc: async () => ({
+              ok: false,
+              status: 500,
+              code: 'identity_init_boom',
+              error: 'Simulated IdentityDO failure',
+            }),
           }) as unknown as DurableObjectStub,
-      } as unknown as DurableObjectNamespace,
+      } as unknown as DurableObjectNamespace<IdentityDORpc>,
     };
 
     await expect(

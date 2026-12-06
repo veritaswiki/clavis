@@ -8,9 +8,10 @@ import {
   type ServiceCredentialDTO,
 } from '@clavis/shared';
 import type { AgentPrincipal } from '../durable/gateway';
+import type { AuthorizeRpcResult } from '../durable/rpc-contracts';
 import type { Env } from '../env';
 import { getGatewayStub } from './account';
-import { doPost } from './do';
+import { doRpc } from './do';
 import { broadcastRealtime } from './effects';
 import { fetchWithTimeout } from './fetch';
 import { extractBearerToken } from './http';
@@ -30,22 +31,7 @@ import { isNonProdEnv } from './secret-env';
 
 const MAX_GATEWAY_RESPONSE_BYTES = 512 * 1024; // 512 KB cap (H3)
 
-export interface AuthorizeResponse {
-  authorized: boolean;
-  outcome?: 'refused' | 'pending_approval';
-  status?: number;
-  auditId?: string;
-  approval?: ApprovalRequestDTO;
-  refusalReason?: string;
-  stoppedForToday?: boolean;
-  deduplicated?: boolean;
-  credential?: ServiceCredentialDTO | null;
-  secretValue?: string | null;
-  maxLeaseTtlSeconds?: number;
-  quotaCredKey?: string;
-  targetUrl?: string | null;
-  targetHost?: string | null;
-}
+export type AuthorizeResponse = AuthorizeRpcResult;
 
 export async function authenticateAgentRequest(
   env: Env,
@@ -53,10 +39,8 @@ export async function authenticateAgentRequest(
 ): Promise<AgentPrincipal | null> {
   const bearer = extractBearerToken(request.headers.get('authorization'));
   if (!bearer) return null;
-  const result = await doPost<{ valid: boolean; principal?: AgentPrincipal }>(
-    getGatewayStub(env),
-    '/agents/authenticate',
-    { token: bearer },
+  const result = await doRpc('gateway.authenticateToken', () =>
+    getGatewayStub(env).authenticateTokenRpc(bearer),
   );
   return result.valid && result.principal ? result.principal : null;
 }
@@ -157,22 +141,24 @@ export async function executeCustodyHttp(
   const allowLocalhostHttp = isNonProdEnv(env);
 
   // Step 1: Atomically check connection, ownership, method/SSRF, semantic tier, approval & daily quota
-  const authz = await doPost<AuthorizeResponse>(getGatewayStub(env), '/authorize', {
-    principal,
-    credentialId: input.credentialId,
-    service: input.service,
-    connectorFamily: 'api',
-    toolName,
-    httpMethod: method,
-    targetUrl: input.url,
-    allowLocalhostHttp,
-    actionSummary,
-    scopeDigest,
-    targetHost,
-    approvalId: input.approvalId ?? null,
-    costEstimateUsd: input.costEstimateUsd ?? 0,
-    needSecret: true,
-  });
+  const authz = await doRpc('gateway.authorizeAndUnwrap', () =>
+    getGatewayStub(env).authorizeAndUnwrapRpc({
+      principal,
+      credentialId: input.credentialId,
+      service: input.service,
+      connectorFamily: 'api',
+      toolName,
+      httpMethod: method,
+      targetUrl: input.url,
+      allowLocalhostHttp,
+      actionSummary,
+      scopeDigest,
+      targetHost,
+      approvalId: input.approvalId ?? null,
+      costEstimateUsd: input.costEstimateUsd ?? 0,
+      needSecret: true,
+    }),
+  );
 
   if (!authz.authorized) {
     if (authz.outcome === 'pending_approval' && authz.approval) {
@@ -221,10 +207,8 @@ export async function executeCustodyHttp(
     refusalReason: string,
     costEstimateUsd: number,
   ): Promise<{ status: number; result: GatewayInvokeResultDTO }> => {
-    const rec = await doPost<{ auditId: string; stoppedForToday: boolean }>(
-      getGatewayStub(env),
-      '/record-execution',
-      {
+    const rec = await doRpc('gateway.recordExecution', () =>
+      getGatewayStub(env).recordExecutionRpc({
         outcome: 'refused',
         refusalReason,
         principal,
@@ -238,7 +222,7 @@ export async function executeCustodyHttp(
         httpStatus,
         costEstimateUsd,
         latencyMs: Date.now() - startedAt,
-      },
+      }),
     );
     return {
       status: httpStatus,
@@ -299,10 +283,8 @@ export async function executeCustodyHttp(
   const latencyMs = Date.now() - startedAt;
 
   // Step 4: Record immutable audit entry (quota was atomically reserved in Step 1)
-  const rec = await doPost<{ auditId: string; stoppedForToday: boolean }>(
-    getGatewayStub(env),
-    '/record-execution',
-    {
+  const rec = await doRpc('gateway.recordExecution', () =>
+    getGatewayStub(env).recordExecutionRpc({
       outcome: 'worked',
       principal,
       credentialId: cred.id,
@@ -315,7 +297,7 @@ export async function executeCustodyHttp(
       httpStatus: upstreamResponse.status,
       costEstimateUsd: input.costEstimateUsd ?? 0,
       latencyMs,
-    },
+    }),
   );
 
   await broadcastRealtime(env, {

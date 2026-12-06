@@ -6,9 +6,10 @@ import {
   type OutboundMailProviderName,
   type ServiceCredentialDTO,
 } from '@clavis/shared';
+import type { GatewayDORpc } from '../durable/rpc-contracts';
 import type { Env } from '../env';
 import { getAccountStub, getGatewayStub } from './account';
-import { doJson, doPost } from './do';
+import { DOError, doRpc } from './do';
 import { extractEmailDomain, sanitizeHeaderValue } from './domain';
 import { fetchWithTimeout } from './fetch';
 import { applyAuthInjection } from './request-signing';
@@ -187,7 +188,7 @@ export function buildDraftEml(fromAlias: string, draft: MailDraftDTO): string {
 
 async function sendViaByoProvider(
   env: Env,
-  gateway: DurableObjectStub,
+  gateway: DurableObjectStub<GatewayDORpc>,
   draft: MailDraftDTO,
   identity: IdentityDTO,
   chosenCred: ServiceCredentialDTO,
@@ -204,21 +205,22 @@ async function sendViaByoProvider(
   }
 
   const startedAt = Date.now();
-  const unwrapped = await doPost<{
-    authorized: boolean;
-    status?: number;
-    error?: string;
-    credential?: ServiceCredentialDTO;
-    secretValue?: string;
-    targetUrl?: string;
-    targetHost?: string;
-  }>(gateway, '/owner-unwrap', {
-    credentialId: chosenCred.id,
-    toolName: 'mail.send',
-    httpMethod: 'POST',
-    url: provider.url,
-    allowLocalhostHttp: isNonProdEnv(env),
-  });
+  const unwrapped = await doRpc('gateway.ownerUnwrap', () =>
+    gateway.ownerUnwrapRpc({
+      credentialId: chosenCred.id,
+      toolName: 'mail.send',
+      httpMethod: 'POST',
+      url: provider.url,
+      allowLocalhostHttp: isNonProdEnv(env),
+    }),
+  );
+  if (!unwrapped.authorized && unwrapped.status === 404) {
+    throw new DOError(
+      404,
+      unwrapped.code ?? 'credential_not_found',
+      unwrapped.error ?? 'Service credential not found',
+    );
+  }
 
   if (!unwrapped.authorized || !unwrapped.credential || !unwrapped.secretValue || !unwrapped.targetUrl) {
     return {
@@ -269,31 +271,29 @@ async function sendViaByoProvider(
     sendError = scrubSecretFromText(rawMsg, unwrapped.secretValue).scrubbed;
   }
 
-  await doPost(gateway, '/record-execution', {
-    outcome: sendOk ? 'worked' : 'refused',
-    refusalReason: sendError,
-    principal: { id: 'owner-console', name: 'Owner Console' },
-    credentialId: chosenCred.id,
-    quotaCredKey: chosenCred.id,
-    service: chosenCred.service,
-    toolName: 'mail.send',
-    actionSummary: `Send draft "${draft.subject.slice(0, 60)}" via ${provider.name}`,
-    targetHost: unwrapped.targetHost ?? url.hostname,
-    httpMethod: 'POST',
-    httpStatus,
-    costEstimateUsd: 0,
-    latencyMs: Date.now() - startedAt,
-  });
-
-  const updated = await doPost<MailDraftDTO>(
-    gateway,
-    `/mail-drafts/${encodeURIComponent(draft.id)}/status`,
-    {
-      ok: sendOk,
-      sentVia: sendOk ? provider.name : null,
-      error: sendError,
-    },
+  await doRpc('gateway.recordExecution', () =>
+    gateway.recordExecutionRpc({
+      outcome: sendOk ? 'worked' : 'refused',
+      refusalReason: sendError,
+      principal: { id: 'owner-console', name: 'Owner Console' },
+      credentialId: chosenCred.id,
+      quotaCredKey: chosenCred.id,
+      service: chosenCred.service,
+      toolName: 'mail.send',
+      actionSummary: `Send draft "${draft.subject.slice(0, 60)}" via ${provider.name}`,
+      targetHost: unwrapped.targetHost ?? url.hostname,
+      httpMethod: 'POST',
+      httpStatus,
+      costEstimateUsd: 0,
+      latencyMs: Date.now() - startedAt,
+    }),
   );
+
+  const updated = await recordDraftStatus(gateway, draft.id, {
+    ok: sendOk,
+    sentVia: sendOk ? provider.name : null,
+    error: sendError,
+  });
 
   return {
     ok: sendOk,
@@ -305,6 +305,20 @@ async function sendViaByoProvider(
   };
 }
 
+async function recordDraftStatus(
+  gateway: DurableObjectStub<GatewayDORpc>,
+  draftId: string,
+  input: { ok: boolean; sentVia?: string | null; error?: string | null },
+): Promise<MailDraftDTO> {
+  const res = await doRpc('gateway.recordMailDraftStatus', () =>
+    gateway.recordMailDraftStatusRpc(draftId, input),
+  );
+  if (!res.ok || !res.draft) {
+    throw new DOError(res.status ?? 404, res.code ?? 'draft_not_found', res.error ?? 'Mail draft not found');
+  }
+  return res.draft;
+}
+
 export async function sendMailDraft(
   env: Env,
   input: {
@@ -314,7 +328,17 @@ export async function sendMailDraft(
   },
 ): Promise<SendMailDraftResult> {
   const gateway = getGatewayStub(env);
-  const draft = await doJson<MailDraftDTO>(gateway, `/mail-drafts/${encodeURIComponent(input.draftId)}`);
+  const draftRes = await doRpc('gateway.getMailDraft', () =>
+    gateway.getMailDraftRpc(input.draftId),
+  );
+  if (!draftRes.ok || !draftRes.draft) {
+    throw new DOError(
+      draftRes.status ?? 404,
+      draftRes.code ?? 'draft_not_found',
+      draftRes.error ?? 'Mail draft not found',
+    );
+  }
+  const draft = draftRes.draft;
 
   if (draft.status !== 'draft') {
     return {
@@ -330,20 +354,18 @@ export async function sendMailDraft(
   }
 
   if (input.markSentManually) {
-    const updated = await doPost<MailDraftDTO>(
-      gateway,
-      `/mail-drafts/${encodeURIComponent(draft.id)}/status`,
-      { ok: true, sentVia: 'manual' },
-    );
+    const updated = await recordDraftStatus(gateway, draft.id, { ok: true, sentVia: 'manual' });
     return { ok: true, status: 200, draft: updated, provider: 'manual' };
   }
 
-  const identity = await doJson<IdentityDTO>(
-    getAccountStub(env),
-    `/identities/${encodeURIComponent(draft.identityId)}`,
+  const identity = await doRpc('account.getIdentity', () =>
+    getAccountStub(env).getIdentityRpc(draft.identityId),
   );
+  if (!identity) {
+    throw new DOError(404, 'identity_not_found', 'Identity not found');
+  }
 
-  const creds = await doJson<{ items: ServiceCredentialDTO[] }>(gateway, '/credentials');
+  const creds = await doRpc('gateway.listCredentials', () => gateway.listCredentialsRpc());
 
   // Explicit BYO provider selection bypasses native SEND_EMAIL as requested by the user.
   if (input.credentialId) {
@@ -379,31 +401,29 @@ export async function sendMailDraft(
       const messageId =
         sendResult && typeof sendResult.messageId === 'string' ? sendResult.messageId : undefined;
 
-      await doPost(gateway, '/record-execution', {
-        outcome: 'worked',
-        refusalReason: null,
-        principal: { id: 'owner-console', name: 'Owner Console' },
-        credentialId: null,
-        quotaCredKey: 'cloudflare-send-email',
-        service: CLOUDFLARE_NATIVE_PROVIDER,
-        toolName: 'mail.send',
-        actionSummary: `Send draft "${draft.subject.slice(0, 60)}" via ${CLOUDFLARE_NATIVE_PROVIDER}`,
-        targetHost: 'cloudflare:send_email',
-        httpMethod: 'SEND',
-        httpStatus: 200,
-        costEstimateUsd: 0,
-        latencyMs: Date.now() - startedAt,
-      }).catch(() => undefined);
+      await doRpc('gateway.recordExecution', () =>
+        gateway.recordExecutionRpc({
+          outcome: 'worked',
+          refusalReason: null,
+          principal: { id: 'owner-console', name: 'Owner Console' },
+          credentialId: null,
+          quotaCredKey: 'cloudflare-send-email',
+          service: CLOUDFLARE_NATIVE_PROVIDER,
+          toolName: 'mail.send',
+          actionSummary: `Send draft "${draft.subject.slice(0, 60)}" via ${CLOUDFLARE_NATIVE_PROVIDER}`,
+          targetHost: 'cloudflare:send_email',
+          httpMethod: 'SEND',
+          httpStatus: 200,
+          costEstimateUsd: 0,
+          latencyMs: Date.now() - startedAt,
+        }),
+      ).catch(() => undefined);
 
-      const updated = await doPost<MailDraftDTO>(
-        gateway,
-        `/mail-drafts/${encodeURIComponent(draft.id)}/status`,
-        {
-          ok: true,
-          sentVia: CLOUDFLARE_NATIVE_PROVIDER,
-          error: null,
-        },
-      );
+      const updated = await recordDraftStatus(gateway, draft.id, {
+        ok: true,
+        sentVia: CLOUDFLARE_NATIVE_PROVIDER,
+        error: null,
+      });
 
       return {
         ok: true,
@@ -415,21 +435,23 @@ export async function sendMailDraft(
     } catch (err) {
       const classified = classifyCloudflareSendError(err, extractEmailDomain(identity.alias));
 
-      await doPost(gateway, '/record-execution', {
-        outcome: 'refused',
-        refusalReason: `${classified.code}: ${classified.message}`.slice(0, 300),
-        principal: { id: 'owner-console', name: 'Owner Console' },
-        credentialId: null,
-        quotaCredKey: 'cloudflare-send-email',
-        service: CLOUDFLARE_NATIVE_PROVIDER,
-        toolName: 'mail.send',
-        actionSummary: `Send draft "${draft.subject.slice(0, 60)}" via ${CLOUDFLARE_NATIVE_PROVIDER}`,
-        targetHost: 'cloudflare:send_email',
-        httpMethod: 'SEND',
-        httpStatus: classified.status,
-        costEstimateUsd: 0,
-        latencyMs: Date.now() - startedAt,
-      }).catch(() => undefined);
+      await doRpc('gateway.recordExecution', () =>
+        gateway.recordExecutionRpc({
+          outcome: 'refused',
+          refusalReason: `${classified.code}: ${classified.message}`.slice(0, 300),
+          principal: { id: 'owner-console', name: 'Owner Console' },
+          credentialId: null,
+          quotaCredKey: 'cloudflare-send-email',
+          service: CLOUDFLARE_NATIVE_PROVIDER,
+          toolName: 'mail.send',
+          actionSummary: `Send draft "${draft.subject.slice(0, 60)}" via ${CLOUDFLARE_NATIVE_PROVIDER}`,
+          targetHost: 'cloudflare:send_email',
+          httpMethod: 'SEND',
+          httpStatus: classified.status,
+          costEstimateUsd: 0,
+          latencyMs: Date.now() - startedAt,
+        }),
+      ).catch(() => undefined);
 
       if (classified.fallbackEligible && fallbackCred) {
         return sendViaByoProvider(env, gateway, draft, identity, fallbackCred, {
@@ -438,15 +460,11 @@ export async function sendMailDraft(
         });
       }
 
-      const updated = await doPost<MailDraftDTO>(
-        gateway,
-        `/mail-drafts/${encodeURIComponent(draft.id)}/status`,
-        {
-          ok: false,
-          sentVia: null,
-          error: classified.message,
-        },
-      );
+      const updated = await recordDraftStatus(gateway, draft.id, {
+        ok: false,
+        sentVia: null,
+        error: classified.message,
+      });
 
       return {
         ok: false,
@@ -469,15 +487,11 @@ export async function sendMailDraft(
 
   const unavailableError =
     'Cloudflare native SEND_EMAIL binding is unavailable and no active BYO outbound email provider (Resend, Postmark, or SendGrid) is configured in AI Gateway. Enable the SEND_EMAIL binding in wrangler.jsonc / Cloudflare Dashboard, add a BYO provider under Services, or export .eml to send manually.';
-  const updated = await doPost<MailDraftDTO>(
-    gateway,
-    `/mail-drafts/${encodeURIComponent(draft.id)}/status`,
-    {
-      ok: false,
-      sentVia: null,
-      error: unavailableError,
-    },
-  );
+  const updated = await recordDraftStatus(gateway, draft.id, {
+    ok: false,
+    sentVia: null,
+    error: unavailableError,
+  });
 
   return {
     ok: false,

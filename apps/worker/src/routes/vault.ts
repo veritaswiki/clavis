@@ -14,7 +14,7 @@ import {
   requestIp,
   requireIdentity,
 } from '../lib/account';
-import { DOError, doDelete, doJson, doPost, doPut } from '../lib/do';
+import { DOError, doRpc, doRpcJson } from '../lib/do';
 import { broadcastRealtime, recordAudit, syncIdentityVaultCount } from '../lib/effects';
 import { ApiError } from '../lib/http';
 import { isUuid } from '../lib/ids';
@@ -77,10 +77,8 @@ vault.get('/key', async (c) => {
 
 vault.put('/bridge-key', requireWeb, async (c) => {
   const body = await parseJson(c, BridgeKeySchema);
-  const res = await doPut<{ ok: boolean; hasBridgeKey: boolean }>(
-    getVaultStub(c.env),
-    '/bridge-key',
-    body,
+  const res = await doRpcJson<{ ok: boolean; hasBridgeKey: boolean }>('vault.setBridgeKey', () =>
+    getVaultStub(c.env).setBridgeKeyRpc(JSON.stringify(body)),
   );
   await recordAudit(c.env, {
     event: 'vault.bridge_updated',
@@ -97,19 +95,23 @@ vault.post('/migrate-kdf', requireWeb, async (c) => {
   // Single authoritative transaction inside VaultDO commits re-encrypted items, bridgeKey,
   // KDF descriptor, and check blob atomically (F1).
   const migrated = await withLegacyMigrationRetry(c.env, undefined, () =>
-    doPost<{
+    doRpcJson<{
       ok: boolean;
       revision: number;
       migratedCount: number;
       vaultKey: VaultKeyDTO;
-    }>(getVaultStub(c.env), '/native/migrate-kdf', {
-      kdf: body.kdf,
-      check: body.check,
-      expectedRevision: body.expectedRevision,
-      items: body.items,
-      bridgeKey: body.bridgeKey,
-      requireLegacyMigrated: true,
-    }),
+    }>('vault.migrateNativeKdf', () =>
+      getVaultStub(c.env).migrateNativeKdfRpc(
+        JSON.stringify({
+          kdf: body.kdf,
+          check: body.check,
+          expectedRevision: body.expectedRevision,
+          items: body.items,
+          bridgeKey: body.bridgeKey,
+          requireLegacyMigrated: true,
+        }),
+      ),
+    ),
   );
   await broadcastVaultChange(c.env, migrated.revision, undefined, false);
   await recordAudit(c.env, {
@@ -133,18 +135,15 @@ vault.get('/', async (c) => {
   if (identityId) {
     await requireIdentity(c, identityId);
   }
-  const path = identityId
-    ? `/native/items?identityId=${encodeURIComponent(identityId)}`
-    : '/native/items';
-  let raw = await doJson<{ items: VaultItemDTO[]; revision: number; legacyMigrated?: boolean }>(
-    getVaultStub(c.env),
-    path,
+  let raw = await doRpcJson<{ items: VaultItemDTO[]; revision: number; legacyMigrated?: boolean }>(
+    'vault.listNativeItems',
+    () => getVaultStub(c.env).listNativeItemsRpc(identityId ?? null),
   );
   if (raw.legacyMigrated !== true) {
     await ensureLegacyVaultMigrated(c.env, identityId ?? undefined);
-    raw = await doJson<{ items: VaultItemDTO[]; revision: number; legacyMigrated?: boolean }>(
-      getVaultStub(c.env),
-      path,
+    raw = await doRpcJson<{ items: VaultItemDTO[]; revision: number; legacyMigrated?: boolean }>(
+      'vault.listNativeItems',
+      () => getVaultStub(c.env).listNativeItemsRpc(identityId ?? null),
     );
   }
   const result = { items: raw.items, revision: raw.revision };
@@ -167,16 +166,16 @@ vault.get('/delta', async (c) => {
   const qs = new URLSearchParams({ since });
   if (identityId) qs.set('identityId', identityId);
   if (c.req.query('includePending') === '1') qs.set('includePending', '1');
-  const path = `/native/delta?${qs.toString()}`;
-  let raw = await doJson<VaultSyncDeltaDTO & { legacyMigrated?: boolean }>(
-    getVaultStub(c.env),
-    path,
+  const queryString = qs.toString();
+  let raw = await doRpcJson<VaultSyncDeltaDTO & { legacyMigrated?: boolean }>(
+    'vault.deltaNativeItems',
+    () => getVaultStub(c.env).deltaNativeItemsRpc(queryString),
   );
   if (raw.legacyMigrated !== true) {
     await ensureLegacyVaultMigrated(c.env, identityId ?? undefined);
-    raw = await doJson<VaultSyncDeltaDTO & { legacyMigrated?: boolean }>(
-      getVaultStub(c.env),
-      path,
+    raw = await doRpcJson<VaultSyncDeltaDTO & { legacyMigrated?: boolean }>(
+      'vault.deltaNativeItems',
+      () => getVaultStub(c.env).deltaNativeItemsRpc(queryString),
     );
   }
   const { legacyMigrated: _legacyMigrated, ...delta } = raw;
@@ -199,21 +198,25 @@ vault.post('/', async (c) => {
   const body = await parseJson(c, CreateSchema);
   const identity = await requireIdentity(c, body.identityId);
   const result = await withLegacyMigrationRetry(c.env, identity.id, () =>
-    doPost<{
+    doRpcJson<{
       item: VaultItemDTO;
       count: number;
       revision: number;
       bwSynced: boolean;
-    }>(getVaultStub(c.env), '/native/items', {
-      id: body.id,
-      identityId: identity.id,
-      kind: body.kind,
-      blob: body.blob,
-      syncCipher: body.syncCipher ?? null,
-      reconcileFromCipher: body.reconcileFromCipher ?? false,
-      baseRevision: body.baseRevision,
-      requireLegacyMigrated: true,
-    }),
+    }>('vault.createNativeItem', () =>
+      getVaultStub(c.env).createNativeItemRpc(
+        JSON.stringify({
+          id: body.id,
+          identityId: identity.id,
+          kind: body.kind,
+          blob: body.blob,
+          syncCipher: body.syncCipher ?? null,
+          reconcileFromCipher: body.reconcileFromCipher ?? false,
+          baseRevision: body.baseRevision,
+          requireLegacyMigrated: true,
+        }),
+      ),
+    ),
   );
   await syncIdentityVaultCount(c.env, identity.id, result.count);
   await broadcastVaultChange(c.env, result.revision, body.id, result.bwSynced);
@@ -233,20 +236,25 @@ async function handleUpdateItem(c: Context<AppEnv, '/:id'>) {
   const ifMatchRev = parseIfMatchRevision(c.req.header('if-match'));
   const baseRevision = body.baseRevision ?? ifMatchRev ?? undefined;
   const result = await withLegacyMigrationRetry(c.env, identity.id, () =>
-    doPut<{
+    doRpcJson<{
       item: VaultItemDTO;
       count: number;
       revision: number;
       bwSynced: boolean;
-    }>(getVaultStub(c.env), `/native/items/${encodeURIComponent(id)}`, {
-      identityId: identity.id,
-      kind: body.kind,
-      blob: body.blob,
-      baseRevision,
-      syncCipher: body.syncCipher ?? null,
-      reconcileOnly: body.reconcileOnly ?? false,
-      requireLegacyMigrated: true,
-    }),
+    }>('vault.updateNativeItem', () =>
+      getVaultStub(c.env).updateNativeItemRpc(
+        id,
+        JSON.stringify({
+          identityId: identity.id,
+          kind: body.kind,
+          blob: body.blob,
+          baseRevision,
+          syncCipher: body.syncCipher ?? null,
+          reconcileOnly: body.reconcileOnly ?? false,
+          requireLegacyMigrated: true,
+        }),
+      ),
+    ),
   );
   await syncIdentityVaultCount(c.env, identity.id, result.count);
   if (!body.reconcileOnly) {
@@ -280,13 +288,15 @@ vault.delete('/:id', async (c) => {
     qs.set('baseRevision', String(ifMatchRev));
   }
   const result = await withLegacyMigrationRetry(c.env, identity.id, () =>
-    doDelete<{
+    doRpcJson<{
       ok: boolean;
       count: number;
       revision: number;
       bwSynced: boolean;
       removedR2Keys?: string[];
-    }>(getVaultStub(c.env), `/native/items/${encodeURIComponent(id)}?${qs.toString()}`),
+    }>('vault.deleteNativeItem', () =>
+      getVaultStub(c.env).deleteNativeItemRpc(id, qs.toString()),
+    ),
   );
   if (c.env.MAIL_BUCKET) {
     for (const r2Key of result.removedR2Keys ?? []) {
@@ -305,20 +315,26 @@ vault.delete('/:id', async (c) => {
 
 async function ensureNativeVaultKey(env: Env): Promise<VaultKeyDTO> {
   try {
-    const key = await doJson<VaultKeyDTO>(getVaultStub(env), '/native/key');
+    const key = await doRpcJson<VaultKeyDTO>('vault.getNativeVaultKey', () =>
+      getVaultStub(env).getNativeVaultKeyRpc(),
+    );
     if (key.accountId) return key;
-    const accountState = await doJson<{ ownerId?: string | null }>(
-      getAccountStub(env),
-      '/state',
+    const accountState = await doRpc('account.getAccountState', () =>
+      getAccountStub(env).getAccountStateRpc(),
     ).catch(() => ({ ownerId: null }));
     if (accountState.ownerId) {
-      await doPost(getVaultStub(env), '/native/key', {
-        accountId: accountState.ownerId,
-        kdf: key.kdf,
-        check: key.check,
-        createdAt: key.createdAt,
-        seedIfMissing: true,
-      }).catch(() => undefined);
+      const ownerId = accountState.ownerId;
+      await doRpcJson('vault.setNativeVaultKey', () =>
+        getVaultStub(env).setNativeVaultKeyRpc(
+          JSON.stringify({
+            accountId: ownerId,
+            kdf: key.kdf,
+            check: key.check,
+            createdAt: key.createdAt,
+            seedIfMissing: true,
+          }),
+        ),
+      ).catch(() => undefined);
       return { ...key, accountId: accountState.ownerId };
     }
     return key;
@@ -329,20 +345,24 @@ async function ensureNativeVaultKey(env: Env): Promise<VaultKeyDTO> {
   // Legacy v0.1.0 fallback: seed VaultDO from AccountDO /vault-key once, idempotently.
   let legacy: VaultKeyDTO;
   try {
-    legacy = await doJson<VaultKeyDTO>(getAccountStub(env), '/vault-key');
+    legacy = await doRpcJson<VaultKeyDTO>('account.getVaultKey', () => getAccountStub(env).getVaultKeyRpc());
   } catch (error) {
     if (error instanceof DOError && error.status === 404) {
       throw new ApiError(404, 'vault_key_missing', 'The vault has not been initialized');
     }
     throw error;
   }
-  const seeded = await doPost<VaultKeyDTO>(getVaultStub(env), '/native/key', {
-    accountId: legacy.accountId,
-    kdf: legacy.kdf,
-    check: legacy.check,
-    createdAt: legacy.createdAt,
-    seedIfMissing: true,
-  });
+  const seeded = await doRpcJson<VaultKeyDTO>('vault.setNativeVaultKey', () =>
+    getVaultStub(env).setNativeVaultKeyRpc(
+      JSON.stringify({
+        accountId: legacy.accountId,
+        kdf: legacy.kdf,
+        check: legacy.check,
+        createdAt: legacy.createdAt,
+        seedIfMissing: true,
+      }),
+    ),
+  );
   return {
     ...seeded,
     accountId: seeded.accountId ?? legacy.accountId,
@@ -371,43 +391,51 @@ async function ensureLegacyVaultMigrated(env: Env, identityId?: string): Promise
   if (identityId) {
     targetIds = [identityId];
   } else {
-    const identities = await doJson<IdentityDTO[]>(getAccountStub(env), '/identities');
+    const identities = await doRpc('account.listIdentities', () => getAccountStub(env).listIdentitiesRpc());
     targetIds = identities.map((i) => i.id);
   }
 
   const vaultStub = getVaultStub(env);
   if (targetIds.length === 0) {
     if (unscoped) {
-      await doPost(vaultStub, '/native/legacy-complete');
+      await doRpcJson('vault.markLegacyMigrationComplete', () => vaultStub.markLegacyMigrationCompleteRpc());
     }
     return 0;
   }
 
-  const { pending, legacyMigrationComplete } = await doPost<{
+  const { pending, legacyMigrationComplete } = await doRpcJson<{
     pending: string[];
     legacyMigrationComplete?: boolean;
-  }>(vaultStub, '/native/legacy-pending', { identityIds: targetIds, unscoped });
+  }>('vault.pendingLegacyImports', () =>
+    vaultStub.pendingLegacyImportsRpc(JSON.stringify({ identityIds: targetIds, unscoped })),
+  );
   if (pending.length === 0 || legacyMigrationComplete) return 0;
 
   let importedTotal = 0;
   for (const id of pending) {
     // Do NOT swallow transient IdentityDO errors here, or we could falsely mark
     // an unreachable legacy identity as imported with 0 items (F2 crash-safety).
-    const exported = await doJson<{
+    const exported = await doRpcJson<{
       identityId: string | null;
       items: VaultItemDTO[];
       tombstones: Array<{ id: string; revision: number; deletedAt: string }>;
-    }>(getIdentityStub(env, id), '/vault/export');
-    const imported = await doPost<{
+    }>('identity.exportLegacyVault', () =>
+      getIdentityStub(env, id).exportLegacyVaultRpc(),
+    );
+    const imported = await doRpcJson<{
       importedItems: number;
       importedTombstones: number;
       count: number;
       revision: number;
-    }>(vaultStub, '/native/import-legacy', {
-      identityId: id,
-      items: exported.items,
-      tombstones: exported.tombstones,
-    });
+    }>('vault.importLegacyVault', () =>
+      vaultStub.importLegacyVaultRpc(
+        JSON.stringify({
+          identityId: id,
+          items: exported.items,
+          tombstones: exported.tombstones,
+        }),
+      ),
+    );
     const deltaCount = imported.importedItems + imported.importedTombstones;
     importedTotal += deltaCount;
     if (deltaCount > 0) {
@@ -416,7 +444,7 @@ async function ensureLegacyVaultMigrated(env: Env, identityId?: string): Promise
   }
 
   if (unscoped) {
-    await doPost(vaultStub, '/native/legacy-complete');
+    await doRpcJson('vault.markLegacyMigrationComplete', () => vaultStub.markLegacyMigrationCompleteRpc());
   }
   return importedTotal;
 }

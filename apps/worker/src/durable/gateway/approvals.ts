@@ -2,6 +2,7 @@ import {
   ApprovalMachine,
   verifyWebAuthnAssertion,
   verifyWebAuthnRegistrationClientData,
+  type ApprovalRequestDTO,
   type TrustWindowDTO,
 } from '@clavis/shared';
 import type { Env } from '../../env';
@@ -380,11 +381,18 @@ export class ApprovalService {
     });
   }
 
-  getApproval(id: string): Response {
+  getApprovalResult(rawId: unknown): ApprovalRequestDTO | null {
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!id) return null;
     expireStaleApprovals(this.sql);
     const row = this.sql.one<ApprovalRow>('SELECT * FROM approval_requests WHERE id = ?', id);
-    if (!row) return internalError(404, 'approval_not_found', 'Approval request not found');
-    return internalJson(toApprovalDto(row));
+    return row ? toApprovalDto(row) : null;
+  }
+
+  getApproval(id: string): Response {
+    const approval = this.getApprovalResult(id);
+    if (!approval) return internalError(404, 'approval_not_found', 'Approval request not found');
+    return internalJson(approval);
   }
 
   async resolveApproval(id: string, body: unknown): Promise<Response> {

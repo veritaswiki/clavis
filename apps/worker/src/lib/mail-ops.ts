@@ -1,12 +1,10 @@
 import type {
-  IdentityDTO,
   MailRetentionPurgeResultDTO,
-  MailRetentionSettingsDTO,
   MailSummaryDTO,
 } from '@clavis/shared';
 import type { Env } from '../env';
 import { getAccountStub, getIdentityStub } from './account';
-import { doDelete, doJson, doPost } from './do';
+import { doRpc, doRpcJson } from './do';
 import { broadcastRealtime, recordAudit } from './effects';
 import { nowIso } from './ids';
 
@@ -14,6 +12,21 @@ import { nowIso } from './ids';
  * Shared mail mutation and retention-purge operations used by HTTP mail routes,
  * AI custody tools (`mail.manage`), and the scheduled Cron retention worker.
  */
+
+export const R2_DELETE_BATCH_SIZE = 1000;
+export const MAIL_STATS_SYNC_BATCH_SIZE = 500;
+
+export async function deleteR2KeysBatch(
+  bucket: R2Bucket,
+  keys: readonly string[],
+): Promise<number> {
+  if (keys.length === 0) return 0;
+  for (let i = 0; i < keys.length; i += R2_DELETE_BATCH_SIZE) {
+    const chunk = keys.slice(i, i + R2_DELETE_BATCH_SIZE);
+    await bucket.delete(chunk).catch(() => undefined);
+  }
+  return keys.length;
+}
 
 export async function setIdentityMailArchived(
   env: Env,
@@ -25,10 +38,8 @@ export async function setIdentityMailArchived(
     ip: string | null;
   },
 ): Promise<MailSummaryDTO> {
-  const summary = await doPost<MailSummaryDTO>(
-    getIdentityStub(env, input.identityId),
-    `/mail/${encodeURIComponent(input.messageId)}/archive`,
-    { archived: input.archived },
+  const summary = await doRpcJson<MailSummaryDTO>('identity.setMailArchived', () =>
+    getIdentityStub(env, input.identityId).setMailArchivedRpc(input.messageId, input.archived),
   );
   await recordAudit(env, {
     event: input.archived ? 'mail.archived' : 'mail.unarchived',
@@ -53,27 +64,27 @@ export async function deleteIdentityMail(
     ip: string | null;
   },
 ): Promise<{ ok: true; deletedId: string; r2ObjectsDeleted: number; messageCount: number }> {
-  const result = await doDelete<{
+  const result = await doRpcJson<{
     ok: true;
     deletedId: string;
     r2Keys: string[];
     messageCount: number;
     lastReceivedAt: string | null;
-  }>(getIdentityStub(env, input.identityId), `/mail/${encodeURIComponent(input.messageId)}`);
+  }>('identity.deleteMail', () =>
+    getIdentityStub(env, input.identityId).deleteMailRpc(input.messageId),
+  );
 
   const bucket = env.MAIL_BUCKET;
-  const r2ObjectsDeleted = bucket ? result.r2Keys.length : 0;
-  if (bucket && result.r2Keys.length > 0) {
-    await Promise.all(result.r2Keys.map((key) => bucket.delete(key).catch(() => undefined)));
-  }
+  const r2ObjectsDeleted = bucket ? await deleteR2KeysBatch(bucket, result.r2Keys) : 0;
 
-  await doPost(
-    getAccountStub(env),
-    `/identities/${encodeURIComponent(input.identityId)}/mail-stats/sync`,
-    {
-      messageCount: result.messageCount,
-      lastReceivedAt: result.lastReceivedAt,
-    },
+  await doRpcJson('account.syncMailStats', () =>
+    getAccountStub(env).syncMailStatsRpc(
+      input.identityId,
+      JSON.stringify({
+        messageCount: result.messageCount,
+        lastReceivedAt: result.lastReceivedAt,
+      }),
+    ),
   );
 
   await recordAudit(env, {
@@ -106,7 +117,7 @@ export async function runMailRetentionPurge(
   options: { actor: string; ip: string | null; nowMs?: number } = { actor: 'cron', ip: null },
 ): Promise<MailRetentionPurgeResultDTO> {
   const account = getAccountStub(env);
-  const settings = await doJson<MailRetentionSettingsDTO>(account, '/settings/mail-retention');
+  const settings = await doRpc('account.getMailRetention', () => account.getMailRetentionRpc());
   if (settings.retentionDays <= 0) {
     return {
       retentionDays: 0,
@@ -119,44 +130,53 @@ export async function runMailRetentionPurge(
 
   const nowMs = options.nowMs ?? Date.now();
   const cutoffIso = new Date(nowMs - settings.retentionDays * 24 * 60 * 60 * 1000).toISOString();
-  const identities = await doJson<IdentityDTO[]>(account, '/identities');
+  const identities = await doRpc('account.listIdentities', () => account.listIdentitiesRpc());
 
   const bucket = env.MAIL_BUCKET;
   let messagesDeleted = 0;
   let r2ObjectsDeleted = 0;
+  const mailStatsUpdates: Array<{
+    id: string;
+    messageCount: number;
+    lastReceivedAt: string | null;
+  }> = [];
 
   for (const identity of identities) {
     if (identity.messageCount <= 0) continue;
-    const purged = await doPost<{
+    const purged = await doRpcJson<{
       deletedCount: number;
       deletedIds: string[];
       r2Keys: string[];
       messageCount: number;
       lastReceivedAt: string | null;
-    }>(getIdentityStub(env, identity.id), '/mail/purge', { cutoffIso });
+    }>('identity.purgeMailBefore', () =>
+      getIdentityStub(env, identity.id).purgeMailBeforeRpc(cutoffIso),
+    );
 
     if (purged.deletedCount === 0) continue;
 
     if (bucket && purged.r2Keys.length > 0) {
-      // Delete R2 keys in bounded chunks
-      for (let i = 0; i < purged.r2Keys.length; i += 25) {
-        const slice = purged.r2Keys.slice(i, i + 25);
-        await Promise.all(slice.map((key) => bucket.delete(key).catch(() => undefined)));
-      }
-      r2ObjectsDeleted += purged.r2Keys.length;
+      r2ObjectsDeleted += await deleteR2KeysBatch(bucket, purged.r2Keys);
     }
 
     messagesDeleted += purged.deletedCount;
-    await doPost(account, `/identities/${encodeURIComponent(identity.id)}/mail-stats/sync`, {
+    mailStatsUpdates.push({
+      id: identity.id,
       messageCount: purged.messageCount,
       lastReceivedAt: purged.lastReceivedAt,
     });
   }
 
-  await doPost(account, '/settings/mail-retention/record-purge', {
-    deletedCount: messagesDeleted,
-    at: nowIso(),
-  });
+  for (let i = 0; i < mailStatsUpdates.length; i += MAIL_STATS_SYNC_BATCH_SIZE) {
+    const chunk = mailStatsUpdates.slice(i, i + MAIL_STATS_SYNC_BATCH_SIZE);
+    await doRpcJson('account.syncMailStatsBatch', () => account.syncMailStatsBatchRpc(JSON.stringify({ entries: chunk })));
+  }
+
+  await doRpcJson('account.recordMailRetentionPurge', () =>
+    account.recordMailRetentionPurgeRpc(
+      JSON.stringify({ deletedCount: messagesDeleted, at: nowIso() }),
+    ),
+  );
 
   if (messagesDeleted > 0 || options.actor !== 'cron') {
     await recordAudit(env, {

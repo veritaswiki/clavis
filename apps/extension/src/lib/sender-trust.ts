@@ -32,9 +32,16 @@ export function isTrustedExtensionUiSender(sender: chrome.runtime.MessageSender)
   const extRoot = typeof chrome.runtime?.getURL === 'function' ? chrome.runtime.getURL('') : '';
   const ext = extRoot ? parseExtensionOriginKey(extRoot) : null;
   if (!sender.tab) {
-    if (!sender.url || !ext) return true;
-    const parsedSender = parseExtensionOriginKey(sender.url);
-    return parsedSender !== null && parsedSender.key === ext.key;
+    if (sender.url) {
+      if (!ext) return false;
+      const parsedSender = parseExtensionOriginKey(sender.url);
+      return (
+        parsedSender !== null &&
+        parsedSender.key === ext.key &&
+        (parsedSender.pathname === '/popup.html' || parsedSender.pathname === '/options.html')
+      );
+    }
+    return Boolean(sender.id && chrome.runtime?.id && sender.id === chrome.runtime.id);
   }
   // Chrome `options_page` and Firefox `options_ui.open_in_tab` host options.html inside a tab,
   // so `sender.tab` is populated while `sender.url` points to this extension's own UI document.

@@ -5,6 +5,13 @@ import type {
   WorkloadKind,
 } from '@clavis/shared';
 import type { makeDefaultClavisLayer } from '@clavis/shared/effect';
+import type {
+  AccountDORpc,
+  GatewayDORpc,
+  IdentityDORpc,
+  RealtimeDORpc,
+  VaultDORpc,
+} from './durable/rpc-contracts';
 
 /** Optional Cloudflare Secrets Store binding (`secrets_store_secrets` in wrangler.jsonc). */
 export interface SecretsStoreSecret {
@@ -12,11 +19,11 @@ export interface SecretsStoreSecret {
 }
 
 export interface Env {
-  ACCOUNT: DurableObjectNamespace;
-  IDENTITY: DurableObjectNamespace;
-  REALTIME: DurableObjectNamespace;
-  VAULT: DurableObjectNamespace;
-  GATEWAY: DurableObjectNamespace;
+  ACCOUNT: DurableObjectNamespace<AccountDORpc>;
+  IDENTITY: DurableObjectNamespace<IdentityDORpc>;
+  REALTIME: DurableObjectNamespace<RealtimeDORpc>;
+  VAULT: DurableObjectNamespace<VaultDORpc>;
+  GATEWAY: DurableObjectNamespace<GatewayDORpc>;
   /** Optional R2 bucket for raw .eml archival, HTML mail bodies, and encrypted Bitwarden attachments. */
   MAIL_BUCKET?: R2Bucket;
   SEND_EMAIL?: SendEmail;
@@ -24,6 +31,8 @@ export interface Env {
   GATEWAY_KEK?: string | SecretsStoreSecret;
   /** Optional previous KEK for zero-downtime rolling re-encryption during KEK rotation. */
   GATEWAY_KEK_PREVIOUS?: string | SecretsStoreSecret;
+  /** Explicit opt-in ('true') to allow DO-managed KEK fallback in production when GATEWAY_KEK is unset. */
+  ALLOW_MANAGED_KEK?: string;
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;

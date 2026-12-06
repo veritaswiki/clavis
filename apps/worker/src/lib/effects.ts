@@ -7,7 +7,7 @@ import {
 } from '@clavis/shared';
 import type { Env } from '../env';
 import { getAccountStub, getIdentityStub, getRealtimeStub } from './account';
-import { createDoLockGuard, DOError, doDelete, doPost, withDoLock } from './do';
+import { createDoLockGuard, DOError, doRpc, doRpcJson, withDoLock } from './do';
 import { ApiError } from './http';
 
 /**
@@ -30,12 +30,14 @@ export async function recordAudit(
     const sanitizedDetail = redactObject(
       input.traceId ? { ...input.detail, traceId: input.traceId } : input.detail,
     );
-    await doPost(getAccountStub(env), '/audit', {
-      event: input.event,
-      actor: input.actor ?? 'owner',
-      detail: sanitizedDetail,
-      ...(input.ip !== undefined ? { ip: input.ip } : {}),
-    });
+    await doRpc('account.recordAudit', () =>
+      getAccountStub(env).recordAuditRpc({
+        event: input.event,
+        actor: input.actor ?? 'owner',
+        detail: sanitizedDetail,
+        ...(input.ip !== undefined ? { ip: input.ip } : {}),
+      }),
+    );
   } catch {
     // Audit logging never breaks primary protocol operations.
   }
@@ -43,7 +45,7 @@ export async function recordAudit(
 
 export async function broadcastRealtime(env: Env, event: RealtimeEvent): Promise<void> {
   try {
-    await doPost(getRealtimeStub(env), '/broadcast', { event });
+    await doRpc('realtime.broadcast', () => getRealtimeStub(env).broadcastRpc(event));
   } catch {
     // Realtime broadcast is best-effort; callers may not have live sockets.
   }
@@ -55,10 +57,8 @@ export async function syncIdentityVaultCount(
   count: number,
 ): Promise<void> {
   try {
-    await doPost(
-      getAccountStub(env),
-      `/identities/${encodeURIComponent(identityId)}/vault-count`,
-      { count },
+    await doRpc('account.recordVaultCount', () =>
+      getAccountStub(env).recordVaultCountRpc(identityId, count),
     );
   } catch (error) {
     console.error('Vault count sync failed', error instanceof Error ? error.message : 'unknown');
@@ -107,18 +107,21 @@ export async function provisionIdentity(
         name: 'create_account_identity',
         execute: async (ctx) => {
           const created = await withDoLock(lockGuard, 'AccountDO', () =>
-            doPost<IdentityDTO>(getAccountStub(env), '/identities', {
-              ...payload,
-              ...(input.audit ? { audit: input.audit } : {}),
-            }),
+            doRpcJson<IdentityDTO>('account.createIdentity', () =>
+              getAccountStub(env).createIdentityRpc(
+                JSON.stringify({
+                  ...payload,
+                  ...(input.audit ? { audit: input.audit } : {}),
+                }),
+              ),
+            ),
           );
           ctx.created = created;
           return created;
         },
         compensate: async (_ctx, created: IdentityDTO) => {
-          await doDelete(
-            getAccountStub(env),
-            `/identities/${encodeURIComponent(created.id)}`,
+          await doRpcJson('account.deleteIdentity', () =>
+            getAccountStub(env).deleteIdentityRpc(created.id),
           ).catch(() => undefined);
         },
       },
@@ -127,7 +130,11 @@ export async function provisionIdentity(
         execute: async (ctx) => {
           const created = ctx.created!;
           await withDoLock(lockGuard, 'IdentityDO', () =>
-            doPost(getIdentityStub(env, created.id), '/init', { identity: created }),
+            doRpcJson('identity.init', () =>
+              getIdentityStub(env, created.id).initIdentityRpc(
+                JSON.stringify({ identity: created }),
+              ),
+            ),
           );
           return { initialized: true };
         },

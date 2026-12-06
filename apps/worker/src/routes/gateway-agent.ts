@@ -1,11 +1,10 @@
 import { Hono } from 'hono';
-import type { ApprovalRequestDTO, ServiceCredentialDTO } from '@clavis/shared';
+import { DOError, doRpc } from '../lib/do';
 import type { AppEnv } from '../env';
 import { getGatewayStub } from '../lib/account';
 import { executeCustodyHttp, filterVisibleCredentials } from '../lib/custody-engine';
 import { executeCustodyProbe } from '../lib/custody-probe';
 import { executeCustodyJitLease } from '../lib/custody-tools';
-import { doJson } from '../lib/do';
 import { requireAgent } from '../lib/gateway-http';
 import { invokeSchema, leaseSchema, probeSchema } from '../lib/gateway-schemas';
 import { unauthorized } from '../lib/http';
@@ -18,9 +17,8 @@ export const gatewayAgentRoutes = new Hono<AppEnv>();
 
 gatewayAgentRoutes.get('/agent/status', async (c) => {
   const principal = await requireAgent(c);
-  const creds = await doJson<{ items: ServiceCredentialDTO[] }>(
-    getGatewayStub(c.env),
-    '/credentials',
+  const creds = await doRpc('gateway.listCredentials', () =>
+    getGatewayStub(c.env).listCredentialsRpc(),
   );
   return c.json({
     principal: {
@@ -73,10 +71,13 @@ gatewayAgentRoutes.post('/lease', async (c) => {
 
 gatewayAgentRoutes.get('/approvals/:id/status', async (c) => {
   const principal = await requireAgent(c);
-  const approval = await doJson<ApprovalRequestDTO>(
-    getGatewayStub(c.env),
-    `/approvals/${encodeURIComponent(c.req.param('id'))}`,
+  const approvalId = c.req.param('id');
+  const approval = await doRpc('gateway.getApproval', () =>
+    getGatewayStub(c.env).getApprovalRpc(approvalId),
   );
+  if (!approval) {
+    throw new DOError(404, 'approval_not_found', 'Approval request not found');
+  }
   if (approval.agentId !== principal.id) {
     return unauthorized(c, 'Approval does not belong to this agent');
   }

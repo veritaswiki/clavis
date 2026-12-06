@@ -13,7 +13,7 @@ import {
   type AuditChainEntry,
   type AuditChainEntryInput,
 } from '@clavis/shared/audit-chain';
-import { internalJson } from '../../lib/do';
+import { internalError, internalJson } from '../../lib/do';
 import type { DoSql } from '../../lib/do-sql';
 import { clampInt, nowIso } from '../../lib/ids';
 import {
@@ -235,22 +235,48 @@ export class QuotasAuditStore {
     return { allowed: true, quota, hitLimitNow };
   }
 
-  async recordExecution(body: unknown): Promise<Response> {
-    const input = body as {
-      outcome: CustodyOutcome;
-      refusalReason?: string | null;
-      principal: AgentPrincipal;
-      credentialId: string | null;
-      quotaCredKey: string;
-      service: string;
-      toolName: string;
-      actionSummary: string;
-      targetHost: string | null;
-      httpMethod: string | null;
-      httpStatus: number | null;
-      costEstimateUsd: number;
-      latencyMs: number;
-    };
+  async recordExecutionResult(
+    body: unknown,
+  ): Promise<{ ok: boolean; auditId: string; stoppedForToday: boolean; error?: string }> {
+    const input = body as
+      | {
+          outcome: CustodyOutcome;
+          refusalReason?: string | null;
+          principal: Pick<AgentPrincipal, 'id' | 'name'>;
+          credentialId: string | null;
+          quotaCredKey: string;
+          service: string;
+          toolName: string;
+          actionSummary: string;
+          targetHost: string | null;
+          httpMethod: string | null;
+          httpStatus: number | null;
+          costEstimateUsd: number;
+          latencyMs: number;
+        }
+      | null
+      | undefined;
+
+    if (
+      !input ||
+      typeof input !== 'object' ||
+      typeof input.outcome !== 'string' ||
+      !input.outcome.trim() ||
+      !input.principal ||
+      typeof input.principal !== 'object' ||
+      typeof input.principal.id !== 'string' ||
+      !input.principal.id.trim() ||
+      typeof input.principal.name !== 'string' ||
+      typeof input.toolName !== 'string' ||
+      !input.toolName.trim()
+    ) {
+      return {
+        ok: false,
+        auditId: '',
+        stoppedForToday: false,
+        error: 'Invalid execution record input',
+      };
+    }
 
     const today = todayUtc();
     const usage = this.sql.one<UsageRow>(
@@ -277,7 +303,15 @@ export class QuotasAuditStore {
       latencyMs: input.latencyMs,
     });
 
-    return internalJson({ auditId, stoppedForToday });
+    return { ok: true, auditId, stoppedForToday };
+  }
+
+  async recordExecution(body: unknown): Promise<Response> {
+    const result = await this.recordExecutionResult(body);
+    if (!result.ok) {
+      return internalError(400, 'invalid_request', result.error ?? 'Invalid execution record input');
+    }
+    return internalJson({ auditId: result.auditId, stoppedForToday: result.stoppedForToday });
   }
 
   async insertAudit(entry: Omit<CustodyAuditEntryDTO, 'id' | 'createdAt'>): Promise<string> {
@@ -329,7 +363,7 @@ export class QuotasAuditStore {
     );
   }
 
-  async verifyAuditLedger(): Promise<Response> {
+  async verifyAuditLedgerResult(): Promise<AuditLedgerChainStatusDTO> {
     const totalEntries =
       this.sql.one<{ count: number }>('SELECT COUNT(*) AS count FROM custody_audit')?.count ?? 0;
     const legacyUnchainedEntries =
@@ -376,7 +410,11 @@ export class QuotasAuditStore {
       brokenAtSeq: res.brokenAtSeq,
       reason: res.reason,
     };
-    return internalJson(status);
+    return status;
+  }
+
+  async verifyAuditLedger(): Promise<Response> {
+    return internalJson(await this.verifyAuditLedgerResult());
   }
 
   private buildUsageSummaries(

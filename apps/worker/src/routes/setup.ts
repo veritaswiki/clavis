@@ -9,7 +9,7 @@ import {
 import type { AppEnv } from '../env';
 import { getAccountStub, getVaultStub, requestIp } from '../lib/account';
 import { getAccountState } from '../lib/setup-state';
-import { doPost } from '../lib/do';
+import { doRpcJson } from '../lib/do';
 import { recordAudit } from '../lib/effects';
 import { ApiError, setSessionCookie } from '../lib/http';
 import { parseJson } from '../lib/validate';
@@ -100,17 +100,21 @@ setup.post('/', async (c) => {
     validatedConsoleUrl = parsed.origin;
   }
 
-  const created = await doPost<{
+  const created = await doRpcJson<{
     token: string;
     expiresAt: string;
     email: string;
     ownerId?: string;
-  }>(getAccountStub(c.env), '/setup', {
-    email: body.email,
-    secret: body.secret,
-    ip: requestIp(c),
-    userAgent: c.req.header('user-agent') ?? null,
-  });
+  }>('account.setupOwner', () =>
+    getAccountStub(c.env).setupOwnerRpc(
+      JSON.stringify({
+        email: body.email,
+        secret: body.secret,
+        ip: requestIp(c),
+        userAgent: c.req.header('user-agent') ?? null,
+      }),
+    ),
+  );
   setSessionCookie(c, created.token, SESSION_TTL_SECONDS);
 
   if (normalizedDomain) {
@@ -132,7 +136,7 @@ setup.post('/', async (c) => {
           c.executionCtx.waitUntil(
             mxPromise.then((mx) => {
               if (!mx?.cloudflare) return;
-              return doPost(accountStub, '/domain', { domain: domainToCheck, mxOk: true });
+              return doRpcJson('account.setDomain', () => accountStub.setDomainRpc(JSON.stringify({ domain: domainToCheck, mxOk: true })));
             }),
           );
         } catch {
@@ -140,30 +144,36 @@ setup.post('/', async (c) => {
         }
       }
     }
-    await doPost<SetupStateDTO>(accountStub, '/domain', {
-      domain: normalizedDomain,
-      mxOk,
-    });
+    await doRpcJson<SetupStateDTO>('account.setDomain', () =>
+      accountStub.setDomainRpc(JSON.stringify({ domain: normalizedDomain, mxOk })),
+    );
   }
 
   if (body.vault) {
-    const state = await doPost<SetupStateDTO & { ownerId?: string | null }>(
-      getAccountStub(c.env),
-      '/vault-key',
-      { kdf: body.vault.kdf, check: body.vault.check },
+    const vaultInput = body.vault;
+    const state = await doRpcJson<SetupStateDTO & { ownerId?: string | null }>(
+      'account.setVaultKey',
+      () =>
+        getAccountStub(c.env).setVaultKeyRpc(
+          JSON.stringify({ kdf: vaultInput.kdf, check: vaultInput.check }),
+        ),
     );
-    await doPost(getVaultStub(c.env), '/native/key', {
-      accountId: state.ownerId ?? created.ownerId ?? undefined,
-      kdf: body.vault.kdf,
-      check: body.vault.check,
-      seedIfMissing: true,
-    });
+    await doRpcJson('vault.setNativeVaultKey', () =>
+      getVaultStub(c.env).setNativeVaultKeyRpc(
+        JSON.stringify({
+          accountId: state.ownerId ?? created.ownerId ?? undefined,
+          kdf: vaultInput.kdf,
+          check: vaultInput.check,
+          seedIfMissing: true,
+        }),
+      ),
+    );
   }
 
   const shouldComplete =
     body.complete === true || (Boolean(normalizedDomain && body.vault) && body.complete !== false);
   if (shouldComplete && normalizedDomain && body.vault) {
-    await doPost<SetupStateDTO>(getAccountStub(c.env), '/setup/complete');
+    await doRpcJson<SetupStateDTO>('account.completeSetup', () => getAccountStub(c.env).completeSetupRpc());
   }
 
   const { setup: setupState } = await getAccountState(c.env, c.req.url);
@@ -225,7 +235,7 @@ setup.post('/domain', requireAuth, requireWeb, async (c) => {
   const domain = normalizeMailDomain(body.domain);
   if (!domain) throw new ApiError(400, 'invalid_domain', 'Enter a valid domain you control');
   const mx = await checkCloudflareEmailRouting(domain);
-  await doPost<SetupStateDTO>(getAccountStub(c.env), '/domain', { domain, mxOk: mx.cloudflare });
+  await doRpcJson<SetupStateDTO>('account.setDomain', () => getAccountStub(c.env).setDomainRpc(JSON.stringify({ domain, mxOk: mx.cloudflare })));
   const { setup: setupState } = await getAccountState(c.env, c.req.url);
   return c.json({ setup: setupState, mx });
 });
@@ -241,23 +251,29 @@ setup.post('/vault', requireAuth, requireWeb, async (c) => {
   const body = await parseJson(c, VaultSetupSchema);
   assertValidVaultKdf(body.kdf);
   assertValidVaultBlob(body.check, 'invalid_vault_blob');
-  const state = await doPost<SetupStateDTO & { ownerId?: string | null }>(
-    getAccountStub(c.env),
-    '/vault-key',
-    { kdf: body.kdf, check: body.check },
+  const state = await doRpcJson<SetupStateDTO & { ownerId?: string | null }>(
+    'account.setVaultKey',
+    () =>
+      getAccountStub(c.env).setVaultKeyRpc(
+        JSON.stringify({ kdf: body.kdf, check: body.check }),
+      ),
   );
-  await doPost(getVaultStub(c.env), '/native/key', {
-    accountId: state.ownerId ?? undefined,
-    kdf: body.kdf,
-    check: body.check,
-    seedIfMissing: true,
-  });
+  await doRpcJson('vault.setNativeVaultKey', () =>
+    getVaultStub(c.env).setNativeVaultKeyRpc(
+      JSON.stringify({
+        accountId: state.ownerId ?? undefined,
+        kdf: body.kdf,
+        check: body.check,
+        seedIfMissing: true,
+      }),
+    ),
+  );
   const { setup: setupState } = await getAccountState(c.env, c.req.url);
   return c.json({ setup: setupState });
 });
 
 setup.post('/complete', requireAuth, requireWeb, async (c) => {
-  await doPost<SetupStateDTO>(getAccountStub(c.env), '/setup/complete');
+  await doRpcJson<SetupStateDTO>('account.completeSetup', () => getAccountStub(c.env).completeSetupRpc());
   const { setup: setupState } = await getAccountState(c.env, c.req.url);
   return c.json({ setup: setupState });
 });

@@ -13,7 +13,7 @@ import {
 import type { Env } from '../env';
 import { getAccountStub } from './account';
 import { hmacSha256, toByteView } from './crypto';
-import { doDelete, doJson, doPost } from './do';
+import { doRpc } from './do';
 import { resolveEffectiveCustomDomain } from './domain';
 import { fetchWithTimeout } from './fetch';
 
@@ -183,8 +183,9 @@ export async function resolveVapidConfig(
   const fromEnv = getVapidConfig(env);
   if (fromEnv) return fromEnv;
   try {
-    const suffix = requestOrigin ? `?origin=${encodeURIComponent(requestOrigin)}` : '';
-    const managed = await doJson<VapidConfig>(getAccountStub(env), `/push/vapid/internal${suffix}`);
+    const managed = await doRpc('account.getVapidInternal', () =>
+      getAccountStub(env).getVapidInternalRpc(requestOrigin ?? null),
+    );
     return getVapidConfig({
       VAPID_PUBLIC_KEY: managed.publicKey,
       VAPID_PRIVATE_KEY: managed.privateKey,
@@ -202,8 +203,9 @@ export async function resolveVapidPublicKey(
   const fromEnv = getVapidConfig(env);
   if (fromEnv) return fromEnv.publicKey;
   try {
-    const suffix = requestOrigin ? `?origin=${encodeURIComponent(requestOrigin)}` : '';
-    const managed = await doJson<{ publicKey?: string }>(getAccountStub(env), `/push/vapid${suffix}`);
+    const managed = await doRpc('account.getVapidPublic', () =>
+      getAccountStub(env).getVapidPublicRpc(requestOrigin ?? null),
+    );
     return typeof managed.publicKey === 'string' && managed.publicKey.length > 0
       ? managed.publicKey
       : null;
@@ -450,7 +452,9 @@ export async function deliverWebPushToOwner(
   requestOrigin?: string | null,
 ): Promise<PushTestResultDTO> {
   const account = getAccountStub(env);
-  const subs = await doJson<StoredPushSubscription[]>(account, '/push/subscriptions/internal');
+  const subs = await doRpc('account.listPushSubscriptionsInternal', () =>
+    account.listPushSubscriptionsInternalRpc(),
+  );
   if (subs.length === 0) {
     return {
       attempted: 0,
@@ -477,29 +481,27 @@ export async function deliverWebPushToOwner(
       const result = await sendWebPush(sub, payload, vapid, fetchImpl);
       if (result.ok) {
         delivered += 1;
-        await doPost(account, `/push/subscriptions/${encodeURIComponent(sub.id)}/delivery`, {
-          ok: true,
-        }).catch(() => undefined);
+        await doRpc('account.recordPushDelivery', () =>
+          account.recordPushDeliveryRpc(sub.id, { ok: true }),
+        ).catch(() => undefined);
       } else if (result.expired) {
         removedExpired += 1;
-        await doDelete(account, `/push/subscriptions/${encodeURIComponent(sub.id)}`).catch(
-          () => undefined,
-        );
+        await doRpc('account.deletePushSubscription', () =>
+          account.deletePushSubscriptionRpc(sub.id),
+        ).catch(() => undefined);
         errors.push(`${sub.endpointHost}: expired (${result.status}), removed`);
       } else {
         errors.push(`${sub.endpointHost}: ${result.error ?? `HTTP ${result.status}`}`);
-        await doPost(account, `/push/subscriptions/${encodeURIComponent(sub.id)}/delivery`, {
-          ok: false,
-          error: result.error,
-        }).catch(() => undefined);
+        await doRpc('account.recordPushDelivery', () =>
+          account.recordPushDeliveryRpc(sub.id, { ok: false, error: result.error }),
+        ).catch(() => undefined);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Push network error';
       errors.push(`${sub.endpointHost}: ${message}`);
-      await doPost(account, `/push/subscriptions/${encodeURIComponent(sub.id)}/delivery`, {
-        ok: false,
-        error: message,
-      }).catch(() => undefined);
+      await doRpc('account.recordPushDelivery', () =>
+        account.recordPushDeliveryRpc(sub.id, { ok: false, error: message }),
+      ).catch(() => undefined);
     }
   }
 

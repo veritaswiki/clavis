@@ -1,0 +1,10 @@
+[Unit]
+Description=Clavis CLI Isolated Signed Incremental Self-Updater
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/clavis-cli-update.sh --install-dir %h/.local/share/clavis-cli --bin-dir %h/.local/bin --keep 3
+NoNewPrivileges=true
+PrivateTmp=true

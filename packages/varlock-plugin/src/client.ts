@@ -1,4 +1,5 @@
 import { errorMessage } from '@clavis/shared/format';
+import { scrubSecretFromText } from '@clavis/shared/gateway';
 import type { ApprovalRequestDTO, JitLeaseDTO } from '@clavis/shared/gateway/types';
 import { API_PATHS } from '@clavis/shared/types';
 import {
@@ -42,6 +43,13 @@ type AssertExactLease = ClavisLeaseDTO extends JitLeaseDTO
 type AssertApprovalSubset = ApprovalRequestDTO extends ClavisApprovalDTO ? true : never;
 const _dtoParity: [AssertExactLease, AssertApprovalSubset] = [true, true];
 void _dtoParity;
+
+const VALID_APPROVAL_STATUSES = new Set<ClavisApprovalDTO['status']>([
+  'pending',
+  'approved',
+  'refused',
+  'expired',
+]);
 
 export interface ClavisGatewayClientOptions {
   baseUrl: string;
@@ -127,6 +135,16 @@ export class ClavisGatewayClient {
     this.now = options.now ?? (() => Date.now());
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.approvalTimeoutMs = options.approvalTimeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS;
+    if (!Number.isFinite(this.pollIntervalMs) || this.pollIntervalMs <= 0) {
+      throw new ClavisGatewayError('pollIntervalMs must be a finite positive number', {
+        code: 'invalid_options',
+      });
+    }
+    if (!Number.isFinite(this.approvalTimeoutMs) || this.approvalTimeoutMs <= 0) {
+      throw new ClavisGatewayError('approvalTimeoutMs must be a finite positive number', {
+        code: 'invalid_options',
+      });
+    }
   }
 
   async leaseSecret(params: LeaseRequestParams): Promise<ClavisLeaseDTO> {
@@ -198,10 +216,26 @@ export class ClavisGatewayClient {
       }
 
       const lease = response.body?.lease;
-      if (!lease || typeof lease.secretValue !== 'string' || !lease.secretValue) {
+      if (
+        !lease ||
+        typeof lease.leaseId !== 'string' ||
+        !lease.leaseId.trim() ||
+        typeof lease.service !== 'string' ||
+        !lease.service.trim() ||
+        typeof lease.secretValue !== 'string' ||
+        !lease.secretValue ||
+        lease.secretValue.includes('\0')
+      ) {
         throw new ClavisGatewayError(
           `Clavis gateway returned an invalid lease payload for "${service}"`,
           { status: response.status, code: 'invalid_lease_response' },
+        );
+      }
+      const parsedExpiry = Date.parse(lease.expiresAt);
+      if (Number.isFinite(parsedExpiry) && parsedExpiry <= this.now()) {
+        throw new ClavisGatewayError(
+          `Clavis gateway returned an already-expired JIT lease for "${service}"`,
+          { status: response.status, code: 'expired_lease_response' },
         );
       }
       return lease;
@@ -234,7 +268,7 @@ export class ClavisGatewayClient {
         }),
       });
     } catch (err) {
-      const msg = errorMessage(err, String(err));
+      const msg = scrubSecretFromText(errorMessage(err, String(err)), this.token).scrubbed;
       throw new ClavisGatewayError(
         `Failed to reach Clavis gateway at ${this.baseUrl}: ${msg}`,
         {
@@ -252,7 +286,16 @@ export class ClavisGatewayClient {
     approval: ClavisApprovalDTO,
     timeoutMs: number,
   ): Promise<ClavisApprovalDTO> {
-    const scope = approval.scopeSummary ? ` — ${approval.scopeSummary}` : '';
+    if (typeof approval.id !== 'string' || !approval.id.trim()) {
+      throw new ClavisGatewayError(
+        `Clavis gateway returned an invalid approval payload for "${approval.service}"`,
+        { code: 'invalid_approval_response' },
+      );
+    }
+    const safeScope = approval.scopeSummary
+      ? scrubSecretFromText(approval.scopeSummary, this.token).scrubbed
+      : '';
+    const scope = safeScope ? ` — ${safeScope}` : '';
     this.stderr(
       `[clavis] Waiting for Touch ID / Face ID approval (${approval.id}) for "${approval.service}"${scope}. Approve in ${this.baseUrl}\n`,
     );
@@ -276,7 +319,7 @@ export class ClavisGatewayClient {
           },
         );
       } catch (err) {
-        const msg = errorMessage(err, String(err));
+        const msg = scrubSecretFromText(errorMessage(err, String(err)), this.token).scrubbed;
         throw new ClavisGatewayError(
           `Failed while polling Clavis approval "${approval.id}": ${msg}`,
           { code: 'approval_poll_network_error', approvalId: approval.id },
@@ -287,8 +330,19 @@ export class ClavisGatewayClient {
       if (!resp.ok) {
         this.throwHttpError(resp.status, approval.service, payload?.error);
       }
-      if (payload?.approval && payload.approval.status !== 'pending') {
-        return payload.approval;
+      if (payload?.approval) {
+        if (
+          typeof payload.approval.status !== 'string' ||
+          !VALID_APPROVAL_STATUSES.has(payload.approval.status)
+        ) {
+          throw new ClavisGatewayError(
+            `Clavis gateway returned an invalid approval status for "${approval.id}"`,
+            { status: resp.status, code: 'invalid_approval_response', approvalId: approval.id },
+          );
+        }
+        if (payload.approval.status !== 'pending') {
+          return payload.approval;
+        }
       }
     }
 
@@ -300,7 +354,8 @@ export class ClavisGatewayClient {
     service: string,
     error?: { code?: string; message?: string },
   ): never {
-    const serverMsg = error?.message || `HTTP ${status}`;
+    const rawServerMsg = error?.message || `HTTP ${status}`;
+    const serverMsg = scrubSecretFromText(rawServerMsg, this.token).scrubbed;
     if (status === 401) {
       throw new ClavisGatewayError(
         `Clavis authentication failed (401): ${serverMsg}`,

@@ -1,18 +1,23 @@
 import { DurableObject } from 'cloudflare:workers';
-import type { AliasStatus, IdentityDTO } from '@clavis/shared';
+import type { AliasStatus, IdentityDTO, MailSummaryDTO, TraceSenderDTO } from '@clavis/shared';
+import type { InboundMailRecord } from '../email/types';
 import type { Env } from '../env';
 import { getVaultStub } from '../lib/account';
-import { doPost, internalError, internalJson } from '../lib/do';
+import { doRpc, internalError, internalJson, parseRpcJsonObject, responseToRpcJson, type RpcJsonResult } from '../lib/do';
 import { DoSql } from '../lib/do-sql';
 import { canTransition } from '../lib/domain';
 import { nowIso } from '../lib/ids';
 import {
   deleteMail,
   getMail,
+  getMailResult,
   insertMail,
+  insertMailResult,
   latestOtp,
   listMail,
+  listMailResult,
   markRead,
+  markReadResult,
   purgeMailBefore,
   setMailArchived,
   traceSenders,
@@ -24,13 +29,22 @@ import {
   type IdentityRow,
   type IdentityStore,
 } from './identity/vault';
+import type {
+  GetMailRpcResult,
+  IdentityDORpc,
+  InsertMailRpcResult,
+  ListMailRpcInput,
+  MarkReadRpcResult,
+  UpdateIdentityRpcResult,
+  UpdateLocalIdentityRpcInput,
+} from './rpc-contracts';
 
 /**
  * IdentityDO owns one alias: its strict origin binding, status, encrypted
  * vault blobs, and received mail metadata. Every vault operation is scoped to
  * this object, so a ciphertext from identity A cannot be read through B.
  */
-export class IdentityDO extends DurableObject<Env> {
+export class IdentityDO extends DurableObject<Env> implements IdentityDORpc {
   private readonly db: DoSql;
   private readonly store: IdentityStore;
 
@@ -47,6 +61,59 @@ export class IdentityDO extends DurableObject<Env> {
     ctx.blockConcurrencyWhile(async () => {
       this.migrate();
     });
+  }
+
+  // Strongly-typed hot-path DO RPC methods (share core logic with fetch()).
+  async updateIdentityRpc(input: UpdateLocalIdentityRpcInput): Promise<UpdateIdentityRpcResult> {
+    return this.updateIdentityResult(input);
+  }
+
+  async insertMailRpc(message: InboundMailRecord): Promise<InsertMailRpcResult> {
+    return insertMailResult(this.store, message);
+  }
+
+  async listMailRpc(
+    options?: ListMailRpcInput,
+  ): Promise<{ items: MailSummaryDTO[]; nextCursor: string | null }> {
+    return listMailResult(this.store, options);
+  }
+
+  async getMailRpc(id: string): Promise<GetMailRpcResult> {
+    return getMailResult(this.store, id);
+  }
+
+  async markReadRpc(id: string): Promise<MarkReadRpcResult> {
+    return markReadResult(this.store, id);
+  }
+
+  async latestOtpRpc(): Promise<MailSummaryDTO | null> {
+    return latestOtp(this.store);
+  }
+
+  async traceSendersRpc(): Promise<TraceSenderDTO[]> {
+    return traceSenders(this.store);
+  }
+
+  async initIdentityRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid identity init payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(this.init(parsed.value as { identity?: IdentityDTO }));
+  }
+
+  async setMailArchivedRpc(id: string, archived: boolean): Promise<RpcJsonResult> {
+    return responseToRpcJson(setMailArchived(this.store, id, { archived }));
+  }
+
+  async deleteMailRpc(id: string): Promise<RpcJsonResult> {
+    return responseToRpcJson(deleteMail(this.store, id));
+  }
+
+  async purgeMailBeforeRpc(cutoffIso: string): Promise<RpcJsonResult> {
+    return responseToRpcJson(purgeMailBefore(this.store, { cutoffIso }));
+  }
+
+  async exportLegacyVaultRpc(): Promise<RpcJsonResult> {
+    return responseToRpcJson(internalJson(exportLegacyVault(this.store)));
   }
 
   private migrate(): void {
@@ -156,9 +223,10 @@ export class IdentityDO extends DurableObject<Env> {
     if (method === 'POST' && path === '/vault') {
       const res = createVaultItem(s, await request.json());
       if (res.status === 201 && this.env?.VAULT) {
-        await doPost(getVaultStub(this.env), '/native/legacy-reset', {
-          identityId: this.identityRow()?.id,
-        }).catch(() => undefined);
+        const idToReset = this.identityRow()?.id ?? null;
+        await doRpc('vault.resetLegacyMigration', () =>
+          getVaultStub(this.env).resetLegacyMigrationRpc(idToReset),
+        ).catch(() => undefined);
       }
       return res;
     }
@@ -168,9 +236,10 @@ export class IdentityDO extends DurableObject<Env> {
       if (method === 'DELETE') {
         const res = deleteVaultItem(s, id, url);
         if (res.status === 200 && this.env?.VAULT) {
-          await doPost(getVaultStub(this.env), '/native/legacy-reset', {
-            identityId: this.identityRow()?.id,
-          }).catch(() => undefined);
+          const idToReset = this.identityRow()?.id ?? null;
+          await doRpc('vault.resetLegacyMigration', () =>
+            getVaultStub(this.env).resetLegacyMigrationRpc(idToReset),
+          ).catch(() => undefined);
         }
         return res;
       }
@@ -219,15 +288,26 @@ export class IdentityDO extends DurableObject<Env> {
     return internalJson(this.toIdentity(this.identityRow()));
   }
 
-  private updateIdentity(body: { status?: AliasStatus; label?: string }): Response {
+  private updateIdentityResult(rawBody: unknown): UpdateIdentityRpcResult {
     const row = this.identityRow();
-    if (!row) return internalError(404, 'identity_not_found', 'Identity is not initialized');
+    if (!row) {
+      return { ok: false, status: 404, code: 'identity_not_found', error: 'Identity is not initialized' };
+    }
+    const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as {
+      status?: AliasStatus;
+      label?: unknown;
+    };
     const status = body.status ?? row.status;
     if (status !== 'active' && status !== 'paused' && status !== 'revoked') {
-      return internalError(400, 'invalid_status', 'Unknown alias status');
+      return { ok: false, status: 400, code: 'invalid_status', error: 'Unknown alias status' };
     }
     if (!canTransition(row.status, status)) {
-      return internalError(409, 'invalid_transition', `Cannot change a ${row.status} alias to ${status}`);
+      return {
+        ok: false,
+        status: 409,
+        code: 'invalid_transition',
+        error: `Cannot change a ${row.status} alias to ${status}`,
+      };
     }
     const label = typeof body.label === 'string' ? body.label.trim().slice(0, 60) : row.label;
     this.db.exec(
@@ -237,7 +317,19 @@ export class IdentityDO extends DurableObject<Env> {
       nowIso(),
       row.id,
     );
-    return internalJson(this.toIdentity(this.identityRow()));
+    return { ok: true, identity: this.toIdentity(this.identityRow()) };
+  }
+
+  private updateIdentity(body: { status?: AliasStatus; label?: string }): Response {
+    const result = this.updateIdentityResult(body);
+    if (!result.ok || !result.identity) {
+      return internalError(
+        result.status ?? 400,
+        result.code ?? 'invalid_request',
+        result.error ?? 'Failed to update identity',
+      );
+    }
+    return internalJson(result.identity);
   }
 
   private identityRow(): IdentityRow | null {

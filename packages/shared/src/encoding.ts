@@ -58,24 +58,53 @@ export function randomBytes(length: number): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-/** Constant-time comparison for equal-purpose secrets of the same length. */
+/** Constant-time string comparison without early length short-circuit. */
 export function timingSafeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  let diff = a.length ^ b.length;
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    const ca = i < a.length ? a.charCodeAt(i) : 0;
+    const cb = i < b.length ? b.charCodeAt(i) : 0;
+    diff |= ca ^ cb;
   }
   return diff === 0;
 }
 
-/** Constant-time byte array equality check. */
+/** Constant-time byte array equality check without early length short-circuit. */
 export function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) {
+  let diff = a.length ^ b.length;
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
     diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
   }
   return diff === 0;
+}
+
+function toDigestBytes(input: string | Uint8Array): Uint8Array<ArrayBuffer> {
+  if (typeof input === 'string') return utf8(input);
+  const out = new Uint8Array(new ArrayBuffer(input.byteLength));
+  out.set(input);
+  return out;
+}
+
+/**
+ * Constant-time equality check that hashes both inputs with SHA-256 into fixed
+ * 32-byte digests before comparing, eliminating input-length timing leakage.
+ */
+export async function timingSafeEqualAsync(
+  a: string | Uint8Array,
+  b: string | Uint8Array,
+): Promise<boolean> {
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest('SHA-256', toDigestBytes(a)),
+    crypto.subtle.digest('SHA-256', toDigestBytes(b)),
+  ]);
+  if (typeof (crypto.subtle as { timingSafeEqual?: unknown }).timingSafeEqual === 'function') {
+    return (
+      crypto.subtle as unknown as { timingSafeEqual(a: BufferSource, b: BufferSource): boolean }
+    ).timingSafeEqual(hashA, hashB);
+  }
+  return timingSafeEqualBytes(new Uint8Array(hashA), new Uint8Array(hashB));
 }
 
 /** Overwrite sensitive raw key, seed, or plaintext byte buffers with zeros. */

@@ -2,7 +2,7 @@ import { timingSafeEqual, utf8 } from '@clavis/shared';
 import type { Env } from '../env';
 import { getAccountStub } from './account';
 import { hmacSha256Base64Url, sha256HexBytes } from './crypto';
-import { doPost } from './do';
+import { doRpc } from './do';
 import type { DoSql } from './do-sql';
 import { futureIso, nowIso, sha256Hex } from './ids';
 import type { TransactionStorage } from './kek-wrap';
@@ -208,15 +208,13 @@ export async function verifyPasskeyDeleteProof(
   }
 
   try {
-    const res = await doPost<{ valid?: boolean }>(
-      getAccountStub(env),
-      '/owner/consume-auth-proof',
-      {
+    const res = await doRpc('account.consumeOwnerAuthProof', () =>
+      getAccountStub(env).consumeOwnerAuthProofRpc({
         credentialId: expectedCredentialId,
         expiresAt: proof.expiresAt,
         jti: proof.jti,
         sig: proof.sig,
-      },
+      }),
     );
     if (res.valid !== true) return false;
     if (options?.consumeJti) {

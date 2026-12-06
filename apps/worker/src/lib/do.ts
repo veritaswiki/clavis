@@ -50,8 +50,115 @@ export class DOError extends Error {
   }
 }
 
+/** Any Durable Object stub (typed RPC or legacy untyped) that supports `fetch()`. */
+export type AnyDurableObjectStub = Pick<DurableObjectStub, 'fetch'>;
+
+export interface RpcJsonResult {
+  ok: boolean;
+  status: number;
+  dataJson?: string;
+  code?: string;
+  error?: string;
+  detailsJson?: string;
+}
+
+export function parseRpcJsonObject(
+  payloadJson: unknown,
+  errorMessage = 'Invalid JSON object payload',
+): { ok: true; value: Record<string, unknown> } | { ok: false; result: RpcJsonResult } {
+  if (typeof payloadJson !== 'string') {
+    return { ok: false, result: { ok: false, status: 400, code: 'invalid_json', error: errorMessage } };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(payloadJson);
+  } catch {
+    return { ok: false, result: { ok: false, status: 400, code: 'invalid_json', error: errorMessage } };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, result: { ok: false, status: 400, code: 'invalid_json', error: errorMessage } };
+  }
+  return { ok: true, value: parsed as Record<string, unknown> };
+}
+
+export async function responseToRpcJson(response: Response): Promise<RpcJsonResult> {
+  const rawText = await response.text();
+  if (response.ok) {
+    return { ok: true, status: response.status, dataJson: rawText };
+  }
+  let parsed: { error?: Record<string, unknown> } | null = null;
+  try {
+    parsed = JSON.parse(rawText) as { error?: Record<string, unknown> } | null;
+  } catch {
+    parsed = null;
+  }
+  const errObj = parsed?.error;
+  const code = typeof errObj?.code === 'string' ? errObj.code : 'internal_error';
+  const error = typeof errObj?.message === 'string' ? errObj.message : 'Internal storage error';
+  let details: unknown = errObj?.details;
+  if (details === undefined && errObj) {
+    const extra: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(errObj)) {
+      if (key !== 'code' && key !== 'message' && key !== 'details' && value !== undefined) {
+        extra[key] = value;
+      }
+    }
+    if (Object.keys(extra).length > 0) details = extra;
+  }
+  return {
+    ok: false,
+    status: response.status,
+    code,
+    error,
+    ...(details !== undefined ? { detailsJson: JSON.stringify(details) } : {}),
+  };
+}
+
+export async function doRpcJson<T>(
+  label: string,
+  fn: () => Promise<RpcJsonResult>,
+  timeoutMs = DEFAULT_DO_TIMEOUT_MS,
+): Promise<T> {
+  const res = await doRpc(label, fn, timeoutMs);
+  if (!res.ok) {
+    let details: unknown;
+    if (res.detailsJson) {
+      try {
+        details = JSON.parse(res.detailsJson);
+      } catch {
+        details = undefined;
+      }
+    }
+    throw new DOError(
+      res.status || 500,
+      res.code ?? 'internal_error',
+      res.error ?? 'Internal storage error',
+      details,
+    );
+  }
+  return (res.dataJson ? JSON.parse(res.dataJson) : null) as T;
+}
+
+export async function doRpc<T>(
+  label: string,
+  fn: () => Promise<T>,
+  timeoutMs = DEFAULT_DO_TIMEOUT_MS,
+): Promise<T> {
+  try {
+    return await withBoundedDeadline(fn, timeoutMs, `do.rpc:${label}`);
+  } catch (err) {
+    if (err instanceof DeadlineExceededError) {
+      throw new DOError(504, 'do_timeout', err.message, {
+        rpc: label,
+        timeoutMs: err.timeoutMs,
+      });
+    }
+    throw err;
+  }
+}
+
 export async function doRawFetch(
-  stub: DurableObjectStub,
+  stub: AnyDurableObjectStub,
   path: string,
   init: DoFetchOptions = {},
 ): Promise<Response> {
@@ -74,7 +181,7 @@ export async function doRawFetch(
 }
 
 export async function doUpgrade(
-  stub: DurableObjectStub,
+  stub: AnyDurableObjectStub,
   path: string,
   headers: HeadersInit,
 ): Promise<Response> {
@@ -82,7 +189,7 @@ export async function doUpgrade(
 }
 
 export async function doJson<T>(
-  stub: DurableObjectStub,
+  stub: AnyDurableObjectStub,
   path: string,
   init: DoFetchOptions = {},
 ): Promise<T> {
@@ -115,7 +222,7 @@ export async function doJson<T>(
 }
 
 export async function doPost<T = unknown>(
-  stub: DurableObjectStub,
+  stub: AnyDurableObjectStub,
   path: string,
   body?: unknown,
   init: Omit<RequestInit, 'method' | 'body'> = {},
@@ -128,7 +235,7 @@ export async function doPost<T = unknown>(
 }
 
 export async function doPut<T = unknown>(
-  stub: DurableObjectStub,
+  stub: AnyDurableObjectStub,
   path: string,
   body?: unknown,
   init: Omit<RequestInit, 'method' | 'body'> = {},
@@ -141,7 +248,7 @@ export async function doPut<T = unknown>(
 }
 
 export async function doPatch<T = unknown>(
-  stub: DurableObjectStub,
+  stub: AnyDurableObjectStub,
   path: string,
   body?: unknown,
   init: Omit<RequestInit, 'method' | 'body'> = {},
@@ -154,7 +261,7 @@ export async function doPatch<T = unknown>(
 }
 
 export async function doDelete<T = unknown>(
-  stub: DurableObjectStub,
+  stub: AnyDurableObjectStub,
   path: string,
   body?: unknown,
   init: Omit<RequestInit, 'method' | 'body'> = {},

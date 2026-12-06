@@ -129,10 +129,12 @@ export class GatewayAccessStore {
     return internalJson({ ...toAgentDto(updated), revokedApprovalIds });
   }
 
-  async authenticateToken(body: unknown): Promise<Response> {
-    const input = body as { token?: string };
-    if (!input?.token) return internalJson({ valid: false });
-    const hash = await sha256Hex(input.token);
+  async authenticateTokenResult(
+    rawToken: unknown,
+  ): Promise<{ valid: boolean; principal?: AgentPrincipal }> {
+    const token = typeof rawToken === 'string' ? rawToken : '';
+    if (!token || token.length > 512) return { valid: false };
+    const hash = await sha256Hex(token);
     const now = nowIso();
 
     const agent = this.sql.one<AgentRow>('SELECT * FROM agent_connections WHERE token_hash = ?', hash);
@@ -150,7 +152,7 @@ export class GatewayAccessStore {
         expiresAt: agent.expires_at,
         killedAt: agent.killed_at,
       };
-      return internalJson({ valid: true, principal });
+      return { valid: true, principal };
     }
 
     const cap = this.sql.one<CapabilityRow>('SELECT * FROM capability_tokens WHERE token_hash = ?', hash);
@@ -178,10 +180,15 @@ export class GatewayAccessStore {
         dailyCallLimit: cap.daily_call_limit,
         callsToday,
       };
-      return internalJson({ valid: true, principal });
+      return { valid: true, principal };
     }
 
-    return internalJson({ valid: false });
+    return { valid: false };
+  }
+
+  async authenticateToken(body: unknown): Promise<Response> {
+    const input = body as { token?: string } | null | undefined;
+    return internalJson(await this.authenticateTokenResult(input?.token));
   }
 
   // ---------------------------------------------------------------- rules

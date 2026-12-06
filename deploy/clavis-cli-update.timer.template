@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Off-Peak Incremental Update Timer for Clavis CLI (03:45 Beijing / 19:45 UTC)
+
+[Timer]
+OnCalendar=*-*-* 19:45:00 UTC
+RandomizedDelaySec=20m
+Persistent=true
+Unit=clavis-cli-update.service
+
+[Install]
+WantedBy=timers.target

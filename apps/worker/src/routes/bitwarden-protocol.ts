@@ -16,7 +16,7 @@ import {
   preconditionQuery,
   verifyBitwardenToken,
 } from '../lib/bitwarden-http';
-import { DOError, doDelete, doJson, doPost, doPut, doUpgrade } from '../lib/do';
+import { DOError, doRpc, doRpcJson, doUpgrade } from '../lib/do';
 import { syncIdentityVaultCount } from '../lib/effects';
 import { ApiError, extractBearerToken, safeJsonObject } from '../lib/http';
 import { isUuid } from '../lib/ids';
@@ -34,15 +34,19 @@ bitwardenIdentityRoutes.post('/accounts/prelogin', (c) => handlePrelogin(c));
 bitwardenIdentityRoutes.post('/connect/token', async (c) => {
   const params = await parseOAuthFormOrJson(c);
   try {
-    const payload = await doPost<BwTokenResponse>(getVaultStub(c.env), '/token', {
-      grantType: params.grant_type ?? params.grantType,
-      username: params.username,
-      password: params.password,
-      refreshToken: params.refresh_token ?? params.refreshToken,
-      deviceIdentifier: params.deviceIdentifier ?? params.device_identifier,
-      deviceName: params.deviceName ?? params.device_name,
-      ip: requestIp(c),
-    });
+    const payload = await doRpcJson<BwTokenResponse>('vault.bwIssueToken', () =>
+      getVaultStub(c.env).bwIssueTokenRpc(
+        JSON.stringify({
+          grantType: params.grant_type ?? params.grantType,
+          username: params.username,
+          password: params.password,
+          refreshToken: params.refresh_token ?? params.refreshToken,
+          deviceIdentifier: params.deviceIdentifier ?? params.device_identifier,
+          deviceName: params.deviceName ?? params.device_name,
+          ip: requestIp(c),
+        }),
+      ),
+    );
     c.header('Cache-Control', 'no-store');
     c.header('Pragma', 'no-cache');
     return c.json(payload);
@@ -88,32 +92,29 @@ for (const pattern of [
 }
 
 bitwardenApiRoutes.get('/accounts/revision-date', async (c) => {
-  const info = await doJson<{ revision: number; revisionDateMs: number }>(
-    getVaultStub(c.env),
-    '/revision',
-  );
+  const info = await doRpc('vault.getRevision', () => getVaultStub(c.env).getRevisionRpc());
+  if (!info) throw new DOError(404, 'vault_not_configured', 'Vault not configured');
   return c.json(info.revisionDateMs);
 });
 
 bitwardenApiRoutes.get('/accounts/profile', async (c) => {
-  const res = await doJson<{ sync: BwSyncResponse }>(getVaultStub(c.env), '/sync');
+  const res = await doRpcJson<{ sync: BwSyncResponse }>('vault.bwSync', () => getVaultStub(c.env).bwSyncRpc());
   return c.json(res.sync.profile);
 });
 
 bitwardenApiRoutes.get('/sync', async (c) => {
-  const info = await doJson<{ revision: number; revisionDateMs: number }>(
-    getVaultStub(c.env),
-    '/revision',
-  );
+  const info = await doRpc('vault.getRevision', () => getVaultStub(c.env).getRevisionRpc());
+  if (!info) throw new DOError(404, 'vault_not_configured', 'Vault not configured');
   const etag = `W/"bw-sync-${info.revision}"`;
   if (c.req.header('if-none-match') === etag) {
     return c.body(null, 304, { ETag: etag, 'Cache-Control': 'private, no-cache' });
   }
   const origin = new URL(c.req.url).origin;
   const excludeDomains = c.req.query('excludeDomains') ?? 'false';
-  const res = await doJson<{ sync: BwSyncResponse }>(
-    getVaultStub(c.env),
-    `/sync?origin=${encodeURIComponent(origin)}&excludeDomains=${encodeURIComponent(excludeDomains)}`,
+  const res = await doRpcJson<{ sync: BwSyncResponse }>('vault.bwSync', () =>
+    getVaultStub(c.env).bwSyncRpc(
+      `origin=${encodeURIComponent(origin)}&excludeDomains=${encodeURIComponent(excludeDomains)}`,
+    ),
   );
   c.header('ETag', etag);
   c.header('Cache-Control', 'private, no-cache');
@@ -122,42 +123,39 @@ bitwardenApiRoutes.get('/sync', async (c) => {
 
 // Folders
 bitwardenApiRoutes.get('/folders', async (c) => {
-  const data = await doJson<BwFolderDTO[]>(getVaultStub(c.env), '/folders');
+  const data = await doRpcJson<BwFolderDTO[]>('vault.bwListFolders', () => getVaultStub(c.env).bwListFoldersRpc());
   return c.json({ data, continuationToken: null, object: 'list' });
 });
 
 bitwardenApiRoutes.post('/folders', async (c) => {
   const body = await safeJsonObject(c);
-  const res = await doPost<{ folder: BwFolderDTO; revision: number }>(
-    getVaultStub(c.env),
-    '/folders',
-    body,
+  const res = await doRpcJson<{ folder: BwFolderDTO; revision: number }>(
+    'vault.bwCreateFolder',
+    () => getVaultStub(c.env).bwCreateFolderRpc(JSON.stringify(body)),
   );
   await broadcastBwVaultChange(c.env);
   return c.json(res.folder);
 });
 
 bitwardenApiRoutes.get('/folders/:id', async (c) => {
-  const folder = await doJson<BwFolderDTO>(
-    getVaultStub(c.env),
-    `/folders/${encodeURIComponent(c.req.param('id'))}`,
+  const folder = await doRpcJson<BwFolderDTO>('vault.bwGetFolder', () =>
+    getVaultStub(c.env).bwGetFolderRpc(c.req.param('id')),
   );
   return c.json(folder);
 });
 
 bitwardenApiRoutes.put('/folders/:id', async (c) => {
   const body = await safeJsonObject(c);
-  const res = await doPut<{ folder: BwFolderDTO; revision: number }>(
-    getVaultStub(c.env),
-    `/folders/${encodeURIComponent(c.req.param('id'))}`,
-    body,
+  const res = await doRpcJson<{ folder: BwFolderDTO; revision: number }>(
+    'vault.bwUpdateFolder',
+    () => getVaultStub(c.env).bwUpdateFolderRpc(c.req.param('id'), JSON.stringify(body)),
   );
   await broadcastBwVaultChange(c.env);
   return c.json(res.folder);
 });
 
 bitwardenApiRoutes.delete('/folders/:id', async (c) => {
-  await doDelete(getVaultStub(c.env), `/folders/${encodeURIComponent(c.req.param('id'))}`);
+  await doRpcJson('vault.bwDeleteFolder', () => getVaultStub(c.env).bwDeleteFolderRpc(c.req.param('id')));
   await broadcastBwVaultChange(c.env);
   return c.body(null, 200);
 });
@@ -165,9 +163,9 @@ bitwardenApiRoutes.delete('/folders/:id', async (c) => {
 // Ciphers
 bitwardenApiRoutes.get('/ciphers', async (c) => {
   const origin = new URL(c.req.url).origin;
-  const res = await doJson<{ data: BwCipherDTO[]; revision: number }>(
-    getVaultStub(c.env),
-    `/ciphers?origin=${encodeURIComponent(origin)}`,
+  const res = await doRpcJson<{ data: BwCipherDTO[]; revision: number }>(
+    'vault.bwListCiphers',
+    () => getVaultStub(c.env).bwListCiphersRpc(origin),
   );
   return c.json({ data: res.data, continuationToken: null, object: 'list' });
 });
@@ -177,9 +175,8 @@ bitwardenApiRoutes.post('/ciphers/create', (c) => createCipher(c));
 
 bitwardenApiRoutes.get('/ciphers/:id', async (c) => {
   const origin = new URL(c.req.url).origin;
-  const cipher = await doJson<BwCipherDTO>(
-    getVaultStub(c.env),
-    `/ciphers/${encodeURIComponent(c.req.param('id'))}?origin=${encodeURIComponent(origin)}`,
+  const cipher = await doRpcJson<BwCipherDTO>('vault.bwGetCipher', () =>
+    getVaultStub(c.env).bwGetCipherRpc(c.req.param('id'), origin),
   );
   return c.json(cipher);
 });
@@ -189,10 +186,9 @@ bitwardenApiRoutes.put('/ciphers/:id', async (c) => {
   const body = await safeJsonObject(c);
   const origin = new URL(c.req.url).origin;
   const qs = preconditionQuery(c);
-  const res = await doPut<{ cipher: BwCipherDTO; revision: number }>(
-    getVaultStub(c.env),
-    `/ciphers/${encodeURIComponent(id)}${qs}`,
-    { ...body, origin },
+  const res = await doRpcJson<{ cipher: BwCipherDTO; revision: number }>(
+    'vault.bwUpdateCipher',
+    () => getVaultStub(c.env).bwUpdateCipherRpc(id, qs, JSON.stringify({ ...body, origin })),
   );
   await broadcastBwVaultChange(c.env, res.cipher.id);
   return c.json(res.cipher);
@@ -202,12 +198,14 @@ bitwardenApiRoutes.put('/ciphers/:id/delete', async (c) => {
   const id = c.req.param('id');
   const body = await safeJsonObject(c);
   const qs = preconditionQuery(c);
-  const res = await doPut<{
+  const res = await doRpcJson<{
     ok: boolean;
     revision: number;
     affectedIdentityId?: string | null;
     nativeCount?: number | null;
-  }>(getVaultStub(c.env), `/ciphers/${encodeURIComponent(id)}/delete${qs}`, body);
+  }>('vault.bwSoftDeleteCipher', () =>
+    getVaultStub(c.env).bwSoftDeleteCipherRpc(id, qs, JSON.stringify(body)),
+  );
   if (res.affectedIdentityId && typeof res.nativeCount === 'number') {
     await syncIdentityVaultCount(c.env, res.affectedIdentityId, res.nativeCount);
   }
@@ -220,15 +218,14 @@ bitwardenApiRoutes.put('/ciphers/:id/restore', async (c) => {
   const body = await safeJsonObject(c);
   const origin = new URL(c.req.url).origin;
   const qs = preconditionQuery(c);
-  const res = await doPut<{
+  const res = await doRpcJson<{
     cipher: BwCipherDTO;
     revision: number;
     affectedIdentityId?: string | null;
     nativeCount?: number | null;
-  }>(getVaultStub(c.env), `/ciphers/${encodeURIComponent(id)}/restore${qs}`, {
-    ...body,
-    origin,
-  });
+  }>('vault.bwRestoreCipher', () =>
+    getVaultStub(c.env).bwRestoreCipherRpc(id, qs, JSON.stringify({ ...body, origin })),
+  );
   if (res.affectedIdentityId && typeof res.nativeCount === 'number') {
     await syncIdentityVaultCount(c.env, res.affectedIdentityId, res.nativeCount);
   }
@@ -240,12 +237,14 @@ bitwardenApiRoutes.delete('/ciphers/:id', async (c) => {
   const id = c.req.param('id');
   const body = await safeJsonObject(c);
   const qs = preconditionQuery(c);
-  const result = await doDelete<{
+  const result = await doRpcJson<{
     ok: boolean;
     removedR2Keys: string[];
     affectedIdentityId?: string | null;
     nativeCount?: number | null;
-  }>(getVaultStub(c.env), `/ciphers/${encodeURIComponent(id)}${qs}`, body);
+  }>('vault.bwHardDeleteCipher', () =>
+    getVaultStub(c.env).bwHardDeleteCipherRpc(id, qs, JSON.stringify(body)),
+  );
   if (c.env.MAIL_BUCKET) {
     for (const r2Key of result.removedR2Keys ?? []) {
       await c.env.MAIL_BUCKET.delete(r2Key).catch(() => undefined);
@@ -312,10 +311,13 @@ bitwardenApiRoutes.post('/ciphers/:id/attachment', async (c) => {
 
   try {
     const origin = new URL(c.req.url).origin;
-    const result = await doPost<{ attachment: BwAttachmentDTO; cipher: BwCipherDTO }>(
-      getVaultStub(c.env),
-      `/ciphers/${encodeURIComponent(cipherId)}/attachments`,
-      { id: attachmentId, fileName, key, size: bytes.byteLength, r2Key, origin },
+    const result = await doRpcJson<{ attachment: BwAttachmentDTO; cipher: BwCipherDTO }>(
+      'vault.bwAddAttachment',
+      () =>
+        getVaultStub(c.env).bwAddAttachmentRpc(
+          cipherId,
+          JSON.stringify({ id: attachmentId, fileName, key, size: bytes.byteLength, r2Key, origin }),
+        ),
     );
     await broadcastBwVaultChange(c.env, cipherId);
     return c.json(result.cipher, 200);
@@ -336,9 +338,9 @@ bitwardenApiRoutes.get('/ciphers/:id/attachment/:attachmentId', async (c) => {
   }
   const cipherId = c.req.param('id');
   const attachmentId = c.req.param('attachmentId');
-  const meta = await doJson<{ id: string; r2Key: string; size: number }>(
-    getVaultStub(c.env),
-    `/ciphers/${encodeURIComponent(cipherId)}/attachments/${encodeURIComponent(attachmentId)}`,
+  const meta = await doRpcJson<{ id: string; r2Key: string; size: number }>(
+    'vault.bwGetAttachment',
+    () => getVaultStub(c.env).bwGetAttachmentRpc(cipherId, attachmentId),
   );
   const obj = await bucket.get(meta.r2Key);
   if (!obj) throw new ApiError(404, 'attachment_not_found', 'Encrypted attachment payload missing');
@@ -354,9 +356,9 @@ bitwardenApiRoutes.get('/ciphers/:id/attachment/:attachmentId', async (c) => {
 bitwardenApiRoutes.delete('/ciphers/:id/attachment/:attachmentId', async (c) => {
   const cipherId = c.req.param('id');
   const attachmentId = c.req.param('attachmentId');
-  const res = await doDelete<{ ok: boolean; r2Key: string }>(
-    getVaultStub(c.env),
-    `/ciphers/${encodeURIComponent(cipherId)}/attachments/${encodeURIComponent(attachmentId)}`,
+  const res = await doRpcJson<{ ok: boolean; r2Key: string }>(
+    'vault.bwDeleteAttachment',
+    () => getVaultStub(c.env).bwDeleteAttachmentRpc(cipherId, attachmentId),
   );
   if (c.env.MAIL_BUCKET) {
     await c.env.MAIL_BUCKET.delete(res.r2Key).catch(() => undefined);
@@ -402,9 +404,9 @@ bitwardenNotificationsRoutes.get('/hub', async (c) => {
 
 async function handlePrelogin(c: Context<AppEnv>): Promise<Response> {
   const body = await safeJsonObject(c);
-  const res = await doPost<BwPreloginResponse>(getVaultStub(c.env), '/prelogin', {
-    email: body.email,
-  });
+  const res = await doRpcJson<BwPreloginResponse>('vault.bwPrelogin', () =>
+    getVaultStub(c.env).bwPreloginRpc(JSON.stringify({ email: body.email })),
+  );
   return c.json(res);
 }
 
@@ -416,10 +418,9 @@ async function createCipher(c: Context<AppEnv>): Promise<Response> {
       ? (body.cipher as Record<string, unknown>)
       : body;
   const origin = new URL(c.req.url).origin;
-  const res = await doPost<{ cipher: BwCipherDTO; revision: number }>(
-    getVaultStub(c.env),
-    '/ciphers',
-    { ...payload, origin },
+  const res = await doRpcJson<{ cipher: BwCipherDTO; revision: number }>(
+    'vault.bwCreateCipher',
+    () => getVaultStub(c.env).bwCreateCipherRpc(JSON.stringify({ ...payload, origin })),
   );
   await broadcastBwVaultChange(c.env, res.cipher.id);
   return c.json(res.cipher);

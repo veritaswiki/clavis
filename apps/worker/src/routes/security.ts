@@ -30,7 +30,7 @@ import {
 import type { AppEnv } from '../env';
 import { getAccountStub, getGatewayStub, getVaultStub } from '../lib/account';
 import { requireAuthZ } from '../lib/authz-pdp';
-import { doJson, doPost, doPut } from '../lib/do';
+import { DOError, doRpc } from '../lib/do';
 import { recordAudit } from '../lib/effects';
 import { apiError, isHttpsRequest, safeJsonObject } from '../lib/http';
 import { nowIso } from '../lib/ids';
@@ -67,12 +67,13 @@ securityRoutes.get('/posture', requireAuth, requireWeb, async (c) => {
     typeof cf?.tlsCipher === 'string' && cf.tlsCipher.trim() ? cf.tlsCipher.trim() : null;
   const pqEdgeSupported = https && tlsProtocol === 'TLSv1.3';
 
-  const [accountSummary, gatewaySummary, nativeVaultKey, kekPosture] = await Promise.all([
-    doJson<AccountSecuritySummary>(getAccountStub(c.env), '/security/summary'),
-    doJson<GatewaySecuritySummary>(getGatewayStub(c.env), '/security/summary'),
-    doJson<VaultKeyDTO>(getVaultStub(c.env), '/native/key').catch(() => null),
+  const [accountSummary, gatewaySummary, nativeVaultKeyRes, kekPosture] = await Promise.all([
+    doRpc('account.getSecuritySummary', () => getAccountStub(c.env).getSecuritySummaryRpc()),
+    doRpc('gateway.getSecuritySummary', () => getGatewayStub(c.env).getSecuritySummaryRpc()),
+    doRpc('vault.getNativeKey', () => getVaultStub(c.env).getNativeKeyRpc()).catch(() => null),
     getKekPosture(c.env),
   ]);
+  const nativeVaultKey = nativeVaultKeyRes?.ok ? (nativeVaultKeyRes.key ?? null) : null;
 
   const vaultKdf = nativeVaultKey?.kdf?.name ?? accountSummary.vaultKdf ?? null;
   const hostCookiePrefix = https && Boolean(getCookie(c, HOST_SESSION_COOKIE));
@@ -242,9 +243,8 @@ securityRoutes.get(
   requireAuthZ('flags:read', 'flags'),
   async (c) => {
     const envOverrides = parseFeatureFlagOverrides(c.env.CLAVIS_FEATURE_FLAGS);
-    const stored = await doJson<{ overrides: FeatureFlagOverrides }>(
-      getAccountStub(c.env),
-      '/flags',
+    const stored = await doRpc('account.getFeatureFlags', () =>
+      getAccountStub(c.env).getFeatureFlagsRpc(),
     );
     const merged: FeatureFlagOverrides = { ...envOverrides, ...stored.overrides };
     const effective = evaluateAllFeatureFlags({ environment: c.env.ENVIRONMENT }, merged);
@@ -283,11 +283,20 @@ securityRoutes.put(
       }
     }
 
-    const updated = await doPut<{ overrides: FeatureFlagOverrides; updatedAt: string }>(
-      getAccountStub(c.env),
-      '/flags',
-      { overrides: sanitized, replace: body.replace === true },
+    const updatedRes = await doRpc('account.setFeatureFlags', () =>
+      getAccountStub(c.env).setFeatureFlagsRpc({
+        overrides: sanitized,
+        replace: body.replace === true,
+      }),
     );
+    if (!updatedRes.ok || !updatedRes.overrides) {
+      throw new DOError(
+        updatedRes.status ?? 400,
+        updatedRes.code ?? 'invalid_flags',
+        updatedRes.error ?? 'Failed to update feature flags',
+      );
+    }
+    const updated = { overrides: updatedRes.overrides, updatedAt: updatedRes.updatedAt! };
 
     const envOverrides = parseFeatureFlagOverrides(c.env.CLAVIS_FEATURE_FLAGS);
     const merged: FeatureFlagOverrides = { ...envOverrides, ...updated.overrides };
@@ -311,8 +320,8 @@ securityRoutes.put(
 
 auditVerifyRoutes.get('/verify', requireAuth, requireWeb, async (c) => {
   const [accountLedger, gatewayLedger] = await Promise.all([
-    doJson<AuditLedgerChainStatusDTO>(getAccountStub(c.env), '/audit/verify'),
-    doJson<AuditLedgerChainStatusDTO>(getGatewayStub(c.env), '/audit/verify'),
+    doRpc('account.verifyAuditLedger', () => getAccountStub(c.env).verifyAuditLedgerRpc()),
+    doRpc('gateway.verifyAuditLedger', () => getGatewayStub(c.env).verifyAuditLedgerRpc()),
   ]);
 
   const checkpoint: AuditCheckpointPayloadDTO = {
@@ -325,11 +334,21 @@ auditVerifyRoutes.get('/verify', requireAuth, requireWeb, async (c) => {
     gatewayChainedEntries: gatewayLedger.chainedEntries,
   };
 
-  const signed = await doPost<{
-    signature: HybridAuditSignatureDTO;
-    publicKey: HybridAuditPublicKeyDTO;
-    algorithm?: HybridSigAlgorithm;
-  }>(getAccountStub(c.env), '/audit/sign-checkpoint', checkpoint);
+  const signedRes = await doRpc('account.signAuditCheckpoint', () =>
+    getAccountStub(c.env).signAuditCheckpointRpc(checkpoint),
+  );
+  if (!signedRes.ok || !signedRes.signature || !signedRes.publicKey) {
+    throw new DOError(
+      signedRes.status ?? 500,
+      signedRes.code ?? 'signature_self_check_failed',
+      signedRes.error ?? 'Hybrid audit signature failed',
+    );
+  }
+  const signed = {
+    signature: signedRes.signature,
+    publicKey: signedRes.publicKey,
+    algorithm: signedRes.algorithm,
+  };
 
   const signatureValid = await verifyHybridAuditPayload(
     checkpoint,

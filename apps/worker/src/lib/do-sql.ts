@@ -279,10 +279,12 @@ export class SlidingWindowRateLimiter {
         return { allowed: false, retryAfter: Math.max(1, Math.ceil((lockedMs - now) / 1000)) };
       }
       if (now - lockedMs >= this.strikeDecayMs) {
+        // cf-sec-ignore: cf-do-sql-interp (audited static union table name)
         this.sql.exec(`DELETE FROM ${this.table} WHERE key = ?`, key);
         return { allowed: true, retryAfter: 0 };
       }
       // Lockout elapsed: allow a fresh attempt while keeping strike history for backoff escalation.
+      // cf-sec-ignore: cf-do-sql-interp (audited static union table name)
       this.sql.exec(`UPDATE ${this.table} SET locked_until = NULL WHERE key = ?`, key);
       return { allowed: true, retryAfter: 0 };
     }
@@ -357,6 +359,7 @@ export class SlidingWindowRateLimiter {
       return;
     }
 
+    // cf-sec-ignore: cf-do-sql-interp (audited static union table name)
     this.sql.exec(`UPDATE ${this.table} SET count = ? WHERE key = ?`, nextCount, key);
   }
 
@@ -368,6 +371,7 @@ export class SlidingWindowRateLimiter {
   }
 
   clear(key: string): void {
+    // cf-sec-ignore: cf-do-sql-interp (audited static union table name)
     this.sql.exec(`DELETE FROM ${this.table} WHERE key = ?`, key);
   }
 }

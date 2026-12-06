@@ -2,6 +2,11 @@ import { DurableObject } from 'cloudflare:workers';
 import type { RealtimeEvent } from '@clavis/shared';
 import type { Env } from '../env';
 import { internalError, internalJson } from '../lib/do';
+import type {
+  RealtimeBroadcastRpcResult,
+  RealtimeDORpc,
+  RealtimeDisconnectRpcResult,
+} from './rpc-contracts';
 
 const SIGNALR_RS = '\x1e';
 
@@ -21,9 +26,30 @@ interface SocketAttachment {
  * expiry/revocation metadata; SSE streams use in-memory controllers with an
  * alarm-driven keepalive.
  */
-export class RealtimeDO extends DurableObject<Env> {
+export class RealtimeDO extends DurableObject<Env> implements RealtimeDORpc {
   private readonly streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
   private readonly encoder = new TextEncoder();
+
+  // Strongly-typed hot-path DO RPC methods (share core logic with fetch()).
+  async broadcastRpc(event: RealtimeEvent): Promise<RealtimeBroadcastRpcResult> {
+    if (
+      !event ||
+      typeof event !== 'object' ||
+      typeof (event as { type?: unknown }).type !== 'string' ||
+      !(event as { type: string }).type.trim()
+    ) {
+      return { ok: false, websockets: 0, sse: 0 };
+    }
+    const counts = this.broadcast(event);
+    return { ok: true, ...counts };
+  }
+
+  async disconnectTagRpc(tag: string, reason?: string): Promise<RealtimeDisconnectRpcResult> {
+    const cleanTag = typeof tag === 'string' ? tag.trim() : '';
+    if (!cleanTag) return { ok: false, closed: 0 };
+    const closed = this.disconnectTag(cleanTag, reason ?? 'session revoked');
+    return { ok: true, closed };
+  }
 
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);

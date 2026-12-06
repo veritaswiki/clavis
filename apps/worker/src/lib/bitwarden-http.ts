@@ -2,7 +2,7 @@ import type { Context } from 'hono';
 import type { BwJwtClaims } from '../durable/vault';
 import type { AppEnv, Env } from '../env';
 import { getRealtimeStub, getVaultStub } from './account';
-import { DOError, doJson, doPost } from './do';
+import { DOError, doRpc } from './do';
 import { broadcastRealtime } from './effects';
 import { ApiError, extractBearerToken } from './http';
 import { parseIfMatchRevision } from './vault-validation';
@@ -18,10 +18,8 @@ export function extractBitwardenNotificationToken(c: Context<AppEnv>): string | 
 
 export async function verifyBitwardenToken(env: Env, token: string): Promise<BwJwtClaims> {
   try {
-    const result = await doPost<{ valid: boolean; claims?: BwJwtClaims }>(
-      getVaultStub(env),
-      '/verify-token',
-      { token },
+    const result = await doRpc('vault.verifyToken', () =>
+      getVaultStub(env).verifyTokenRpc(token),
     );
     if (!result.valid || !result.claims) {
       throw new ApiError(401, 'unauthorized', 'Bitwarden token is invalid or expired');
@@ -66,7 +64,9 @@ export async function disconnectBitwardenSockets(
   reason: string,
 ): Promise<void> {
   try {
-    await doPost(getRealtimeStub(env), '/disconnect', { tag, reason });
+    await doRpc('realtime.disconnectTag', () =>
+      getRealtimeStub(env).disconnectTagRpc(tag, reason),
+    );
   } catch {
     // Best-effort socket teardown.
   }
@@ -74,7 +74,8 @@ export async function disconnectBitwardenSockets(
 
 export async function broadcastBwVaultChange(env: Env, itemId?: string): Promise<void> {
   try {
-    const info = await doJson<{ revision: number }>(getVaultStub(env), '/revision');
+    const info = await doRpc('vault.getRevision', () => getVaultStub(env).getRevisionRpc());
+    if (!info) return;
     await broadcastRealtime(env, {
       type: 'vault.changed',
       revision: info.revision,

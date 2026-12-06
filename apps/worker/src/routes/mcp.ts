@@ -3,9 +3,7 @@ import {
   API_PATHS,
   CLAVIS_VERSION,
   MCP_TOOLS,
-  type ApprovalRequestDTO,
   type MailManageAction,
-  type ServiceCredentialDTO,
 } from '@clavis/shared';
 import type { AppEnv } from '../env';
 import { getGatewayStub } from '../lib/account';
@@ -16,7 +14,7 @@ import {
 } from '../lib/custody-engine';
 import { executeCustodyProbe } from '../lib/custody-probe';
 import { executeCustodyMail } from '../lib/custody-tools';
-import { DOError, doJson } from '../lib/do';
+import { DOError, doRpc } from '../lib/do';
 import { createMailDraftSchema, invokeSchema } from '../lib/gateway-schemas';
 
 /**
@@ -270,9 +268,8 @@ mcpRoutes.post('/', async (c) => {
 
     try {
       if (toolName === MCP_TOOLS.listServices) {
-        const creds = await doJson<{ items: ServiceCredentialDTO[] }>(
-          getGatewayStub(c.env),
-          '/credentials',
+        const creds = await doRpc('gateway.listCredentials', () =>
+          getGatewayStub(c.env).listCredentialsRpc(),
         );
         const visible = filterVisibleCredentials(creds.items, principal).map((item) => ({
           id: item.id,
@@ -435,10 +432,12 @@ mcpRoutes.post('/', async (c) => {
         if (!approvalId) {
           return c.json(rpcErr(id, -32602, 'clavis_check_approval requires approvalId'), 400);
         }
-        const approval = await doJson<ApprovalRequestDTO>(
-          getGatewayStub(c.env),
-          `/approvals/${encodeURIComponent(approvalId)}`,
+        const approval = await doRpc('gateway.getApproval', () =>
+          getGatewayStub(c.env).getApprovalRpc(approvalId),
         );
+        if (!approval) {
+          throw new DOError(404, 'approval_not_found', 'Approval request not found');
+        }
         if (approval.agentId !== principal.id) {
           return c.json(rpcErr(id, -32003, 'Approval does not belong to this agent'), 403);
         }

@@ -64,6 +64,30 @@ export interface AnomalyDetectorConfig {
 }
 
 const EARTH_RADIUS_KM = 6_371;
+const DEFAULT_MAX_HISTORY = 1_000;
+
+function isValidLatitude(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= -90 && value <= 90;
+}
+
+function isValidLongitude(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= -180 && value <= 180;
+}
+
+function positiveFiniteOr(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function nonNegativeFiniteOr(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+function sanitizeAlertThreshold(value: number | undefined, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return fallback;
+  }
+  return Math.min(100, Math.max(0, value));
+}
 
 /** Great-circle distance in kilometers using the Haversine formula. */
 export function haversineDistanceKm(
@@ -72,12 +96,19 @@ export function haversineDistanceKm(
   lat2: number,
   lon2: number,
 ): number {
+  if (!isValidLatitude(lat1) || !isValidLatitude(lat2)) {
+    throw new RangeError('Latitude must be a finite number within [-90, 90]');
+  }
+  if (!isValidLongitude(lon1) || !isValidLongitude(lon2)) {
+    throw new RangeError('Longitude must be a finite number within [-180, 180]');
+  }
   const toRad = (deg: number) => (deg * Math.PI) / 180;
   const dLat = toRad(lat2 - lat1);
   const dLon = toRad(lon2 - lon1);
-  const a =
+  const rawA =
     Math.sin(dLat / 2) ** 2 +
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  const a = Math.min(1, Math.max(0, rawA));
   return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 
@@ -101,20 +132,28 @@ export function evaluateAnomalies(
   current: SecuritySignal,
   config: AnomalyDetectorConfig = {},
 ): AnomalyAssessment {
-  const windowMs = config.windowMs ?? 60_000;
-  const maxEvents = config.maxEventsPerWindow ?? 30;
-  const authBurst = config.authFailureBurstThreshold ?? 5;
-  const sprayThreshold = config.tokenSprayThreshold ?? 5;
-  const driftWindowMs = config.driftWindowMs ?? 300_000;
-  const maxSpeedKmh = config.maxTravelSpeedKmh ?? 900;
-  const minDistKm = config.minTravelDistanceKm ?? 250;
-  const alertThreshold = config.alertThreshold ?? 40;
+  const windowMs = positiveFiniteOr(config.windowMs, 60_000);
+  const maxEvents = positiveFiniteOr(config.maxEventsPerWindow, 30);
+  const authBurst = positiveFiniteOr(config.authFailureBurstThreshold, 5);
+  const sprayThreshold = positiveFiniteOr(config.tokenSprayThreshold, 5);
+  const driftWindowMs = positiveFiniteOr(config.driftWindowMs, 300_000);
+  const maxSpeedKmh = positiveFiniteOr(config.maxTravelSpeedKmh, 900);
+  const minDistKm = nonNegativeFiniteOr(config.minTravelDistanceKm, 250);
+  const alertThreshold = sanitizeAlertThreshold(config.alertThreshold, 40);
 
   const findings: AnomalyFinding[] = [];
-  const windowStart = current.timestampMs - windowMs;
-  const recent = history.filter(
-    (h) => h.timestampMs >= windowStart && h.timestampMs <= current.timestampMs,
-  );
+  const hasValidCurrentTimestamp =
+    typeof current.timestampMs === 'number' && Number.isFinite(current.timestampMs);
+  const windowStart = hasValidCurrentTimestamp ? current.timestampMs - windowMs : Number.NaN;
+  const recent = hasValidCurrentTimestamp
+    ? history.filter(
+        (h) =>
+          typeof h.timestampMs === 'number' &&
+          Number.isFinite(h.timestampMs) &&
+          h.timestampMs >= windowStart &&
+          h.timestampMs <= current.timestampMs,
+      )
+    : [];
 
   // 1. Velocity spike
   const actorRecent = recent.filter((h) => h.actorId === current.actorId);
@@ -178,58 +217,65 @@ export function evaluateAnomalies(
   }
 
   // 4. IP / User-Agent drift within active session window
-  const driftStart = current.timestampMs - driftWindowMs;
-  const prevActorEvent = [...history]
-    .reverse()
-    .find(
-      (h) =>
+  if (hasValidCurrentTimestamp) {
+    const driftStart = current.timestampMs - driftWindowMs;
+    let prevActorEvent: SecuritySignal | undefined;
+    for (const h of history) {
+      if (
         h.actorId === current.actorId &&
+        typeof h.timestampMs === 'number' &&
+        Number.isFinite(h.timestampMs) &&
         h.timestampMs >= driftStart &&
-        h.timestampMs <= current.timestampMs,
-    );
-  if (prevActorEvent) {
-    const ipChanged = Boolean(current.ip && prevActorEvent.ip && current.ip !== prevActorEvent.ip);
-    const uaChanged = Boolean(
-      current.userAgent && prevActorEvent.userAgent && current.userAgent !== prevActorEvent.userAgent,
-    );
-    if (ipChanged && uaChanged) {
-      findings.push({
-        code: 'ip_ua_drift',
-        score: 35,
-        detail: 'Both IP address and User-Agent changed within active session window',
-      });
-    } else if (ipChanged) {
-      findings.push({
-        code: 'ip_ua_drift',
-        score: 15,
-        detail: 'IP address changed within active session window',
-      });
-    } else if (uaChanged) {
-      findings.push({
-        code: 'ip_ua_drift',
-        score: 15,
-        detail: 'User-Agent changed within active session window',
-      });
+        h.timestampMs <= current.timestampMs &&
+        (prevActorEvent === undefined || h.timestampMs >= prevActorEvent.timestampMs)
+      ) {
+        prevActorEvent = h;
+      }
+    }
+    if (prevActorEvent) {
+      const ipChanged = Boolean(current.ip && prevActorEvent.ip && current.ip !== prevActorEvent.ip);
+      const uaChanged = Boolean(
+        current.userAgent && prevActorEvent.userAgent && current.userAgent !== prevActorEvent.userAgent,
+      );
+      if (ipChanged && uaChanged) {
+        findings.push({
+          code: 'ip_ua_drift',
+          score: 35,
+          detail: 'Both IP address and User-Agent changed within active session window',
+        });
+      } else if (ipChanged) {
+        findings.push({
+          code: 'ip_ua_drift',
+          score: 15,
+          detail: 'IP address changed within active session window',
+        });
+      } else if (uaChanged) {
+        findings.push({
+          code: 'ip_ua_drift',
+          score: 15,
+          detail: 'User-Agent changed within active session window',
+        });
+      }
     }
   }
 
   // 5. Impossible travel
-  if (
-    typeof current.lat === 'number' &&
-    typeof current.lon === 'number' &&
-    Number.isFinite(current.lat) &&
-    Number.isFinite(current.lon)
-  ) {
-    const prevGeo = [...history]
-      .reverse()
-      .find(
-        (h) =>
-          h.actorId === current.actorId &&
-          h.timestampMs < current.timestampMs &&
-          typeof h.lat === 'number' &&
-          typeof h.lon === 'number',
-      );
-    if (prevGeo && prevGeo.lat != null && prevGeo.lon != null) {
+  if (hasValidCurrentTimestamp && isValidLatitude(current.lat) && isValidLongitude(current.lon)) {
+    let prevGeo: SecuritySignal | undefined;
+    for (const h of history) {
+      if (
+        h.actorId === current.actorId &&
+        typeof h.timestampMs === 'number' &&
+        Number.isFinite(h.timestampMs) &&
+        h.timestampMs < current.timestampMs &&
+        isValidLatitude(h.lat) &&
+        isValidLongitude(h.lon) &&
+        (prevGeo === undefined || h.timestampMs >= prevGeo.timestampMs)
+      ) {
+        prevGeo = h;
+      }
+    }
+    if (prevGeo && isValidLatitude(prevGeo.lat) && isValidLongitude(prevGeo.lon)) {
       const distKm = haversineDistanceKm(prevGeo.lat, prevGeo.lon, current.lat, current.lon);
       const elapsedHours = Math.max(1 / 3600, (current.timestampMs - prevGeo.timestampMs) / 3_600_000);
       const speedKmh = distKm / elapsedHours;
@@ -261,9 +307,11 @@ export class AnomalyDetector {
   private readonly maxHistory: number;
   private readonly config: AnomalyDetectorConfig;
 
-  constructor(config: AnomalyDetectorConfig = {}, maxHistory = 1_000) {
+  constructor(config: AnomalyDetectorConfig = {}, maxHistory = DEFAULT_MAX_HISTORY) {
     this.config = config;
-    this.maxHistory = Math.max(10, maxHistory);
+    this.maxHistory = Number.isFinite(maxHistory)
+      ? Math.max(10, Math.floor(maxHistory))
+      : DEFAULT_MAX_HISTORY;
   }
 
   observe(signal: SecuritySignal): AnomalyAssessment {

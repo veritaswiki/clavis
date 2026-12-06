@@ -1,6 +1,7 @@
 import type { AliasStatus, IdentityDTO, OidcAuthorizeContextDTO } from '@clavis/shared';
 import type { Env } from '../../env';
 import type { DoSql, SlidingWindowRateLimiter } from '../../lib/do-sql';
+export type { AccountState, SessionValidation } from '../rpc-contracts';
 
 export const SESSION_LIMIT = 8;
 
@@ -97,26 +98,6 @@ export interface PushSubRow {
   last_attempt_at?: string | null;
   last_success_at?: string | null;
   last_error?: string | null;
-}
-
-export interface AccountState {
-  ownerCreated: boolean;
-  ownerId?: string | null;
-  email: string | null;
-  domain: string | null;
-  domainMxOk: boolean;
-  customDomain: string | null;
-  customDomainClearedEnv: string | null;
-  vaultConfigured: boolean;
-  completed: boolean;
-}
-
-export interface SessionValidation {
-  valid: boolean;
-  kind?: 'web' | 'extension';
-  scope?: 'web' | 'extension';
-  tokenId?: string;
-  label?: string | null;
 }
 
 export interface AuthorizeValidationResult {

@@ -98,6 +98,267 @@ describe('resilience primitives (#22-#26)', () => {
     limiter.recordError(250);
     expect(limiter.snapshot().limit).toBe(5);
   });
+
+  it('rejects preempted data waiters promptly with BackpressureError and counts shed once', async () => {
+    const controller = new AdmissionController({
+      cpu: { maxConcurrent: 2, maxQueueDepth: 2, controlReservedSlots: 1, baseRetryAfterMs: 150 },
+      io: { maxConcurrent: 2, maxQueueDepth: 2, controlReservedSlots: 1 },
+    });
+
+    let releaseActiveData!: () => void;
+    let releaseActiveCtrl!: () => void;
+    const activeDataBlock = new Promise<string>((r) => {
+      releaseActiveData = () => r('active-data');
+    });
+    const activeCtrlBlock = new Promise<string>((r) => {
+      releaseActiveCtrl = () => r('active-ctrl');
+    });
+
+    // Occupy both active slots (1 data + 1 control)
+    const pActiveData = controller.admit('cpu', 'data', 'normal', () => activeDataBlock);
+    const pActiveCtrl = controller.admit('cpu', 'control', 'high', () => activeCtrlBlock);
+
+    // Fill the 2-slot queue with data tasks (low + normal)
+    const pQueuedLow = controller.admit('cpu', 'data', 'low', async () => 'queued-low');
+    const pQueuedNormal = controller.admit('cpu', 'data', 'normal', async () => 'queued-normal');
+    expect(controller.stats().cpu.queued).toBe(2);
+
+    // Control/critical task preempts the lowest-priority queued data waiter
+    const pPreemptingCtrl = controller.admit('cpu', 'control', 'critical', async () => 'preempt-ctrl');
+
+    // Preempted data promise rejects promptly (must not hang) with accurate BackpressureError
+    const evictedErr = await pQueuedLow.catch((err: unknown) => err);
+    expect(evictedErr).toBeInstanceOf(BackpressureError);
+    expect(evictedErr).toMatchObject({
+      code: 'BACKPRESSURE_SHED',
+      plane: 'data',
+      lane: 'low',
+      queueDepth: 2,
+      capacity: 2,
+      retryAfterMs: 300,
+    });
+    expect(controller.stats().cpu.totalShed).toBe(1);
+
+    releaseActiveCtrl();
+    releaseActiveData();
+    expect(await pActiveCtrl).toBe('active-ctrl');
+    expect(await pActiveData).toBe('active-data');
+    expect(await pPreemptingCtrl).toBe('preempt-ctrl');
+    expect(await pQueuedNormal).toBe('queued-normal');
+    expect(controller.stats().cpu.totalShed).toBe(1);
+  });
+
+  it('tracks totalShed with single-source-of-truth across backpressure and queue-full shedding', async () => {
+    const controller = new AdmissionController({
+      cpu: { maxConcurrent: 1, maxQueueDepth: 5, controlReservedSlots: 0 },
+      io: { maxConcurrent: 1, maxQueueDepth: 2, controlReservedSlots: 0 },
+    });
+
+    let releaseActive!: () => void;
+    const activeBlock = new Promise<string>((r) => {
+      releaseActive = () => r('done');
+    });
+
+    const admitted: Promise<string>[] = [
+      controller.admit('cpu', 'data', 'normal', () => activeBlock),
+    ];
+
+    // Fill to highWatermark (ceil(5 * 0.8) = 4) to enter backpressure
+    for (let i = 0; i < 4; i += 1) {
+      admitted.push(controller.admit('cpu', 'data', 'normal', async () => `q-${i}`));
+    }
+    expect(controller.stats().cpu.queueState).toBe('backpressure');
+
+    // 1) Backpressure shed of low-priority data traffic
+    await expect(
+      controller.admit('cpu', 'data', 'low', async () => 'shed-low'),
+    ).rejects.toThrow(BackpressureError);
+    expect(controller.stats().cpu.totalShed).toBe(1);
+
+    // Fill last queue slot to reach full capacity (5/5)
+    admitted.push(controller.admit('cpu', 'data', 'normal', async () => 'q-4'));
+    expect(controller.stats().cpu.queueState).toBe('full');
+
+    // 2) Queue-full shed of normal-priority data traffic
+    await expect(
+      controller.admit('cpu', 'data', 'normal', async () => 'shed-normal'),
+    ).rejects.toThrow(BackpressureError);
+    expect(controller.stats().cpu.totalShed).toBe(2);
+
+    // 3) Queue-full shed of high-priority data traffic
+    await expect(
+      controller.admit('cpu', 'data', 'high', async () => 'shed-high'),
+    ).rejects.toThrow(BackpressureError);
+    expect(controller.stats().cpu.totalShed).toBe(3);
+
+    releaseActive();
+    await Promise.all(admitted);
+    expect(controller.stats().cpu.totalShed).toBe(3);
+    expect(controller.stats().cpu.totalAdmitted).toBe(6);
+  });
+
+  it('enforces atomic concurrency handoff and non-blocking control-plane dequeue', async () => {
+    // Part A: Atomic slot handoff under synchronous interleaved admit()
+    const maxConcurrent = 2;
+    const controlReservedSlots = 1;
+    const dataCap = maxConcurrent - controlReservedSlots;
+    const raceController = new AdmissionController({
+      cpu: { maxConcurrent, maxQueueDepth: 4, controlReservedSlots },
+      io: { maxConcurrent: 2, maxQueueDepth: 4, controlReservedSlots: 1 },
+    });
+
+    let currentActive = 0;
+    let currentData = 0;
+    let maxObservedActive = 0;
+    let maxObservedData = 0;
+
+    const track = async <T>(plane: 'control' | 'data', work: () => Promise<T>): Promise<T> => {
+      currentActive += 1;
+      if (plane === 'data') currentData += 1;
+      maxObservedActive = Math.max(maxObservedActive, currentActive);
+      maxObservedData = Math.max(maxObservedData, currentData);
+      try {
+        return await work();
+      } finally {
+        currentActive -= 1;
+        if (plane === 'data') currentData -= 1;
+      }
+    };
+
+    let releaseFirst!: () => void;
+    const firstBlock = new Promise<void>((r) => {
+      releaseFirst = r;
+    });
+
+    const p1 = raceController.admit('cpu', 'data', 'normal', () =>
+      track('data', async () => {
+        await firstBlock;
+        return 'd1';
+      }),
+    );
+    const p2 = raceController.admit('cpu', 'data', 'normal', () =>
+      track('data', async () => {
+        await Promise.resolve();
+        return 'd2';
+      }),
+    );
+
+    // Interleave a synchronous admit() immediately after p1's finally runs drainNext()
+    // and before p2's resumed microtask enters its task body.
+    let p3!: Promise<string>;
+    const raceTrigger = firstBlock.then(() => {
+      p3 = raceController.admit('cpu', 'data', 'normal', () =>
+        track('data', async () => {
+          await Promise.resolve();
+          return 'd3';
+        }),
+      );
+    });
+
+    releaseFirst();
+    await raceTrigger;
+    expect(await Promise.all([p1, p2, p3])).toEqual(['d1', 'd2', 'd3']);
+    expect(maxObservedActive).toBeLessThanOrEqual(maxConcurrent);
+    expect(maxObservedData).toBeLessThanOrEqual(dataCap);
+
+    // Part B: Freeing a control slot wakes queued control waiter without disturbing aged data waiters
+    let now = 1_000;
+    const handoffController = new AdmissionController({
+      cpu: { maxConcurrent: 2, maxQueueDepth: 4, controlReservedSlots: 1, agingMsPerLevel: 100 },
+      io: { maxConcurrent: 2, maxQueueDepth: 4, controlReservedSlots: 1 },
+      nowMs: () => now,
+    });
+
+    let releaseDataSlot!: () => void;
+    let releaseCtrlSlot!: () => void;
+    const dataSlotBlock = new Promise<string>((r) => {
+      releaseDataSlot = () => r('data-running');
+    });
+    const ctrlSlotBlock = new Promise<string>((r) => {
+      releaseCtrlSlot = () => r('ctrl-running');
+    });
+
+    const pRunningData = handoffController.admit('cpu', 'data', 'normal', () => dataSlotBlock);
+    const pRunningCtrl = handoffController.admit('cpu', 'control', 'normal', () => ctrlSlotBlock);
+
+    // Queue data waiters and age them so their effectivePriority (3.99) exceeds a fresh control/normal waiter (2.5)
+    const completionOrder: string[] = [];
+    const pAgedLow = handoffController.admit('cpu', 'data', 'low', async () => {
+      completionOrder.push('aged-low');
+      return 'aged-low';
+    });
+    const pAgedNormal = handoffController.admit('cpu', 'data', 'normal', async () => {
+      completionOrder.push('aged-normal');
+      return 'aged-normal';
+    });
+
+    now += 5_000;
+    const pQueuedCtrl = handoffController.admit('cpu', 'control', 'normal', async () => {
+      completionOrder.push('queued-ctrl');
+      return 'queued-ctrl';
+    });
+
+    // Free only the control slot while dataCap remains occupied
+    releaseCtrlSlot();
+    expect(await pRunningCtrl).toBe('ctrl-running');
+    expect(await pQueuedCtrl).toBe('queued-ctrl');
+
+    // Aged data waiters must remain queued and unshed
+    expect(handoffController.stats().cpu.queued).toBe(2);
+    expect(handoffController.stats().cpu.totalShed).toBe(0);
+
+    releaseDataSlot();
+    expect(await pRunningData).toBe('data-running');
+    expect(await Promise.all([pAgedLow, pAgedNormal])).toEqual(['aged-low', 'aged-normal']);
+    expect(completionOrder[0]).toBe('queued-ctrl');
+    expect(handoffController.stats().cpu.totalShed).toBe(0);
+  });
+
+  it('rejects non-finite latency and config values in AdaptiveRateLimiter without poisoning state', () => {
+    const baseConfig = {
+      initialLimit: 10,
+      minLimit: 2,
+      maxLimit: 20,
+      targetLatencyMs: 100,
+      additiveIncrease: 1,
+      multiplicativeDecrease: 0.5,
+      errorRateThreshold: 0.15,
+      windowSize: 20,
+    };
+
+    // Constructor rejects non-finite numeric config parameters
+    for (const badValue of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(() => new AdaptiveRateLimiter({ ...baseConfig, initialLimit: badValue })).toThrow(RangeError);
+      expect(() => new AdaptiveRateLimiter({ ...baseConfig, minLimit: badValue })).toThrow(RangeError);
+      expect(() => new AdaptiveRateLimiter({ ...baseConfig, maxLimit: badValue })).toThrow(RangeError);
+      expect(() => new AdaptiveRateLimiter({ ...baseConfig, targetLatencyMs: badValue })).toThrow(RangeError);
+      expect(() => new AdaptiveRateLimiter({ ...baseConfig, additiveIncrease: badValue })).toThrow(RangeError);
+      expect(() => new AdaptiveRateLimiter({ ...baseConfig, multiplicativeDecrease: badValue })).toThrow(RangeError);
+      expect(() => new AdaptiveRateLimiter({ ...baseConfig, errorRateThreshold: badValue })).toThrow(RangeError);
+      expect(() => new AdaptiveRateLimiter({ ...baseConfig, windowSize: badValue })).toThrow(RangeError);
+    }
+
+    const limiter = new AdaptiveRateLimiter(baseConfig);
+    expect(limiter.tryAcquire()).toBe(true);
+    limiter.recordSuccess(50);
+    const before = limiter.snapshot();
+    expect(before.limit).toBe(11);
+    expect(before.avgLatencyMs).toBe(50);
+
+    expect(limiter.tryAcquire()).toBe(true);
+    expect(() => limiter.recordSuccess(Number.NaN)).toThrow(RangeError);
+    expect(() => limiter.recordSuccess(Number.POSITIVE_INFINITY)).toThrow(RangeError);
+    expect(() => limiter.recordError(Number.POSITIVE_INFINITY)).toThrow(RangeError);
+    expect(() => limiter.recordError(Number.NEGATIVE_INFINITY)).toThrow(RangeError);
+    expect(() => limiter.recordError(Number.NaN)).toThrow(RangeError);
+
+    // State must remain unpoisoned and limit must not falsely increase
+    const after = limiter.snapshot();
+    expect(Number.isFinite(after.avgLatencyMs)).toBe(true);
+    expect(after.avgLatencyMs).toBe(50);
+    expect(after.limit).toBe(11);
+    expect(after.inFlight).toBe(1);
+  });
 });
 
 describe('event sourcing (#9) & schema versioning (#15)', () => {

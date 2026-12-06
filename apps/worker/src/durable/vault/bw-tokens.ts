@@ -205,20 +205,24 @@ export class BwTokenService {
     return internalError(400, 'unsupported_grant_type', 'Unsupported grant_type');
   }
 
-  async verifyToken(body: { token?: string }): Promise<Response> {
+  async verifyTokenResult(rawToken: unknown): Promise<{ valid: boolean; claims?: BwJwtClaims }> {
     const acc = this.db.account();
-    if (!acc || typeof body.token !== 'string') {
-      return internalJson({ valid: false });
+    if (!acc || typeof rawToken !== 'string' || !rawToken || rawToken.length > 4096) {
+      return { valid: false };
     }
-    const claims = await verifyJwt(body.token, acc.jwt_secret);
+    const claims = await verifyJwt(rawToken, acc.jwt_secret);
     if (
       !claims ||
       claims.clavis_kind !== 'bitwarden' ||
       claims.sub !== acc.user_id ||
       claims.sstamp !== acc.security_stamp
     ) {
-      return internalJson({ valid: false });
+      return { valid: false };
     }
-    return internalJson({ valid: true, claims });
+    return { valid: true, claims };
+  }
+
+  async verifyToken(body: { token?: string }): Promise<Response> {
+    return internalJson(await this.verifyTokenResult(body?.token));
   }
 }

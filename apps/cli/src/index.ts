@@ -2,8 +2,14 @@ import { CLAVIS_VERSION } from '@clavis/shared/types';
 
 export const CLI_VERSION = CLAVIS_VERSION;
 export { parseArgs } from './args';
-export { runCli } from './commands';
-export { defaultConfigPath, loadCliConfig, normalizeBaseUrl, saveCliConfig } from './config';
+export { runCli, validateLeaseForChildEnv } from './commands';
+export {
+  defaultConfigPath,
+  loadCliConfig,
+  normalizeBaseUrl,
+  saveCliConfig,
+  validateCliToken,
+} from './config';
 export {
   deriveEnvVarName,
   renderVarlockSchema,

@@ -37,12 +37,24 @@ export function getFeatureFlagOverrides(store: AccountStore): FeatureFlagOverrid
   return out;
 }
 
-export function setFeatureFlagOverrides(
+export function setFeatureFlagOverridesResult(
   store: AccountStore,
   body: unknown,
-): Response {
+): {
+  ok: boolean;
+  status?: 400;
+  code?: string;
+  error?: string;
+  overrides?: FeatureFlagOverrides;
+  updatedAt?: string;
+} {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    return internalError(400, 'invalid_flags', 'Feature flag overrides must be a JSON object');
+    return {
+      ok: false,
+      status: 400,
+      code: 'invalid_flags',
+      error: 'Feature flag overrides must be a JSON object',
+    };
   }
   const input = body as {
     overrides?: Record<string, boolean | FeatureFlagOverride | null>;
@@ -50,7 +62,12 @@ export function setFeatureFlagOverrides(
   };
   const overrides = input.overrides;
   if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) {
-    return internalError(400, 'invalid_flags', 'Field "overrides" must be an object');
+    return {
+      ok: false,
+      status: 400,
+      code: 'invalid_flags',
+      error: 'Field "overrides" must be an object',
+    };
   }
 
   const now = nowIso();
@@ -92,5 +109,13 @@ export function setFeatureFlagOverrides(
     }
   });
 
-  return internalJson({ overrides: getFeatureFlagOverrides(store), updatedAt: now });
+  return { ok: true, overrides: getFeatureFlagOverrides(store), updatedAt: now };
+}
+
+export function setFeatureFlagOverrides(store: AccountStore, body: unknown): Response {
+  const res = setFeatureFlagOverridesResult(store, body);
+  if (!res.ok) {
+    return internalError(res.status ?? 400, res.code ?? 'invalid_flags', res.error ?? 'Invalid feature flags');
+  }
+  return internalJson({ overrides: res.overrides, updatedAt: res.updatedAt });
 }
