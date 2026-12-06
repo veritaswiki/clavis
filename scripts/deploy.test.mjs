@@ -1033,3 +1033,13 @@ test('package.json deploy:site script and deploy.yml deploy_site input stay alig
   assert.match(yaml, /pnpm run deploy:site/);
   assert.match(yaml, /site\/wrangler\.jsonc --dry-run/);
 });
+
+test('release-extension workflow and package-cli.mjs enforce CLI tarball + SHA256SUMS packaging', () => {
+  const releaseYaml = readFileSync(join(ROOT, '.github/workflows/release-extension.yml'), 'utf8');
+  assert.match(releaseYaml, /run:\s*pnpm package:cli/);
+  const pkgJson = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkgJson.scripts['package:cli'], 'node scripts/package-cli.mjs');
+  const packSrc = readFileSync(join(ROOT, 'scripts/package-cli.mjs'), 'utf8');
+  assert.match(packSrc, /clavis-cli-v\$\{version\}\.tar\.gz/);
+  assert.match(packSrc, /SHA256SUMS/);
+});
