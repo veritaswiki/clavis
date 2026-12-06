@@ -11,8 +11,7 @@ import {
 import type { Env } from '../env';
 import type { AgentPrincipal } from '../durable/gateway';
 import { getAccountStub, getGatewayStub, getIdentityStub } from './account';
-import type { AuthorizeResponse } from './custody-engine';
-import { DOError, doJson, doPatch, doPost } from './do';
+import { doJson, doPatch, doPost, doRpc } from './do';
 import { broadcastRealtime } from './effects';
 import { createMailDraftSchema } from './gateway-schemas';
 import { futureIso, isUuid } from './ids';
@@ -98,14 +97,16 @@ export async function executeCustodyMail(
       ? `${input.toolName}:${input.action} (${input.identityId}${input.messageId ? `/${input.messageId}` : ''})`
       : `${input.toolName}${input.identityId ? ` (${input.identityId})` : ''}`;
 
-  const authz = await doPost<AuthorizeResponse>(getGatewayStub(env), '/authorize', {
-    principal,
-    connectorFamily: 'mail',
-    service: 'Clavis Mail',
-    toolName: input.toolName,
-    actionSummary: actionLabel,
-    needSecret: false,
-  });
+  const authz = await doRpc('gateway.authorizeAndUnwrap', () =>
+    getGatewayStub(env).authorizeAndUnwrapRpc({
+      principal,
+      connectorFamily: 'mail',
+      service: 'Clavis Mail',
+      toolName: input.toolName,
+      actionSummary: actionLabel,
+      needSecret: false,
+    }),
+  );
   if (!authz.authorized) {
     return {
       status: authz.status ?? 403,
@@ -117,14 +118,12 @@ export async function executeCustodyMail(
 
   // M5: Validate identityId exists in AccountDO before instantiating IdentityDO or inserting mail_drafts
   if (input.identityId) {
-    try {
-      await doJson<IdentityDTO>(
-        getAccountStub(env),
-        `/identities/${encodeURIComponent(input.identityId)}`,
-      );
-    } catch (err) {
-      if (err instanceof DOError && err.status === 404) {
-        const rec = await doPost<{ auditId: string }>(getGatewayStub(env), '/record-execution', {
+    const existingIdentity = await doRpc('account.getIdentity', () =>
+      getAccountStub(env).getIdentityRpc(input.identityId!),
+    );
+    if (!existingIdentity) {
+      const rec = await doRpc('gateway.recordExecution', () =>
+        getGatewayStub(env).recordExecutionRpc({
           outcome: 'refused',
           refusalReason: `Mail identity ${input.identityId} not found`,
           principal,
@@ -138,10 +137,9 @@ export async function executeCustodyMail(
           httpStatus: 404,
           costEstimateUsd: 0,
           latencyMs: Date.now() - startedAt,
-        });
-        return { status: 404, error: 'Mail identity not found', auditId: rec.auditId };
-      }
-      throw err;
+        }),
+      );
+      return { status: 404, error: 'Mail identity not found', auditId: rec.auditId };
     }
   }
 
@@ -210,10 +208,8 @@ export async function executeCustodyMail(
     }
   }
 
-  const rec = await doPost<{ auditId: string; stoppedForToday: boolean }>(
-    getGatewayStub(env),
-    '/record-execution',
-    {
+  const rec = await doRpc('gateway.recordExecution', () =>
+    getGatewayStub(env).recordExecutionRpc({
       outcome: 'worked',
       principal,
       credentialId: null,
@@ -226,7 +222,7 @@ export async function executeCustodyMail(
       httpStatus: 200,
       costEstimateUsd: 0,
       latencyMs: Date.now() - startedAt,
-    },
+    }),
   );
   return {
     status: 200,
@@ -264,17 +260,19 @@ export async function executeCustodyJitLease(
     body: String(input.ttlSeconds),
     actionSummary,
   });
-  const authz = await doPost<AuthorizeResponse>(getGatewayStub(env), '/authorize', {
-    principal,
-    credentialId: input.credentialId,
-    service: input.service,
-    connectorFamily: 'api',
-    toolName: 'jit.lease',
-    actionSummary,
-    scopeDigest,
-    approvalId: input.approvalId ?? null,
-    needSecret: true,
-  });
+  const authz = await doRpc('gateway.authorizeAndUnwrap', () =>
+    getGatewayStub(env).authorizeAndUnwrapRpc({
+      principal,
+      credentialId: input.credentialId,
+      service: input.service,
+      connectorFamily: 'api',
+      toolName: 'jit.lease',
+      actionSummary,
+      scopeDigest,
+      approvalId: input.approvalId ?? null,
+      needSecret: true,
+    }),
+  );
   if (!authz.authorized) {
     if (authz.outcome === 'pending_approval' && authz.approval && !authz.deduplicated) {
       await broadcastRealtime(env, {
@@ -299,20 +297,22 @@ export async function executeCustodyJitLease(
     cred.authInjection.envVarName ||
     `${cred.service.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_API_KEY`;
 
-  const rec = await doPost<{ auditId: string }>(getGatewayStub(env), '/record-execution', {
-    outcome: 'worked',
-    principal,
-    credentialId: cred.id,
-    quotaCredKey: authz.quotaCredKey ?? cred.id,
-    service: cred.service,
-    toolName: 'jit.lease',
-    actionSummary: `Issued ${clampedTtl}s JIT lease (${envVarName})`,
-    targetHost: null,
-    httpMethod: 'LEASE',
-    httpStatus: 200,
-    costEstimateUsd: 0,
-    latencyMs: Date.now() - startedAt,
-  });
+  const rec = await doRpc('gateway.recordExecution', () =>
+    getGatewayStub(env).recordExecutionRpc({
+      outcome: 'worked',
+      principal,
+      credentialId: cred.id,
+      quotaCredKey: authz.quotaCredKey ?? cred.id,
+      service: cred.service,
+      toolName: 'jit.lease',
+      actionSummary: `Issued ${clampedTtl}s JIT lease (${envVarName})`,
+      targetHost: null,
+      httpMethod: 'LEASE',
+      httpStatus: 200,
+      costEstimateUsd: 0,
+      latencyMs: Date.now() - startedAt,
+    }),
+  );
 
   return {
     status: 200,

@@ -12,7 +12,7 @@ import {
 } from '@clavis/shared';
 import type { Env } from '../env';
 import { getAccountStub, getIdentityStub } from '../lib/account';
-import { doJson, doPost } from '../lib/do';
+import { DOError, doJson, doRpc } from '../lib/do';
 import { extractEmailDomain, resolveEffectiveMailDomain } from '../lib/domain';
 import { broadcastRealtime, recordAudit } from '../lib/effects';
 import { nowIso, sha256Hex, sha256HexBytes } from '../lib/ids';
@@ -59,14 +59,12 @@ async function processInbound(message: ForwardableEmailMessage, env: Env): Promi
   const domain = recipient.slice(at + 1);
 
   const account = getAccountStub(env);
-  const state = await doJson<{ domain: string | null }>(account, '/state');
+  const state = await doRpc('account.getAccountState', () => account.getAccountStateRpc());
   const configuredDomain = resolveEffectiveMailDomain(env, state.domain);
   if (!configuredDomain || configuredDomain !== domain) return;
 
-  const resolved = await doPost<{ identity: { id: string; alias: string; site: string; status: string } | null }>(
-    account,
-    '/identities/resolve',
-    { localPart, domain },
+  const resolved = await doRpc('account.resolveAlias', () =>
+    account.resolveAliasRpc(localPart, domain),
   );
   const identity = resolved.identity;
   if (!identity || identity.status !== 'active') return;
@@ -166,11 +164,14 @@ async function processInbound(message: ForwardableEmailMessage, env: Env): Promi
   };
 
   const identityStub = getIdentityStub(env, identity.id);
-  const inserted = await doPost<{
-    duplicate: boolean;
-    message: MailSummaryDTO;
-    identity: { messageCount: number; lastReceivedAt: string | null };
-  }>(identityStub, '/mail', { message: record });
+  const inserted = await doRpc('identity.insertMail', () => identityStub.insertMailRpc(record));
+  if (!inserted.ok || !inserted.message) {
+    throw new DOError(
+      inserted.status ?? 400,
+      inserted.code ?? 'invalid_mail',
+      inserted.error ?? 'Mail record is incomplete',
+    );
+  }
   if (inserted.duplicate) {
     // Clean up freshly written R2 objects so duplicate deliveries never orphan storage.
     if (bucket) {
@@ -180,7 +181,9 @@ async function processInbound(message: ForwardableEmailMessage, env: Env): Promi
     return;
   }
 
-  await doPost(account, `/identities/${encodeURIComponent(identity.id)}/mail-stats`, { receivedAt });
+  await doRpc('account.recordMailStats', () =>
+    account.recordMailStatsRpc(identity.id, receivedAt),
+  );
   await recordAudit(env, {
     event: 'mail.received',
     actor: 'system',

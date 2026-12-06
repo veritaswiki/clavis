@@ -16,7 +16,7 @@ import {
   preconditionQuery,
   verifyBitwardenToken,
 } from '../lib/bitwarden-http';
-import { DOError, doDelete, doJson, doPost, doPut, doUpgrade } from '../lib/do';
+import { DOError, doDelete, doJson, doPost, doPut, doRpc, doUpgrade } from '../lib/do';
 import { syncIdentityVaultCount } from '../lib/effects';
 import { ApiError, extractBearerToken, safeJsonObject } from '../lib/http';
 import { isUuid } from '../lib/ids';
@@ -88,10 +88,8 @@ for (const pattern of [
 }
 
 bitwardenApiRoutes.get('/accounts/revision-date', async (c) => {
-  const info = await doJson<{ revision: number; revisionDateMs: number }>(
-    getVaultStub(c.env),
-    '/revision',
-  );
+  const info = await doRpc('vault.getRevision', () => getVaultStub(c.env).getRevisionRpc());
+  if (!info) throw new DOError(404, 'vault_not_configured', 'Vault not configured');
   return c.json(info.revisionDateMs);
 });
 
@@ -101,10 +99,8 @@ bitwardenApiRoutes.get('/accounts/profile', async (c) => {
 });
 
 bitwardenApiRoutes.get('/sync', async (c) => {
-  const info = await doJson<{ revision: number; revisionDateMs: number }>(
-    getVaultStub(c.env),
-    '/revision',
-  );
+  const info = await doRpc('vault.getRevision', () => getVaultStub(c.env).getRevisionRpc());
+  if (!info) throw new DOError(404, 'vault_not_configured', 'Vault not configured');
   const etag = `W/"bw-sync-${info.revision}"`;
   if (c.req.header('if-none-match') === etag) {
     return c.body(null, 304, { ETag: etag, 'Cache-Control': 'private, no-cache' });

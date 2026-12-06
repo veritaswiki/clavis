@@ -13,7 +13,7 @@ import {
 } from '@clavis/shared';
 import type { AppEnv, Env } from '../env';
 import { getAccountStub, requestIp } from '../lib/account';
-import { doDelete, doJson, doPost, doPut } from '../lib/do';
+import { doDelete, doJson, doPost, doPut, doRpc } from '../lib/do';
 import { resolveEffectiveMailDomain } from '../lib/domain';
 import { provisionIdentity } from '../lib/effects';
 import { ApiError, extractBearerToken, safeJsonObject } from '../lib/http';
@@ -290,7 +290,9 @@ async function createOrReuseCompatIdentity(
     ip: string;
   },
 ): Promise<IdentityDTO> {
-  const state = await doJson<{ domain: string | null }>(getAccountStub(env), '/state');
+  const state = await doRpc('account.getAccountState', () =>
+    getAccountStub(env).getAccountStateRpc(),
+  );
   const domain = resolveEffectiveMailDomain(env, state.domain);
   if (!domain) {
     throw new ApiError(400, 'domain_not_configured', 'Configure your Clavis email domain before creating aliases');

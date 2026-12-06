@@ -8,9 +8,17 @@ import { ApprovalService } from './gateway/approvals';
 import { CustodyAuthorizer } from './gateway/authorizer';
 import { GatewayCredentialStore } from './gateway/credentials';
 import { MailDraftStore } from './gateway/drafts';
+import type { AuthorizeInput } from './gateway/policy-eval';
 import { QuotasAuditStore } from './gateway/quotas-audit';
 import { SecretBox } from './gateway/secret-box';
 import { SecretShareStore } from './gateway/shares';
+import type {
+  AgentAuthRpcResult,
+  AuthorizeRpcResult,
+  GatewayDORpc,
+  RecordExecutionRpcInput,
+  RecordExecutionRpcResult,
+} from './rpc-contracts';
 
 export type { AgentPrincipal } from './gateway/types';
 
@@ -24,7 +32,7 @@ export type { AgentPrincipal } from './gateway/types';
  * immutable custody audit + cost ledger, E2E human shares, and Scoped Capability
  * Tokens for external/team agents.
  */
-export class GatewayDO extends DurableObject<Env> {
+export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
   private readonly sql: DoSql;
   private readonly secrets: SecretBox;
   private readonly quotas: QuotasAuditStore;
@@ -49,6 +57,19 @@ export class GatewayDO extends DurableObject<Env> {
     this.approvals = new ApprovalService(this.sql, env, ctx.storage);
     this.shares = new SecretShareStore(this.sql);
     this.drafts = new MailDraftStore(this.sql);
+  }
+
+  // Strongly-typed hot-path DO RPC methods (share core logic with fetch()).
+  async authenticateTokenRpc(token: string): Promise<AgentAuthRpcResult> {
+    return this.access.authenticateTokenResult(token);
+  }
+
+  async authorizeAndUnwrapRpc(input: AuthorizeInput): Promise<AuthorizeRpcResult> {
+    return this.authorizer.authorizeAndUnwrapResult(input);
+  }
+
+  async recordExecutionRpc(input: RecordExecutionRpcInput): Promise<RecordExecutionRpcResult> {
+    return this.quotas.recordExecutionResult(input);
   }
 
   private initSchema(): void {

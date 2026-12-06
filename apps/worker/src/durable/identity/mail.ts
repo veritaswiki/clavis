@@ -11,6 +11,7 @@ import {
 } from '@clavis/shared';
 import type { InboundMailRecord } from '../../email/types';
 import { internalError, internalJson } from '../../lib/do';
+import type { InsertMailRpcResult } from '../rpc-contracts';
 import { nowIso } from '../../lib/ids';
 import { mailR2Keys } from '../../lib/r2-keys';
 import type { IdentityStore } from './vault';
@@ -158,26 +159,57 @@ function decodeCursor(value: string | null): { receivedAt: string; id: string } 
   }
 }
 
-export function insertMail(store: IdentityStore, body: { message?: InboundMailRecord }): Response {
+export function insertMailResult(
+  store: IdentityStore,
+  rawMessage: unknown,
+): InsertMailRpcResult {
   const identity = store.identityRow();
-  const message = body.message;
-  if (!identity) return internalError(404, 'identity_not_found', 'Identity is not initialized');
-  if (!message || message.identityId !== identity.id) {
-    return internalError(400, 'invalid_mail', 'Mail record is incomplete');
+  if (!identity) {
+    return {
+      ok: false,
+      status: 404,
+      code: 'identity_not_found',
+      error: 'Identity is not initialized',
+    };
+  }
+  const message = rawMessage as InboundMailRecord | null | undefined;
+  if (
+    !message ||
+    typeof message !== 'object' ||
+    typeof message.id !== 'string' ||
+    !message.id ||
+    typeof message.messageIdHash !== 'string' ||
+    !message.messageIdHash ||
+    !message.auth ||
+    typeof message.auth !== 'object' ||
+    message.identityId !== identity.id
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'invalid_mail',
+      error: 'Mail record is incomplete',
+    };
   }
   if (identity.status !== 'active') {
-    return internalError(409, 'alias_inactive', 'Alias is not active');
+    return {
+      ok: false,
+      status: 409,
+      code: 'alias_inactive',
+      error: 'Alias is not active',
+    };
   }
   const duplicate = store.db.all<MessageRow>(
     'SELECT * FROM messages WHERE message_id_hash = ?',
     message.messageIdHash,
   )[0];
   if (duplicate) {
-    return internalJson({
+    return {
+      ok: true,
       duplicate: true,
       message: toSummary(duplicate),
       identity: store.toIdentity(identity),
-    });
+    };
   }
 
   const now = nowIso();
@@ -230,13 +262,30 @@ export function insertMail(store: IdentityStore, body: { message?: InboundMailRe
   });
 
   const row = store.db.all<MessageRow>('SELECT * FROM messages WHERE id = ?', message.id)[0];
+  return {
+    ok: true,
+    duplicate: false,
+    message: toSummary(row),
+    identity: store.toIdentity(store.identityRow()),
+  };
+}
+
+export function insertMail(store: IdentityStore, body: { message?: InboundMailRecord }): Response {
+  const result = insertMailResult(store, body?.message);
+  if (!result.ok) {
+    return internalError(
+      result.status ?? 400,
+      result.code ?? 'invalid_mail',
+      result.error ?? 'Mail record is incomplete',
+    );
+  }
   return internalJson(
     {
-      duplicate: false,
-      message: toSummary(row),
-      identity: store.toIdentity(store.identityRow()),
+      duplicate: Boolean(result.duplicate),
+      message: result.message,
+      identity: result.identity,
     },
-    201,
+    result.duplicate ? 200 : 201,
   );
 }
 

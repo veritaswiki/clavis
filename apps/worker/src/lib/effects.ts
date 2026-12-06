@@ -7,7 +7,7 @@ import {
 } from '@clavis/shared';
 import type { Env } from '../env';
 import { getAccountStub, getIdentityStub, getRealtimeStub } from './account';
-import { createDoLockGuard, DOError, doDelete, doPost, withDoLock } from './do';
+import { createDoLockGuard, DOError, doDelete, doPost, doRpc, withDoLock } from './do';
 import { ApiError } from './http';
 
 /**
@@ -30,12 +30,14 @@ export async function recordAudit(
     const sanitizedDetail = redactObject(
       input.traceId ? { ...input.detail, traceId: input.traceId } : input.detail,
     );
-    await doPost(getAccountStub(env), '/audit', {
-      event: input.event,
-      actor: input.actor ?? 'owner',
-      detail: sanitizedDetail,
-      ...(input.ip !== undefined ? { ip: input.ip } : {}),
-    });
+    await doRpc('account.recordAudit', () =>
+      getAccountStub(env).recordAuditRpc({
+        event: input.event,
+        actor: input.actor ?? 'owner',
+        detail: sanitizedDetail,
+        ...(input.ip !== undefined ? { ip: input.ip } : {}),
+      }),
+    );
   } catch {
     // Audit logging never breaks primary protocol operations.
   }
@@ -43,7 +45,7 @@ export async function recordAudit(
 
 export async function broadcastRealtime(env: Env, event: RealtimeEvent): Promise<void> {
   try {
-    await doPost(getRealtimeStub(env), '/broadcast', { event });
+    await doRpc('realtime.broadcast', () => getRealtimeStub(env).broadcastRpc(event));
   } catch {
     // Realtime broadcast is best-effort; callers may not have live sockets.
   }

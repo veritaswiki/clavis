@@ -5,6 +5,13 @@ import type {
   WorkloadKind,
 } from '@clavis/shared';
 import type { makeDefaultClavisLayer } from '@clavis/shared/effect';
+import type {
+  AccountDORpc,
+  GatewayDORpc,
+  IdentityDORpc,
+  RealtimeDORpc,
+  VaultDORpc,
+} from './durable/rpc-contracts';
 
 /** Optional Cloudflare Secrets Store binding (`secrets_store_secrets` in wrangler.jsonc). */
 export interface SecretsStoreSecret {
@@ -12,11 +19,11 @@ export interface SecretsStoreSecret {
 }
 
 export interface Env {
-  ACCOUNT: DurableObjectNamespace;
-  IDENTITY: DurableObjectNamespace;
-  REALTIME: DurableObjectNamespace;
-  VAULT: DurableObjectNamespace;
-  GATEWAY: DurableObjectNamespace;
+  ACCOUNT: DurableObjectNamespace<AccountDORpc>;
+  IDENTITY: DurableObjectNamespace<IdentityDORpc>;
+  REALTIME: DurableObjectNamespace<RealtimeDORpc>;
+  VAULT: DurableObjectNamespace<VaultDORpc>;
+  GATEWAY: DurableObjectNamespace<GatewayDORpc>;
   /** Optional R2 bucket for raw .eml archival, HTML mail bodies, and encrypted Bitwarden attachments. */
   MAIL_BUCKET?: R2Bucket;
   SEND_EMAIL?: SendEmail;

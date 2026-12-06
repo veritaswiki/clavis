@@ -25,14 +25,20 @@ import type {
 export class BwStoreService {
   constructor(private readonly db: VaultDb) {}
 
-  revisionInfo(): Response {
+  getRevisionResult(): { revision: number; revisionDateMs: number; updatedAt: string } | null {
     const acc = this.db.account();
-    if (!acc) return internalError(404, 'vault_not_configured', 'Vault not configured');
-    return internalJson({
+    if (!acc) return null;
+    return {
       revision: acc.revision,
       revisionDateMs: Date.parse(acc.updated_at),
       updatedAt: acc.updated_at,
-    });
+    };
+  }
+
+  revisionInfo(): Response {
+    const info = this.getRevisionResult();
+    if (!info) return internalError(404, 'vault_not_configured', 'Vault not configured');
+    return internalJson(info);
   }
 
   sync(url: URL): Response {

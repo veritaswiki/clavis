@@ -7,7 +7,7 @@ import {
   parseAttachmentsFromRawEmail,
 } from '../email/attachments';
 import { getIdentityStub, requestIp, requireIdentity } from '../lib/account';
-import { doJson, doPost } from '../lib/do';
+import { doJson, doPost, doRpc } from '../lib/do';
 import { ApiError, safeJsonObject } from '../lib/http';
 import { isUuid } from '../lib/ids';
 import { deleteIdentityMail, setIdentityMailArchived } from '../lib/mail-ops';
@@ -38,9 +38,8 @@ mail.get('/', async (c) => {
 mail.get('/latest-otp', async (c) => {
   const identityId = requireIdentityId(c);
   await requireIdentity(c, identityId);
-  const message = await doJson<MailSummaryDTO | null>(
-    getIdentityStub(c.env, identityId),
-    '/mail/latest-otp',
+  const message = await doRpc('identity.latestOtp', () =>
+    getIdentityStub(c.env, identityId).latestOtpRpc(),
   );
   return c.json({ message });
 });

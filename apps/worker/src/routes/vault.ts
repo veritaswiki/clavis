@@ -14,7 +14,7 @@ import {
   requestIp,
   requireIdentity,
 } from '../lib/account';
-import { DOError, doDelete, doJson, doPost, doPut } from '../lib/do';
+import { DOError, doDelete, doJson, doPost, doPut, doRpc } from '../lib/do';
 import { broadcastRealtime, recordAudit, syncIdentityVaultCount } from '../lib/effects';
 import { ApiError } from '../lib/http';
 import { isUuid } from '../lib/ids';
@@ -307,9 +307,8 @@ async function ensureNativeVaultKey(env: Env): Promise<VaultKeyDTO> {
   try {
     const key = await doJson<VaultKeyDTO>(getVaultStub(env), '/native/key');
     if (key.accountId) return key;
-    const accountState = await doJson<{ ownerId?: string | null }>(
-      getAccountStub(env),
-      '/state',
+    const accountState = await doRpc('account.getAccountState', () =>
+      getAccountStub(env).getAccountStateRpc(),
     ).catch(() => ({ ownerId: null }));
     if (accountState.ownerId) {
       await doPost(getVaultStub(env), '/native/key', {

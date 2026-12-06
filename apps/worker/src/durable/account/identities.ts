@@ -15,10 +15,16 @@ export function listIdentities(store: AccountStore): IdentityDTO[] {
   return store.db.all<IdentityRow>('SELECT * FROM identities ORDER BY created_at DESC').map(toIdentity);
 }
 
-export function getIdentity(store: AccountStore, id: string): Response {
+export function findIdentity(store: AccountStore, id: unknown): IdentityDTO | null {
+  if (typeof id !== 'string' || !id.trim()) return null;
   const row = store.db.all<IdentityRow>('SELECT * FROM identities WHERE id = ?', id)[0];
-  if (!row) return internalError(404, 'identity_not_found', 'Identity not found');
-  return internalJson(toIdentity(row));
+  return row ? toIdentity(row) : null;
+}
+
+export function getIdentity(store: AccountStore, id: string): Response {
+  const identity = findIdentity(store, id);
+  if (!identity) return internalError(404, 'identity_not_found', 'Identity not found');
+  return internalJson(identity);
 }
 
 interface IdentityAuditInput {
@@ -132,19 +138,27 @@ export function deleteIdentity(store: AccountStore, id: string): Response {
   return internalJson({ ok: true });
 }
 
-export function resolveAlias(
+export function resolveAliasResult(
   store: AccountStore,
-  body: { localPart?: string; domain?: string },
-): Response {
-  const localPart = typeof body.localPart === 'string' ? body.localPart.trim().toLowerCase() : '';
-  const domain = typeof body.domain === 'string' ? body.domain.trim().toLowerCase() : '';
-  if (!localPart || !domain) return internalJson({ identity: null });
+  rawLocalPart: unknown,
+  rawDomain: unknown,
+): { identity: IdentityDTO | null } {
+  const localPart = typeof rawLocalPart === 'string' ? rawLocalPart.trim().toLowerCase() : '';
+  const domain = typeof rawDomain === 'string' ? rawDomain.trim().toLowerCase() : '';
+  if (!localPart || !domain) return { identity: null };
   const row = store.db.all<IdentityRow>(
     'SELECT * FROM identities WHERE alias_local_part = ? AND alias = ?',
     localPart,
     `${localPart}@${domain}`,
   )[0];
-  return internalJson({ identity: row ? toIdentity(row) : null });
+  return { identity: row ? toIdentity(row) : null };
+}
+
+export function resolveAlias(
+  store: AccountStore,
+  body: { localPart?: string; domain?: string },
+): Response {
+  return internalJson(resolveAliasResult(store, body?.localPart, body?.domain));
 }
 
 export function lookupIdentity(store: AccountStore, url: URL): Response {
@@ -166,12 +180,15 @@ export function lookupIdentity(store: AccountStore, url: URL): Response {
   return internalJson({ match: 'none', identity: null });
 }
 
-export function recordMailStats(
+export function recordMailStatsResult(
   store: AccountStore,
-  id: string,
-  body: { receivedAt?: string },
-): Response {
-  const receivedAt = typeof body.receivedAt === 'string' ? body.receivedAt : nowIso();
+  rawId: unknown,
+  rawReceivedAt?: unknown,
+): { ok: boolean } {
+  const id = typeof rawId === 'string' ? rawId.trim() : '';
+  if (!id) return { ok: false };
+  const receivedAt =
+    typeof rawReceivedAt === 'string' && rawReceivedAt.trim() ? rawReceivedAt : nowIso();
   store.db.exec(
     `UPDATE identities
      SET message_count = message_count + 1,
@@ -184,7 +201,15 @@ export function recordMailStats(
     receivedAt,
     id,
   );
-  return internalJson({ ok: true });
+  return { ok: true };
+}
+
+export function recordMailStats(
+  store: AccountStore,
+  id: string,
+  body: { receivedAt?: string },
+): Response {
+  return internalJson(recordMailStatsResult(store, id, body?.receivedAt));
 }
 
 export function syncMailStats(

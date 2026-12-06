@@ -6,6 +6,7 @@ import {
 import { internalError, internalJson } from '../../lib/do';
 import type { DoSql } from '../../lib/do-sql';
 import { futureIso, nowIso, randomToken } from '../../lib/ids';
+import type { AuthorizeRpcResult } from '../rpc-contracts';
 import { expireStaleApprovals } from './approvals';
 import {
   canConsumeApprovalRow,
@@ -117,7 +118,28 @@ export class CustodyAuthorizer {
   }
 
   async authorizeAndUnwrap(body: unknown): Promise<Response> {
-    const input = body as AuthorizeInput;
+    return internalJson(await this.authorizeAndUnwrapResult(body));
+  }
+
+  async authorizeAndUnwrapResult(body: unknown): Promise<AuthorizeRpcResult> {
+    const input = body as AuthorizeInput | null | undefined;
+    if (
+      !input ||
+      typeof input !== 'object' ||
+      !input.principal ||
+      typeof input.principal !== 'object' ||
+      typeof input.principal.id !== 'string' ||
+      !input.principal.id ||
+      typeof input.toolName !== 'string' ||
+      !input.toolName.trim()
+    ) {
+      return {
+        authorized: false,
+        outcome: 'refused',
+        status: 400,
+        refusalReason: 'Invalid authorization request',
+      };
+    }
     const { principal, toolName } = input;
     const now = nowIso();
     const today = todayUtc();
@@ -138,7 +160,7 @@ export class CustodyAuthorizer {
         httpMethod?: string | null;
         stoppedForToday?: boolean;
       } = {},
-    ): Promise<Response> => {
+    ): Promise<AuthorizeRpcResult> => {
       const auditId = await this.quotas.insertAudit({
         outcome: 'refused',
         refusalReason: reason,
@@ -154,17 +176,17 @@ export class CustodyAuthorizer {
         costEstimateUsd: 0,
         latencyMs: 0,
       });
-      return internalJson({
+      return {
         authorized: false,
         outcome: 'refused',
         status,
         ...(opts.stoppedForToday ? { stoppedForToday: true } : {}),
         auditId,
         refusalReason: reason,
-      });
+      };
     };
 
-    const refusePolicy = (failure: PolicyRefusal): Promise<Response> =>
+    const refusePolicy = (failure: PolicyRefusal): Promise<AuthorizeRpcResult> =>
       refuse(failure.reason, failure.status ?? 403, {
         credentialId: failure.credentialId,
         httpMethod: failure.httpMethod,
@@ -310,7 +332,7 @@ export class CustodyAuthorizer {
       secretValue = await this.secrets.decryptSecret(cred);
     }
 
-    return internalJson({
+    return {
       authorized: true,
       credential: cred ? toCredentialDto(cred) : null,
       secretValue,
@@ -320,7 +342,7 @@ export class CustodyAuthorizer {
       stoppedForToday: reservation.hitLimitNow,
       targetUrl: validatedTargetUrl,
       targetHost: validatedTargetHost,
-    });
+    };
   }
 
   private resolveCredential(input: AuthorizeInput): CredentialRow | null {
@@ -353,8 +375,8 @@ export class CustodyAuthorizer {
     validatedTargetHost: string | null;
     reason: string;
     now: string;
-    refuse: (reason: string, status?: number) => Promise<Response>;
-  }): Promise<Response> {
+    refuse: (reason: string, status?: number) => Promise<AuthorizeRpcResult>;
+  }): Promise<AuthorizeRpcResult> {
     const { input, cred, serviceName, quotaCredKey, scopeDigest, validatedTargetHost, reason, now } =
       params;
     const { principal, toolName } = input;
@@ -403,7 +425,7 @@ export class CustodyAuthorizer {
       });
 
     if (existingPending) {
-      return internalJson({
+      return {
         authorized: false,
         outcome: 'pending_approval',
         status: 202,
@@ -411,7 +433,7 @@ export class CustodyAuthorizer {
         approval: toApprovalDto(existingPending),
         refusalReason: reason,
         deduplicated: true,
-      });
+      };
     }
 
     const pendingCount =
@@ -448,14 +470,14 @@ export class CustodyAuthorizer {
     const approval = toApprovalDto(
       this.sql.one<ApprovalRow>('SELECT * FROM approval_requests WHERE id = ?', approvalId)!,
     );
-    return internalJson({
+    return {
       authorized: false,
       outcome: 'pending_approval',
       status: 202,
       auditId: await insertPendingAudit(),
       approval,
       refusalReason: reason,
-    });
+    };
   }
 
   private hasActiveTrustWindow(agentId: string, credentialKey: string, isRead: boolean): boolean {

@@ -290,10 +290,10 @@ describe('Phase B Worker performance & security hardening', () => {
     const vaultPaths: string[] = [];
     const identityPaths: string[] = [];
 
-    const wrapNamespace = (
-      ns: DurableObjectNamespace,
+    const wrapNamespace = <T extends Rpc.DurableObjectBranded | undefined>(
+      ns: DurableObjectNamespace<T>,
       log: string[],
-    ): DurableObjectNamespace =>
+    ): DurableObjectNamespace<T> =>
       new Proxy(ns, {
         get(target, prop, receiver) {
           if (prop === 'get') {
@@ -315,7 +315,10 @@ describe('Phase B Worker performance & security hardening', () => {
                     };
                   }
                   const val = Reflect.get(stubTarget, stubProp, stubTarget);
-                  return typeof val === 'function' ? val.bind(stubTarget) : val;
+                  if (typeof val === 'function') {
+                    return (...args: unknown[]) => Reflect.apply(val, stubTarget, args);
+                  }
+                  return val;
                 },
               });
             };

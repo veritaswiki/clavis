@@ -6,9 +6,10 @@ import {
   type OutboundMailProviderName,
   type ServiceCredentialDTO,
 } from '@clavis/shared';
+import type { GatewayDORpc } from '../durable/rpc-contracts';
 import type { Env } from '../env';
 import { getAccountStub, getGatewayStub } from './account';
-import { doJson, doPost } from './do';
+import { DOError, doJson, doPost, doRpc } from './do';
 import { extractEmailDomain, sanitizeHeaderValue } from './domain';
 import { fetchWithTimeout } from './fetch';
 import { applyAuthInjection } from './request-signing';
@@ -187,7 +188,7 @@ export function buildDraftEml(fromAlias: string, draft: MailDraftDTO): string {
 
 async function sendViaByoProvider(
   env: Env,
-  gateway: DurableObjectStub,
+  gateway: DurableObjectStub<GatewayDORpc>,
   draft: MailDraftDTO,
   identity: IdentityDTO,
   chosenCred: ServiceCredentialDTO,
@@ -269,21 +270,23 @@ async function sendViaByoProvider(
     sendError = scrubSecretFromText(rawMsg, unwrapped.secretValue).scrubbed;
   }
 
-  await doPost(gateway, '/record-execution', {
-    outcome: sendOk ? 'worked' : 'refused',
-    refusalReason: sendError,
-    principal: { id: 'owner-console', name: 'Owner Console' },
-    credentialId: chosenCred.id,
-    quotaCredKey: chosenCred.id,
-    service: chosenCred.service,
-    toolName: 'mail.send',
-    actionSummary: `Send draft "${draft.subject.slice(0, 60)}" via ${provider.name}`,
-    targetHost: unwrapped.targetHost ?? url.hostname,
-    httpMethod: 'POST',
-    httpStatus,
-    costEstimateUsd: 0,
-    latencyMs: Date.now() - startedAt,
-  });
+  await doRpc('gateway.recordExecution', () =>
+    gateway.recordExecutionRpc({
+      outcome: sendOk ? 'worked' : 'refused',
+      refusalReason: sendError,
+      principal: { id: 'owner-console', name: 'Owner Console' },
+      credentialId: chosenCred.id,
+      quotaCredKey: chosenCred.id,
+      service: chosenCred.service,
+      toolName: 'mail.send',
+      actionSummary: `Send draft "${draft.subject.slice(0, 60)}" via ${provider.name}`,
+      targetHost: unwrapped.targetHost ?? url.hostname,
+      httpMethod: 'POST',
+      httpStatus,
+      costEstimateUsd: 0,
+      latencyMs: Date.now() - startedAt,
+    }),
+  );
 
   const updated = await doPost<MailDraftDTO>(
     gateway,
@@ -338,10 +341,12 @@ export async function sendMailDraft(
     return { ok: true, status: 200, draft: updated, provider: 'manual' };
   }
 
-  const identity = await doJson<IdentityDTO>(
-    getAccountStub(env),
-    `/identities/${encodeURIComponent(draft.identityId)}`,
+  const identity = await doRpc('account.getIdentity', () =>
+    getAccountStub(env).getIdentityRpc(draft.identityId),
   );
+  if (!identity) {
+    throw new DOError(404, 'identity_not_found', 'Identity not found');
+  }
 
   const creds = await doJson<{ items: ServiceCredentialDTO[] }>(gateway, '/credentials');
 
@@ -379,21 +384,23 @@ export async function sendMailDraft(
       const messageId =
         sendResult && typeof sendResult.messageId === 'string' ? sendResult.messageId : undefined;
 
-      await doPost(gateway, '/record-execution', {
-        outcome: 'worked',
-        refusalReason: null,
-        principal: { id: 'owner-console', name: 'Owner Console' },
-        credentialId: null,
-        quotaCredKey: 'cloudflare-send-email',
-        service: CLOUDFLARE_NATIVE_PROVIDER,
-        toolName: 'mail.send',
-        actionSummary: `Send draft "${draft.subject.slice(0, 60)}" via ${CLOUDFLARE_NATIVE_PROVIDER}`,
-        targetHost: 'cloudflare:send_email',
-        httpMethod: 'SEND',
-        httpStatus: 200,
-        costEstimateUsd: 0,
-        latencyMs: Date.now() - startedAt,
-      }).catch(() => undefined);
+      await doRpc('gateway.recordExecution', () =>
+        gateway.recordExecutionRpc({
+          outcome: 'worked',
+          refusalReason: null,
+          principal: { id: 'owner-console', name: 'Owner Console' },
+          credentialId: null,
+          quotaCredKey: 'cloudflare-send-email',
+          service: CLOUDFLARE_NATIVE_PROVIDER,
+          toolName: 'mail.send',
+          actionSummary: `Send draft "${draft.subject.slice(0, 60)}" via ${CLOUDFLARE_NATIVE_PROVIDER}`,
+          targetHost: 'cloudflare:send_email',
+          httpMethod: 'SEND',
+          httpStatus: 200,
+          costEstimateUsd: 0,
+          latencyMs: Date.now() - startedAt,
+        }),
+      ).catch(() => undefined);
 
       const updated = await doPost<MailDraftDTO>(
         gateway,
@@ -415,21 +422,23 @@ export async function sendMailDraft(
     } catch (err) {
       const classified = classifyCloudflareSendError(err, extractEmailDomain(identity.alias));
 
-      await doPost(gateway, '/record-execution', {
-        outcome: 'refused',
-        refusalReason: `${classified.code}: ${classified.message}`.slice(0, 300),
-        principal: { id: 'owner-console', name: 'Owner Console' },
-        credentialId: null,
-        quotaCredKey: 'cloudflare-send-email',
-        service: CLOUDFLARE_NATIVE_PROVIDER,
-        toolName: 'mail.send',
-        actionSummary: `Send draft "${draft.subject.slice(0, 60)}" via ${CLOUDFLARE_NATIVE_PROVIDER}`,
-        targetHost: 'cloudflare:send_email',
-        httpMethod: 'SEND',
-        httpStatus: classified.status,
-        costEstimateUsd: 0,
-        latencyMs: Date.now() - startedAt,
-      }).catch(() => undefined);
+      await doRpc('gateway.recordExecution', () =>
+        gateway.recordExecutionRpc({
+          outcome: 'refused',
+          refusalReason: `${classified.code}: ${classified.message}`.slice(0, 300),
+          principal: { id: 'owner-console', name: 'Owner Console' },
+          credentialId: null,
+          quotaCredKey: 'cloudflare-send-email',
+          service: CLOUDFLARE_NATIVE_PROVIDER,
+          toolName: 'mail.send',
+          actionSummary: `Send draft "${draft.subject.slice(0, 60)}" via ${CLOUDFLARE_NATIVE_PROVIDER}`,
+          targetHost: 'cloudflare:send_email',
+          httpMethod: 'SEND',
+          httpStatus: classified.status,
+          costEstimateUsd: 0,
+          latencyMs: Date.now() - startedAt,
+        }),
+      ).catch(() => undefined);
 
       if (classified.fallbackEligible && fallbackCred) {
         return sendViaByoProvider(env, gateway, draft, identity, fallbackCred, {

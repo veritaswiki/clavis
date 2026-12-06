@@ -7,8 +7,7 @@ import {
 import type { AgentPrincipal } from '../durable/gateway';
 import type { Env } from '../env';
 import { getGatewayStub } from './account';
-import type { AuthorizeResponse } from './custody-engine';
-import { doPost } from './do';
+import { doPost, doRpc } from './do';
 import { fetchWithTimeout } from './fetch';
 import { futureIso } from './ids';
 import { collectDerivedSecretsToScrub, prepareOutboundRequestAuth } from './request-signing';
@@ -69,19 +68,21 @@ export async function executeCustodyProbe(
   const startedAt = Date.now();
   const allowLocalhostHttp = isNonProdEnv(env);
   // M3: Pass targetUrl into /authorize so SSRF/whitelist validation runs (and audits refusals) before unwrapping
-  const authz = await doPost<AuthorizeResponse>(getGatewayStub(env), '/authorize', {
-    principal,
-    credentialId: input.credentialId,
-    service: input.service,
-    connectorFamily: 'api',
-    toolName: 'credential.probe',
-    httpMethod: 'GET',
-    targetUrl: input.url ?? null,
-    allowLocalhostHttp,
-    actionSummary: `Plaintext-free probe (${input.service ?? input.credentialId ?? 'service'})`,
-    targetHost: null,
-    needSecret: true,
-  });
+  const authz = await doRpc('gateway.authorizeAndUnwrap', () =>
+    getGatewayStub(env).authorizeAndUnwrapRpc({
+      principal,
+      credentialId: input.credentialId,
+      service: input.service,
+      connectorFamily: 'api',
+      toolName: 'credential.probe',
+      httpMethod: 'GET',
+      targetUrl: input.url ?? null,
+      allowLocalhostHttp,
+      actionSummary: `Plaintext-free probe (${input.service ?? input.credentialId ?? 'service'})`,
+      targetHost: null,
+      needSecret: true,
+    }),
+  );
   if (!authz.authorized) {
     return {
       status: authz.status ?? 403,
@@ -106,20 +107,22 @@ export async function executeCustodyProbe(
   );
   const latencyMs = Date.now() - startedAt;
 
-  const rec = await doPost<{ auditId: string }>(getGatewayStub(env), '/record-execution', {
-    outcome: 'worked',
-    principal,
-    credentialId: cred.id,
-    quotaCredKey: authz.quotaCredKey ?? cred.id,
-    service: cred.service,
-    toolName: 'credential.probe',
-    actionSummary: `Plaintext-free probe ${validatedHost}`,
-    targetHost: validatedHost,
-    httpMethod: 'GET',
-    httpStatus: outcome.httpStatus,
-    costEstimateUsd: 0,
-    latencyMs,
-  });
+  const rec = await doRpc('gateway.recordExecution', () =>
+    getGatewayStub(env).recordExecutionRpc({
+      outcome: 'worked',
+      principal,
+      credentialId: cred.id,
+      quotaCredKey: authz.quotaCredKey ?? cred.id,
+      service: cred.service,
+      toolName: 'credential.probe',
+      actionSummary: `Plaintext-free probe ${validatedHost}`,
+      targetHost: validatedHost,
+      httpMethod: 'GET',
+      httpStatus: outcome.httpStatus,
+      costEstimateUsd: 0,
+      latencyMs,
+    }),
+  );
 
   return {
     status: 200,
@@ -194,20 +197,23 @@ export async function executeOwnerProbe(
     expiresAt: futureIso(60),
     killedAt: null,
   };
-  const rec = await doPost<{ auditId: string }>(getGatewayStub(env), '/record-execution', {
-    outcome: 'worked',
-    principal: ownerPrincipal,
-    credentialId: cred.id,
-    quotaCredKey: cred.id,
-    service: cred.service,
-    toolName: 'credential.probe',
-    actionSummary: `Owner console probe ${prep.targetHost}`,
-    targetHost: prep.targetHost,
-    httpMethod: 'GET',
-    httpStatus: outcome.httpStatus,
-    costEstimateUsd: 0,
-    latencyMs,
-  });
+  const targetHost = prep.targetHost;
+  const rec = await doRpc('gateway.recordExecution', () =>
+    getGatewayStub(env).recordExecutionRpc({
+      outcome: 'worked',
+      principal: ownerPrincipal,
+      credentialId: cred.id,
+      quotaCredKey: cred.id,
+      service: cred.service,
+      toolName: 'credential.probe',
+      actionSummary: `Owner console probe ${targetHost}`,
+      targetHost,
+      httpMethod: 'GET',
+      httpStatus: outcome.httpStatus,
+      costEstimateUsd: 0,
+      latencyMs,
+    }),
+  );
 
   return {
     ok: true,

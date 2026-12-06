@@ -50,8 +50,29 @@ export class DOError extends Error {
   }
 }
 
+/** Any Durable Object stub (typed RPC or legacy untyped) that supports `fetch()`. */
+export type AnyDurableObjectStub = Pick<DurableObjectStub, 'fetch'>;
+
+export async function doRpc<T>(
+  label: string,
+  fn: () => Promise<T>,
+  timeoutMs = DEFAULT_DO_TIMEOUT_MS,
+): Promise<T> {
+  try {
+    return await withBoundedDeadline(fn, timeoutMs, `do.rpc:${label}`);
+  } catch (err) {
+    if (err instanceof DeadlineExceededError) {
+      throw new DOError(504, 'do_timeout', err.message, {
+        rpc: label,
+        timeoutMs: err.timeoutMs,
+      });
+    }
+    throw err;
+  }
+}
+
 export async function doRawFetch(
-  stub: DurableObjectStub,
+  stub: AnyDurableObjectStub,
   path: string,
   init: DoFetchOptions = {},
 ): Promise<Response> {
@@ -74,7 +95,7 @@ export async function doRawFetch(
 }
 
 export async function doUpgrade(
-  stub: DurableObjectStub,
+  stub: AnyDurableObjectStub,
   path: string,
   headers: HeadersInit,
 ): Promise<Response> {
@@ -82,7 +103,7 @@ export async function doUpgrade(
 }
 
 export async function doJson<T>(
-  stub: DurableObjectStub,
+  stub: AnyDurableObjectStub,
   path: string,
   init: DoFetchOptions = {},
 ): Promise<T> {
@@ -115,7 +136,7 @@ export async function doJson<T>(
 }
 
 export async function doPost<T = unknown>(
-  stub: DurableObjectStub,
+  stub: AnyDurableObjectStub,
   path: string,
   body?: unknown,
   init: Omit<RequestInit, 'method' | 'body'> = {},
@@ -128,7 +149,7 @@ export async function doPost<T = unknown>(
 }
 
 export async function doPut<T = unknown>(
-  stub: DurableObjectStub,
+  stub: AnyDurableObjectStub,
   path: string,
   body?: unknown,
   init: Omit<RequestInit, 'method' | 'body'> = {},
@@ -141,7 +162,7 @@ export async function doPut<T = unknown>(
 }
 
 export async function doPatch<T = unknown>(
-  stub: DurableObjectStub,
+  stub: AnyDurableObjectStub,
   path: string,
   body?: unknown,
   init: Omit<RequestInit, 'method' | 'body'> = {},
@@ -154,7 +175,7 @@ export async function doPatch<T = unknown>(
 }
 
 export async function doDelete<T = unknown>(
-  stub: DurableObjectStub,
+  stub: AnyDurableObjectStub,
   path: string,
   body?: unknown,
   init: Omit<RequestInit, 'method' | 'body'> = {},

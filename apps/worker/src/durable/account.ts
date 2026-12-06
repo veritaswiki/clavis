@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
+import type { IdentityDTO } from '@clavis/shared';
 import type { Env } from '../env';
 import { internalError, internalJson } from '../lib/do';
 import { DoSql, SlidingWindowRateLimiter } from '../lib/do-sql';
@@ -12,6 +13,7 @@ import {
   checkPasskeyOptionsRateLimit,
   completeSetup,
   consumeOwnerAuthProof,
+  consumeOwnerAuthProofResult,
   ensureOwnerWebAuthnUserId,
   getAccountStateSnapshot,
   getVaultKey,
@@ -33,6 +35,7 @@ import {
 } from './account/idempotency-store';
 import {
   addAudit,
+  addAuditResult,
   consumePairing,
   consumeRealtimeTicket,
   countActiveSessions,
@@ -46,16 +49,20 @@ import {
   revokeSession,
   revokeSessionById,
   validateSession,
+  validateSessionResult,
 } from './account/sessions-pairing';
 import {
   createIdentity,
   deleteIdentity,
+  findIdentity,
   getIdentity,
   listIdentities,
   lookupIdentity,
   recordMailStats,
+  recordMailStatsResult,
   recordVaultCount,
   resolveAlias,
+  resolveAliasResult,
   syncMailStats,
   syncMailStatsBatch,
   updateIdentity,
@@ -99,6 +106,11 @@ import {
   handleListWorkflows,
   handleSaveWorkflow,
 } from './account/workflow-store';
+import type {
+  AccountAuditRpcInput,
+  AccountDORpc,
+  OwnerAuthProofRpcInput,
+} from './rpc-contracts';
 
 export type { AccountState, SessionValidation };
 
@@ -109,7 +121,7 @@ export type { AccountState, SessionValidation };
  * realtime tickets. It is addressed by the fixed name "owner" for this
  * self-hosted single-tenant product.
  */
-export class AccountDO extends DurableObject<Env> {
+export class AccountDO extends DurableObject<Env> implements AccountDORpc {
   private readonly store: AccountStore;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -124,6 +136,38 @@ export class AccountDO extends DurableObject<Env> {
     ctx.blockConcurrencyWhile(async () => {
       migrateAccountSchema(db);
     });
+  }
+
+  // Strongly-typed hot-path DO RPC methods (share core logic with fetch()).
+  async validateSessionRpc(token: string): Promise<SessionValidation> {
+    return validateSessionResult(this.store, token);
+  }
+
+  async getIdentityRpc(id: string): Promise<IdentityDTO | null> {
+    return findIdentity(this.store, id);
+  }
+
+  async getAccountStateRpc(): Promise<AccountState> {
+    return getAccountStateSnapshot(this.store);
+  }
+
+  async resolveAliasRpc(
+    localPart: string,
+    domain: string,
+  ): Promise<{ identity: IdentityDTO | null }> {
+    return resolveAliasResult(this.store, localPart, domain);
+  }
+
+  async recordAuditRpc(input: AccountAuditRpcInput): Promise<{ ok: boolean }> {
+    return addAuditResult(this.store, input);
+  }
+
+  async recordMailStatsRpc(id: string, receivedAt?: string): Promise<{ ok: boolean }> {
+    return recordMailStatsResult(this.store, id, receivedAt);
+  }
+
+  async consumeOwnerAuthProofRpc(proof: OwnerAuthProofRpcInput): Promise<{ valid: boolean }> {
+    return consumeOwnerAuthProofResult(this.store, proof);
   }
 
   override async alarm(): Promise<void> {

@@ -8,7 +8,7 @@ import {
 } from '@clavis/shared';
 import type { AppEnv } from '../env';
 import { getAccountStub, getIdentityStub, requestIp, requireIdentity } from '../lib/account';
-import { doJson, doPatch } from '../lib/do';
+import { doJson, doPatch, doRpc } from '../lib/do';
 import { resolveEffectiveMailDomain } from '../lib/domain';
 import { broadcastRealtime, provisionIdentity } from '../lib/effects';
 import { ApiError } from '../lib/http';
@@ -39,7 +39,9 @@ identities.post('/', async (c) => {
   const parsed = parseSiteOrigin(body.origin);
   if (!parsed.ok) throw new ApiError(400, 'invalid_origin', parsed.error);
   const site = parsed.value;
-  const state = await doJson<{ domain: string | null }>(getAccountStub(c.env), '/state');
+  const state = await doRpc('account.getAccountState', () =>
+    getAccountStub(c.env).getAccountStateRpc(),
+  );
   const domain = resolveEffectiveMailDomain(c.env, state.domain);
   if (!domain) {
     throw new ApiError(409, 'domain_not_configured', 'Configure your email domain before creating aliases');

@@ -1,13 +1,12 @@
 import { Hono } from 'hono';
 import type {
-  IdentityDTO,
   MailDraftDTO,
   SecretShareDTO,
   SecretSharePublicDTO,
 } from '@clavis/shared';
 import type { AppEnv } from '../env';
 import { getAccountStub, getGatewayStub } from '../lib/account';
-import { doDelete, doJson, doPatch, doPost } from '../lib/do';
+import { DOError, doDelete, doJson, doPatch, doPost, doRpc } from '../lib/do';
 import {
   createMailDraftSchema,
   createShareSchema,
@@ -50,10 +49,10 @@ gatewayDraftsSharesRoutes.get('/mail-drafts', requireAuth, requireWeb, async (c)
 
 gatewayDraftsSharesRoutes.post('/mail-drafts', requireAuth, requireWeb, async (c) => {
   const body = await parseJson(c, createMailDraftSchema);
-  await doJson<IdentityDTO>(
-    getAccountStub(c.env),
-    `/identities/${encodeURIComponent(body.identityId)}`,
+  const identity = await doRpc('account.getIdentity', () =>
+    getAccountStub(c.env).getIdentityRpc(body.identityId),
   );
+  if (!identity) throw new DOError(404, 'identity_not_found', 'Identity not found');
   const created = await doPost<MailDraftDTO>(getGatewayStub(c.env), '/mail-drafts', {
     ...body,
     agentId: 'owner-console',
@@ -64,10 +63,10 @@ gatewayDraftsSharesRoutes.post('/mail-drafts', requireAuth, requireWeb, async (c
 gatewayDraftsSharesRoutes.patch('/mail-drafts/:id', requireAuth, requireWeb, async (c) => {
   const body = await parseJson(c, updateMailDraftSchema);
   if (body.identityId) {
-    await doJson<IdentityDTO>(
-      getAccountStub(c.env),
-      `/identities/${encodeURIComponent(body.identityId)}`,
+    const identity = await doRpc('account.getIdentity', () =>
+      getAccountStub(c.env).getIdentityRpc(body.identityId!),
     );
+    if (!identity) throw new DOError(404, 'identity_not_found', 'Identity not found');
   }
   const updated = await doPatch<MailDraftDTO>(
     getGatewayStub(c.env),
@@ -87,10 +86,10 @@ gatewayDraftsSharesRoutes.get('/mail-drafts/:id/eml', requireAuth, requireWeb, a
     getGatewayStub(c.env),
     `/mail-drafts/${encodeURIComponent(c.req.param('id'))}`,
   );
-  const identity = await doJson<IdentityDTO>(
-    getAccountStub(c.env),
-    `/identities/${encodeURIComponent(draft.identityId)}`,
+  const identity = await doRpc('account.getIdentity', () =>
+    getAccountStub(c.env).getIdentityRpc(draft.identityId),
   );
+  if (!identity) throw new DOError(404, 'identity_not_found', 'Identity not found');
   const eml = buildDraftEml(identity.alias, draft);
   return new Response(eml, {
     headers: {

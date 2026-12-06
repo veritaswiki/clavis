@@ -46,12 +46,12 @@ function pruneExpiredSessions(store: AccountStore, nowMs = Date.now()): void {
   );
 }
 
-export async function validateSession(
+export async function validateSessionResult(
   store: AccountStore,
-  body: { token?: string },
-): Promise<Response> {
-  const token = typeof body.token === 'string' ? body.token : '';
-  if (!token || token.length > 256) return internalJson({ valid: false } satisfies SessionValidation);
+  rawToken: unknown,
+): Promise<SessionValidation> {
+  const token = typeof rawToken === 'string' ? rawToken : '';
+  if (!token || token.length > 256) return { valid: false };
   const hash = await sha256Hex(token);
   const now = Date.now();
   const session = store.db.all<SessionRow>('SELECT * FROM sessions WHERE token_hash = ?', hash)[0];
@@ -67,16 +67,16 @@ export async function validateSession(
         nowIso(),
         hash,
       );
-      return internalJson({
+      return {
         valid: true,
         kind: 'web',
         scope: 'web',
         tokenId: sessionId,
         label: null,
-      } satisfies SessionValidation);
+      };
     }
     store.db.exec('DELETE FROM sessions WHERE token_hash = ?', hash);
-    return internalJson({ valid: false } satisfies SessionValidation);
+    return { valid: false };
   }
   const extension = store.db.all<ExtensionTokenRow>(
     'SELECT * FROM extension_tokens WHERE token_hash = ? AND revoked_at IS NULL',
@@ -84,16 +84,23 @@ export async function validateSession(
   )[0];
   if (extension && Date.parse(extension.expires_at) > now) {
     store.db.exec('UPDATE extension_tokens SET last_used_at = ? WHERE id = ?', nowIso(), extension.id);
-    return internalJson({
+    return {
       valid: true,
       kind: 'extension',
       scope: 'extension',
       tokenId: extension.id,
       label: extension.label,
-    } satisfies SessionValidation);
+    };
   }
   pruneExpiredSessions(store, now);
-  return internalJson({ valid: false } satisfies SessionValidation);
+  return { valid: false };
+}
+
+export async function validateSession(
+  store: AccountStore,
+  body: { token?: string },
+): Promise<Response> {
+  return internalJson(await validateSessionResult(store, body?.token));
 }
 
 export function listActiveSessions(
@@ -344,17 +351,29 @@ export function listAudit(store: AccountStore, url: URL): AuditEntryDTO[] {
     }));
 }
 
+export async function addAuditResult(
+  store: AccountStore,
+  body: { event?: unknown; actor?: unknown; detail?: unknown; ip?: unknown } | null | undefined,
+): Promise<{ ok: boolean }> {
+  const event = typeof body?.event === 'string' ? body.event.trim().slice(0, 80) : '';
+  if (!event) return { ok: false };
+  const actor = typeof body?.actor === 'string' ? body.actor.slice(0, 80) : 'system';
+  const detail =
+    body?.detail && typeof body.detail === 'object' && !Array.isArray(body.detail)
+      ? (body.detail as Record<string, unknown>)
+      : {};
+  const ip = typeof body?.ip === 'string' ? body.ip : null;
+  await recordAudit(store, event, actor, detail, ip);
+  return { ok: true };
+}
+
 export async function addAudit(
   store: AccountStore,
   body: { event?: string; actor?: string; detail?: unknown; ip?: string },
 ): Promise<Response> {
-  const event = typeof body.event === 'string' ? body.event.slice(0, 80) : '';
-  if (!event) return internalError(400, 'invalid_event', 'Audit event is required');
-  const actor = typeof body.actor === 'string' ? body.actor.slice(0, 80) : 'system';
-  const detail =
-    body.detail && typeof body.detail === 'object' ? (body.detail as Record<string, unknown>) : {};
-  await recordAudit(store, event, actor, detail, body.ip ?? null);
-  return internalJson({ ok: true });
+  const result = await addAuditResult(store, body);
+  if (!result.ok) return internalError(400, 'invalid_event', 'Audit event is required');
+  return internalJson(result);
 }
 
 export async function createRealtimeTicket(store: AccountStore): Promise<Response> {

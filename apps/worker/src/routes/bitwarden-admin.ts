@@ -15,7 +15,7 @@ import {
 import type { AppEnv } from '../env';
 import { getAccountStub, getVaultStub, requestIp } from '../lib/account';
 import { disconnectBitwardenSockets } from '../lib/bitwarden-http';
-import { doJson, doPost } from '../lib/do';
+import { doJson, doPost, doRpc } from '../lib/do';
 import { recordAudit } from '../lib/effects';
 import { ApiError } from '../lib/http';
 import { parseJson } from '../lib/validate';
@@ -91,7 +91,9 @@ bitwardenAdminRoutes.get('/key-material', async (c) => {
 
 bitwardenAdminRoutes.post('/configure', async (c) => {
   const body = await parseJson(c, ConfigureSchema);
-  const accountState = await doJson<{ email: string | null }>(getAccountStub(c.env), '/state');
+  const accountState = await doRpc('account.getAccountState', () =>
+    getAccountStub(c.env).getAccountStateRpc(),
+  );
   const email = body.email ?? accountState.email;
   if (!email) {
     throw new ApiError(400, 'email_required', 'Complete owner setup or provide an email address');

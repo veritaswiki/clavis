@@ -9,6 +9,11 @@ import { BwTokenService } from './vault/bw-tokens';
 import { VaultDb } from './vault/context';
 import { NativeVaultMigrations } from './vault/native-migrations';
 import { NativeVaultStore } from './vault/native-store';
+import type {
+  VaultDORpc,
+  VaultRevisionRpcResult,
+  VaultTokenVerifyRpcResult,
+} from './rpc-contracts';
 
 export type { BwJwtClaims } from './vault/context';
 
@@ -26,7 +31,7 @@ export type { BwJwtClaims } from './vault/context';
  * - Single-writer monotonic `canonical_revision` coordinates both native and
  *   Bitwarden tables inside atomic `transactionSync` boundaries (F1, F3, N2, R1).
  */
-export class VaultDO extends DurableObject<Env> {
+export class VaultDO extends DurableObject<Env> implements VaultDORpc {
   private readonly db: VaultDb;
   private readonly bwAuth: BwAuthService;
   private readonly bwTokens: BwTokenService;
@@ -47,6 +52,15 @@ export class VaultDO extends DurableObject<Env> {
     ctx.blockConcurrencyWhile(async () => {
       this.migrate();
     });
+  }
+
+  // Strongly-typed hot-path DO RPC methods (share core logic with fetch()).
+  async verifyTokenRpc(token: string): Promise<VaultTokenVerifyRpcResult> {
+    return this.bwTokens.verifyTokenResult(token);
+  }
+
+  async getRevisionRpc(): Promise<VaultRevisionRpcResult | null> {
+    return this.bwStore.getRevisionResult();
   }
 
   private migrate(): void {

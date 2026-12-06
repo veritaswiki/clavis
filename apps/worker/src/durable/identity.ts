@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
-import type { AliasStatus, IdentityDTO } from '@clavis/shared';
+import type { AliasStatus, IdentityDTO, MailSummaryDTO } from '@clavis/shared';
+import type { InboundMailRecord } from '../email/types';
 import type { Env } from '../env';
 import { getVaultStub } from '../lib/account';
 import { doPost, internalError, internalJson } from '../lib/do';
@@ -10,6 +11,7 @@ import {
   deleteMail,
   getMail,
   insertMail,
+  insertMailResult,
   latestOtp,
   listMail,
   markRead,
@@ -24,13 +26,14 @@ import {
   type IdentityRow,
   type IdentityStore,
 } from './identity/vault';
+import type { IdentityDORpc, InsertMailRpcResult } from './rpc-contracts';
 
 /**
  * IdentityDO owns one alias: its strict origin binding, status, encrypted
  * vault blobs, and received mail metadata. Every vault operation is scoped to
  * this object, so a ciphertext from identity A cannot be read through B.
  */
-export class IdentityDO extends DurableObject<Env> {
+export class IdentityDO extends DurableObject<Env> implements IdentityDORpc {
   private readonly db: DoSql;
   private readonly store: IdentityStore;
 
@@ -47,6 +50,15 @@ export class IdentityDO extends DurableObject<Env> {
     ctx.blockConcurrencyWhile(async () => {
       this.migrate();
     });
+  }
+
+  // Strongly-typed hot-path DO RPC methods (share core logic with fetch()).
+  async insertMailRpc(message: InboundMailRecord): Promise<InsertMailRpcResult> {
+    return insertMailResult(this.store, message);
+  }
+
+  async latestOtpRpc(): Promise<MailSummaryDTO | null> {
+    return latestOtp(this.store);
   }
 
   private migrate(): void {

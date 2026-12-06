@@ -91,7 +91,10 @@ function createSpiedEnv(baseEnv: Env) {
                 };
               }
               const value = Reflect.get(stubTarget, stubProp, stubTarget);
-              return typeof value === 'function' ? value.bind(stubTarget) : value;
+              if (typeof value === 'function') {
+                return (...args: unknown[]) => Reflect.apply(value, stubTarget, args);
+              }
+              return value;
             },
           });
         };
