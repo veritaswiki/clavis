@@ -2,6 +2,7 @@ import { SHADOW_TOKENS_CSS } from './shadow-tokens';
 
 export const CAPTURE_CSS = `
 ${SHADOW_TOKENS_CSS}
+@layer components {
 :host {
   position: fixed;
   top: 16px;
@@ -45,7 +46,6 @@ ${SHADOW_TOKENS_CSS}
   width: 24px; height: 24px; border-radius: 6px; font-size: 15px; line-height: 1;
   transition: background-color 140ms ease, color 140ms ease, transform 90ms ease;
 }
-.close:hover { background: var(--clv-surface-hover); color: var(--clv-title); }
 .close:active { transform: scale(0.9); }
 .close:focus-visible, .seg button:focus-visible, .btn:focus-visible {
   outline: 2px solid var(--clv-accent); outline-offset: 2px;
@@ -83,14 +83,19 @@ select:focus, input[type="text"]:focus { border-color: var(--clv-accent-border);
 }
 .btn:active:not(:disabled) { transform: scale(0.975); }
 .btn-primary { background: var(--clv-accent); color: var(--clv-accent-ink); }
-.btn-primary:hover:not(:disabled) { background: var(--clv-accent-hover); }
 .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-secondary {
   flex: 0 0 auto; padding: 0 12px;
   border: 1px solid var(--clv-border); background: var(--clv-surface-sub); color: var(--clv-text);
 }
-.btn-secondary:hover { background: var(--clv-surface-hover); }
 .msg { margin-top: 8px; font-size: 11.5px; line-height: 1.4; }
 .msg-ok { color: var(--clv-green-text); }
 .msg-err { color: var(--clv-red-text); }
+
+@media (hover: hover) and (pointer: fine) {
+  .close:hover { background: var(--clv-surface-hover); color: var(--clv-title); }
+  .btn-primary:hover:not(:disabled) { background: var(--clv-accent-hover); }
+  .btn-secondary:hover { background: var(--clv-surface-hover); }
+}
+}
 `;

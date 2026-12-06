@@ -126,7 +126,8 @@ export function Shell({
   pathRef.current = path;
   const setupComplete = isSetupComplete(session);
 
-  const activeNav = NAV.some((item) => item.to === path) ? path : null;
+  const activeNavItem = NAV.find((item) => item.to === path) ?? null;
+  const activeNav = activeNavItem ? activeNavItem.to : null;
   const { containerRef: navContainerRef, registerItem: registerNavItem, rect: navRect } =
     useSlidingIndicator(activeNav);
 
@@ -221,14 +222,14 @@ export function Shell({
   };
 
   return (
-    <div className="min-h-screen lg:grid lg:grid-cols-[240px_minmax(0,1fr)]">
-      <a
-        href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-brass-300 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-on-accent"
-      >
+    <div className="min-h-dvh lg:grid lg:grid-cols-[240px_minmax(0,1fr)]">
+      <a href="#main-content" className="skip-link">
         {t('nav.skipToMain')}
       </a>
-      <aside className="hidden border-r border-edge-subtle bg-surface-sidebar lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:overflow-y-auto">
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {activeNavItem ? `${t(activeNavItem.labelKey)} — Clavis` : ''}
+      </div>
+      <aside className="hidden border-r border-edge-subtle bg-surface-sidebar lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:overflow-y-auto">
         <div className="px-5 pb-5 pt-6">
           <Link to="/" aria-label={t('nav.overviewAria')}>
             <Wordmark />
@@ -518,7 +519,7 @@ export function Shell({
           </div>
         ) : null}
 
-        <main id="main-content" className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-10 lg:py-10">
+        <main id="main-content" tabIndex={-1} className="clavis-container mx-auto w-full max-w-6xl px-4 py-6 outline-none sm:px-6 lg:px-10 lg:py-10">
           <DegradedBanner />
           {!setupComplete ? (
             <div className="mb-6">
@@ -542,7 +543,7 @@ export function Shell({
             </div>
           ) : null}
           {children}
-          <footer className="mt-12 flex flex-wrap items-center justify-between gap-2 border-t border-edge-subtle pt-5 text-[11px] text-fg-subtle">
+          <footer className="clavis-footer mt-12 flex flex-wrap items-center justify-between gap-2 border-t border-edge-subtle pt-5 text-[11px] text-fg-subtle">
             <span className="inline-flex items-center gap-1.5">
               <BanIcon className="h-3 w-3" />
               {t('shell.footerNoTrackers')}

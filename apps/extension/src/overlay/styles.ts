@@ -6,6 +6,7 @@ import { SHADOW_TOKENS_CSS } from '../lib/shadow-tokens';
  */
 export const OVERLAY_STYLE = `
 ${SHADOW_TOKENS_CSS}
+@layer components {
 .card {
   pointer-events: auto;
   width: 344px;
@@ -53,7 +54,6 @@ ${SHADOW_TOKENS_CSS}
   display: inline-flex; align-items: center; justify-content: center;
   transition: background-color 140ms var(--clv-ease-snappy), color 140ms ease, transform 90ms ease;
 }
-.icon:hover { color: var(--clv-title); background: var(--clv-surface-hover); }
 .icon:active { transform: scale(0.9); }
 .icon:focus-visible, .primary:focus-visible, .secondary:focus-visible, .ghost:focus-visible, .copy:focus-visible {
   outline: 2px solid var(--clv-accent); outline-offset: 2px;
@@ -74,7 +74,6 @@ ${SHADOW_TOKENS_CSS}
   box-shadow: 0 8px 22px -12px rgba(221,175,94,0.8);
   transition: background-color 150ms var(--clv-ease-snappy), transform 90ms var(--clv-ease-snappy), opacity 150ms ease;
 }
-.primary:hover:not(:disabled) { background: var(--clv-accent-hover); }
 .primary:active:not(:disabled) { transform: scale(0.975); }
 .primary:disabled { opacity: 0.55; cursor: default; }
 .secondary {
@@ -82,14 +81,12 @@ ${SHADOW_TOKENS_CSS}
   border: 1px solid var(--clv-border); background: var(--clv-surface-sub); color: var(--clv-text); font-size: 11px;
   transition: background-color 150ms var(--clv-ease-snappy), border-color 150ms ease, color 150ms ease, transform 90ms var(--clv-ease-snappy);
 }
-.secondary:hover { background: var(--clv-surface-hover); }
 .secondary:active { transform: scale(0.975); }
 .secondary.copied, .copy.copied { color: var(--clv-green-text); border-color: rgba(78,185,132,0.4); }
 .ghost {
   border: 0; background: transparent; color: var(--clv-muted); font-size: 11px; cursor: pointer; padding: 3px 6px; border-radius: 6px;
   transition: color 140ms ease, background-color 140ms ease, transform 90ms ease;
 }
-.ghost:hover { color: var(--clv-title); background: var(--clv-surface-sub); }
 .ghost:active { transform: scale(0.96); }
 .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .actions { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
@@ -104,7 +101,6 @@ ${SHADOW_TOKENS_CSS}
   cursor: pointer; border-radius: 5px; padding: 3px 6px;
   transition: color 140ms ease, background-color 140ms ease, transform 90ms ease;
 }
-.copy:hover { color: var(--clv-title); background: var(--clv-surface-sub); }
 .copy:active { transform: scale(0.94); }
 .badge {
   display: inline-flex; align-items: center; gap: 3px; border-radius: 999px; padding: 1px 6px;
@@ -138,4 +134,13 @@ ${SHADOW_TOKENS_CSS}
 .dots span:nth-child(3) { animation-delay: 0.3s; }
 @keyframes clavis-pulse { 0%, 80%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-2px); } }
 .footer { margin-top: 10px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+
+@media (hover: hover) and (pointer: fine) {
+  .icon:hover { color: var(--clv-title); background: var(--clv-surface-hover); }
+  .primary:hover:not(:disabled) { background: var(--clv-accent-hover); }
+  .secondary:hover { background: var(--clv-surface-hover); }
+  .ghost:hover { color: var(--clv-title); background: var(--clv-surface-sub); }
+  .copy:hover { color: var(--clv-title); background: var(--clv-surface-sub); }
+}
+}
 `;

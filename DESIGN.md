@@ -2,6 +2,7 @@
 name: Clavis Design System (VeritasWiki v2.0 Aligned)
 description: Three-theme visual and micro-interaction contract fusing VeritasWiki v2.0 (Crisp White Studio, Warm Paper Editorial, Carbon Noir Workbench, Amp #141414 ink buttons, OKLCH micro-interactions) with Clavis Cryptographic Instrument & Swiss Editorial Authority (clavis.wiki Amp Burnished Ember accent + Restrained Gemini Neon mode).
 colors:
+  primary: "#B84312"
   white-shell: "#FAFAF8"
   white-canvas: "#F7F7F7"
   white-board: "#EEEDED"
@@ -122,7 +123,7 @@ components:
     backgroundColor: "{colors.amp-ink-hover}"
     textColor: "{colors.white-sheet}"
   button-primary-light:
-    backgroundColor: "{colors.amp-ember-light}"
+    backgroundColor: "{colors.primary}"
     textColor: "{colors.white-sheet}"
     typography: "{typography.label}"
     rounded: "{rounded.sm}"
@@ -138,7 +139,6 @@ components:
   button-secondary-white:
     backgroundColor: "{colors.white-sheet}"
     textColor: "{colors.white-ink-reading}"
-    borderColor: "{colors.white-border}"
     typography: "{typography.label}"
     rounded: "{rounded.sm}"
     padding: "8px 14px"
@@ -146,7 +146,6 @@ components:
   button-secondary-dark:
     backgroundColor: "{colors.carbon-sheet}"
     textColor: "{colors.parchment-ink}"
-    borderColor: "{colors.carbon-border}"
     typography: "{typography.label}"
     rounded: "{rounded.sm}"
     padding: "8px 14px"
@@ -161,35 +160,30 @@ components:
   card-white:
     backgroundColor: "{colors.white-sheet}"
     textColor: "{colors.white-ink-reading}"
-    borderColor: "{colors.white-border}"
     typography: "{typography.body}"
     rounded: "{rounded.md}"
     padding: "16px"
   card-paper:
     backgroundColor: "{colors.paper-sheet}"
     textColor: "{colors.paper-ink-primary}"
-    borderColor: "{colors.paper-border}"
     typography: "{typography.body}"
     rounded: "{rounded.md}"
     padding: "16px"
   card-dark:
     backgroundColor: "{colors.obsidian-panel}"
     textColor: "{colors.parchment-ink}"
-    borderColor: "{colors.carbon-border}"
     typography: "{typography.body}"
     rounded: "{rounded.md}"
     padding: "16px"
   card-neon:
     backgroundColor: "{colors.neon-panel}"
     textColor: "{colors.neon-ink}"
-    borderColor: "{colors.carbon-border-strong}"
     typography: "{typography.body}"
     rounded: "{rounded.md}"
     padding: "16px"
   input-white:
     backgroundColor: "{colors.white-input}"
     textColor: "{colors.white-ink-primary}"
-    borderColor: "{colors.white-border}"
     typography: "{typography.body}"
     rounded: "{rounded.sm}"
     padding: "8px 12px"
@@ -197,7 +191,6 @@ components:
   input-dark:
     backgroundColor: "{colors.carbon-surface}"
     textColor: "{colors.parchment-ink}"
-    borderColor: "{colors.carbon-border}"
     typography: "{typography.body}"
     rounded: "{rounded.sm}"
     padding: "8px 12px"

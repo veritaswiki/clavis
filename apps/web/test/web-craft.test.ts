@@ -593,3 +593,70 @@ describe('Setup & CustomDomainCard domain-binding regression', () => {
     }
   });
 });
+
+describe('Modern CSS & accessibility contract (dvh, zero !important, skip-link, @container, aria-live)', () => {
+  it('enforces 100dvh, zero !important, .skip-link, and @container rules in apps/web/src/styles.css', () => {
+    const css = readFileSync(resolve(HERE, '../src/styles.css'), 'utf8');
+    expect(css).not.toContain('!important');
+    expect(css).not.toMatch(/\b100vh\b/);
+    expect(css).toContain('min-height: 100dvh;');
+    expect(css).toContain('.skip-link');
+    expect(css).toContain('container-type: inline-size');
+    expect(css).toContain('@container');
+    expect(css).toContain('@layer state');
+    expect(css.split(/\r?\n/).length).toBeLessThanOrEqual(450);
+  });
+
+  it('renders Shell with skip-link, focusable #main-content container, and polite aria-live status announcer', async () => {
+    const { Shell } = await import('../src/components/shell');
+    const { SessionProvider } = await import('../src/lib/session');
+    const { RouterProvider } = await import('../src/lib/router');
+    const { VaultProvider } = await import('../src/lib/vault');
+    const { ToastProvider } = await import('../src/lib/toast');
+
+    stubBrowserEnv({ locale: 'en' });
+    Object.assign(window, {
+      location: {
+        origin: 'https://clavis.demo.workers.dev',
+        hostname: 'clavis.demo.workers.dev',
+        pathname: '/',
+        search: '',
+      },
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(I18nProvider, {
+        initialLocale: 'en',
+        children: createElement(
+          ThemeProvider,
+          null,
+          createElement(
+            RouterProvider,
+            null,
+            createElement(
+              SessionProvider,
+              null,
+              createElement(
+                VaultProvider,
+                null,
+                createElement(
+                  ToastProvider,
+                  null,
+                  createElement(Shell, null, createElement('section', null, 'Dashboard body')),
+                ),
+              ),
+            ),
+          ),
+        ),
+      }),
+    );
+
+    expect(html).toContain('class="skip-link"');
+    expect(html).toContain('href="#main-content"');
+    expect(html).toContain('id="main-content"');
+    expect(html).toContain('tabindex="-1"');
+    expect(html).toContain('clavis-container');
+    expect(html).toContain('aria-live="polite"');
+    expect(html).toContain('role="status"');
+  });
+});

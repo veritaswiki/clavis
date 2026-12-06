@@ -7,6 +7,8 @@
  * so every injected card matches the Clavis design system with zero palette drift.
  */
 export const SHADOW_TOKENS_CSS = `
+@layer tokens, components;
+@layer tokens {
 :host {
   all: initial;
   color-scheme: dark light;
@@ -65,11 +67,12 @@ export const SHADOW_TOKENS_CSS = `
   }
 }
 *, *::before, *::after { box-sizing: border-box; }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
   }
 }
 `;

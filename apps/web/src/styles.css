@@ -221,7 +221,7 @@
   }
 
   body {
-    min-height: 100vh;
+    min-height: 100dvh;
     overflow-x: clip;
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
@@ -234,15 +234,6 @@
   }
 
   [id], input, select, textarea { scroll-margin-top: 4.5rem; }
-
-  /* Scoped theme transition active ONLY for 200ms during explicit dark/light toggle */
-  html.theme-transitioning,
-  html.theme-transitioning :is(body, main, aside, header, section, article, button, a) {
-    transition:
-      background-color 200ms var(--ease-apple),
-      border-color 200ms var(--ease-apple),
-      color 180ms var(--ease-apple) !important;
-  }
 
   ::selection {
     background: color-mix(in srgb, var(--color-brass-400) 28%, transparent);
@@ -389,6 +380,39 @@
     color: var(--toast-error-fg);
     box-shadow: var(--toast-info-shadow);
   }
+
+  .skip-link {
+    position: fixed;
+    left: 1rem;
+    top: 1rem;
+    z-index: 100;
+    border-radius: 0.5rem;
+    background-color: var(--color-brass-300);
+    padding: 0.5rem 1rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--color-on-accent);
+  }
+  .skip-link:not(:focus-visible):not(:focus) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .clavis-container { container-type: inline-size; container-name: clavis-main; }
+  .clavis-stat-card { container-type: inline-size; container-name: stat-card; }
+  .clavis-stat-layout { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
+  @container stat-card (max-width: 210px) {
+    .clavis-stat-layout { flex-direction: column-reverse; gap: 0.5rem; }
+  }
+  @container clavis-main (max-width: 520px) {
+    .clavis-footer { flex-direction: column; align-items: flex-start; }
+  }
 }
 
 @keyframes rise { from { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.975); } to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } }
@@ -407,15 +431,17 @@
 @keyframes checkDraw { to { stroke-dashoffset: 0; } }
 @keyframes shimmerSweep { to { transform: translateX(100%); } }
 @keyframes impactPulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-brass-300) 65%, transparent); transform: scale(1.015); } 100% { box-shadow: 0 0 0 6px transparent; transform: scale(1); } }
-.clavis-impact-frame { animation: impactPulse 110ms var(--ease-snappy) both; border-color: var(--color-edge-accent) !important; }
-.clavis-impact-frame[data-impact='reduced'] { animation: none; box-shadow: 0 0 0 1px var(--color-edge-accent); }
+@layer state {
+  /* Scoped theme transition active ONLY for 200ms during explicit theme toggle */
+  html.theme-transitioning,
+  html.theme-transitioning :is(body, main, aside, header, section, article, button, a) {
+    transition: background-color 200ms var(--ease-apple), border-color 200ms var(--ease-apple), color 180ms var(--ease-apple);
+  }
+  .clavis-impact-frame { animation: impactPulse 110ms var(--ease-snappy) both; border-color: var(--color-edge-accent); }
+  .clavis-impact-frame[data-impact='reduced'] { animation: none; box-shadow: 0 0 0 1px var(--color-edge-accent); }
+}
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
+  *, *::before, *::after { animation-duration: 0.01ms; animation-iteration-count: 1; transition-duration: 0.01ms; scroll-behavior: auto; }
   .animate-shimmer::after { display: none; }
 }
