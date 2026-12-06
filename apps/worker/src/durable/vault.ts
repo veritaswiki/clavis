@@ -83,8 +83,12 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
   async configureBitwardenRpc(payloadJson: string): Promise<BitwardenConfigureRpcResult> {
     let parsed: unknown;
     try {
+      if (typeof payloadJson !== 'string') throw new TypeError('Expected JSON string');
       parsed = JSON.parse(payloadJson);
     } catch {
+      return { ok: false, status: 400, code: 'invalid_json', error: 'Invalid Bitwarden configure payload' };
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { ok: false, status: 400, code: 'invalid_json', error: 'Invalid Bitwarden configure payload' };
     }
     const res = await this.bwAuth.configure(parsed as Parameters<BwAuthService['configure']>[0]);
@@ -104,8 +108,12 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
   async rotateBitwardenRpc(payloadJson: string): Promise<BitwardenRotateRpcResult> {
     let parsed: unknown;
     try {
+      if (typeof payloadJson !== 'string') throw new TypeError('Expected JSON string');
       parsed = JSON.parse(payloadJson);
     } catch {
+      return { ok: false, status: 400, code: 'invalid_json', error: 'Invalid Bitwarden rotate payload' };
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { ok: false, status: 400, code: 'invalid_json', error: 'Invalid Bitwarden rotate payload' };
     }
     const res = await this.bwAuth.rotateCredentials(

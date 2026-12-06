@@ -185,9 +185,27 @@ export function insertMailResult(
     !message.id ||
     typeof message.messageIdHash !== 'string' ||
     !message.messageIdHash ||
+    message.identityId !== identity.id ||
+    typeof message.fromAddress !== 'string' ||
+    typeof message.toAddress !== 'string' ||
+    typeof message.subject !== 'string' ||
+    typeof message.receivedAt !== 'string' ||
     !message.auth ||
     typeof message.auth !== 'object' ||
-    message.identityId !== identity.id
+    typeof message.auth.spf !== 'string' ||
+    typeof message.auth.dkim !== 'string' ||
+    typeof message.auth.dmarc !== 'string' ||
+    typeof message.trust !== 'string' ||
+    !message.trust ||
+    typeof message.senderAlignment !== 'string' ||
+    !message.senderAlignment ||
+    !Array.isArray(message.links) ||
+    typeof message.r2Key !== 'string' ||
+    typeof message.size !== 'number' ||
+    !Number.isFinite(message.size) ||
+    message.size < 0 ||
+    typeof message.snippet !== 'string' ||
+    typeof message.textBody !== 'string'
   ) {
     return {
       ok: false,

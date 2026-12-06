@@ -107,28 +107,38 @@ export function completeIdempotencyResult(
     : DEFAULT_TTL_SECONDS;
   const ttlSeconds = Math.max(60, Math.min(7 * 24 * 3600, rawTtl));
   const now = nowIso();
-  store.db.exec(
-    `INSERT INTO idempotency_keys (
-      key, fingerprint, status, response_status, response_body,
-      response_content_type, created_at, expires_at
-    ) VALUES (?, ?, 'completed', ?, ?, ?, ?, ?)
-    ON CONFLICT(key) DO UPDATE SET
-      status = 'completed',
-      response_status = excluded.response_status,
-      response_body = excluded.response_body,
-      response_content_type = excluded.response_content_type,
-      expires_at = excluded.expires_at`,
-    key,
-    fingerprint,
-    typeof input.responseStatus === 'number' ? input.responseStatus : 200,
-    typeof input.responseBody === 'string' ? input.responseBody : '',
-    typeof input.responseContentType === 'string'
-      ? input.responseContentType
-      : 'application/json; charset=utf-8',
-    now,
-    futureIso(ttlSeconds),
-  );
-  return { ok: true };
+  return store.db.transactionBatch(store.storage, (tx) => {
+    const existing = tx.one<{ fingerprint: string; expires_at: string }>(
+      'SELECT fingerprint, expires_at FROM idempotency_keys WHERE key = ?',
+      key,
+    );
+    if (existing && existing.expires_at > now && existing.fingerprint !== fingerprint) {
+      return { ok: false };
+    }
+    tx.exec(
+      `INSERT INTO idempotency_keys (
+        key, fingerprint, status, response_status, response_body,
+        response_content_type, created_at, expires_at
+      ) VALUES (?, ?, 'completed', ?, ?, ?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET
+        fingerprint = excluded.fingerprint,
+        status = 'completed',
+        response_status = excluded.response_status,
+        response_body = excluded.response_body,
+        response_content_type = excluded.response_content_type,
+        expires_at = excluded.expires_at`,
+      key,
+      fingerprint,
+      typeof input.responseStatus === 'number' ? input.responseStatus : 200,
+      typeof input.responseBody === 'string' ? input.responseBody : '',
+      typeof input.responseContentType === 'string'
+        ? input.responseContentType
+        : 'application/json; charset=utf-8',
+      now,
+      futureIso(ttlSeconds),
+    );
+    return { ok: true };
+  });
 }
 
 export function completeIdempotency(store: AccountStore, body: unknown): Response {
