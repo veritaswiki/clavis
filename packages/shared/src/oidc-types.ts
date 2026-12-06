@@ -2,6 +2,19 @@
 
 import type { AliasStatus } from './identity-types';
 
+/** Norma memory space permissions aligned with RFC §4.2 SpacePermission. */
+export type NormaSpacePermission = 'read' | 'write' | 'transition' | 'admin';
+
+/**
+ * Optional scoped ecosystem claims projected into ES256 id_token & /oauth/userinfo
+ * strictly when the corresponding scope (`norma` / `cardo`) is explicitly authorized.
+ */
+export interface OidcFederatedClaimsDTO {
+  normaSpaces?: string[];
+  normaPerms?: NormaSpacePermission[];
+  cardoRoles?: string[];
+}
+
 export interface OidcClientDTO {
   clientId: string;
   name: string;
@@ -9,6 +22,7 @@ export interface OidcClientDTO {
   redirectUris: string[];
   allowedScopes: string[];
   identityId: string | null;
+  federatedClaims?: OidcFederatedClaimsDTO;
   createdAt: string;
   updatedAt: string;
 }
@@ -28,6 +42,7 @@ export interface OidcAuthorizeContextDTO {
   redirectUri: string;
   redirectHost: string;
   scopes: string[];
+  federatedClaims?: OidcFederatedClaimsDTO;
   state: string | null;
   nonce: string | null;
   codeChallenge: string;

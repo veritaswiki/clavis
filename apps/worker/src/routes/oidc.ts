@@ -5,6 +5,7 @@ import {
   type OidcClientCreatedDTO,
   type OidcClientDTO,
 } from '@clavis/shared';
+import { SUPPORTED_OIDC_SCOPES } from '../durable/account/oidc-claims';
 import type { AuthorizeValidationResult } from '../durable/account/types';
 import type { AppEnv } from '../env';
 import { getAccountStub, requestIp } from '../lib/account';
@@ -13,12 +14,21 @@ import { apiError, extractBearerToken } from '../lib/http';
 import { parseJson, parseOAuthFormOrJson } from '../lib/validate';
 import { requireAuth, requireWeb, resolveAuth } from '../middleware';
 
+const federatedClaimsSchema = z
+  .object({
+    normaSpaces: z.array(z.string().min(1).max(64)).max(32).optional(),
+    normaPerms: z.array(z.string().min(1).max(32)).max(8).optional(),
+    cardoRoles: z.array(z.string().min(1).max(32)).max(16).optional(),
+  })
+  .strict();
+
 const createClientSchema = z.object({
   name: z.string().min(1).max(80),
   redirectUris: z.array(z.string().min(1).max(1024)).min(1).max(10),
   confidential: z.boolean().optional(),
-  allowedScopes: z.array(z.string().min(1).max(32)).max(5).optional(),
+  allowedScopes: z.array(z.string().min(1).max(32)).max(8).optional(),
   identityId: z.string().max(120).nullable().optional(),
+  federatedClaims: federatedClaimsSchema.nullable().optional(),
 });
 
 const authorizeDecisionSchema = z.object({
@@ -32,6 +42,7 @@ const authorizeDecisionSchema = z.object({
   codeChallenge: z.string().min(43).max(128),
   codeChallengeMethod: z.string().min(1).max(16),
   identityId: z.string().max(120).nullable().optional(),
+  federatedClaims: federatedClaimsSchema.nullable().optional(),
 });
 
 function buildRedirectUrl(baseUri: string, params: Record<string, string | null | undefined>): string {
@@ -92,7 +103,7 @@ oidcPublicRoutes.get('/.well-known/openid-configuration', (c) => {
       token_endpoint: `${issuer}/oauth/token`,
       userinfo_endpoint: `${issuer}/oauth/userinfo`,
       jwks_uri: `${issuer}/oauth/jwks`,
-      scopes_supported: ['openid', 'email', 'profile'],
+      scopes_supported: [...SUPPORTED_OIDC_SCOPES],
       response_types_supported: ['code'],
       grant_types_supported: ['authorization_code'],
       subject_types_supported: ['public'],
@@ -110,6 +121,9 @@ oidcPublicRoutes.get('/.well-known/openid-configuration', (c) => {
         'iat',
         'nonce',
         'auth_time',
+        'norma_spaces',
+        'norma_perms',
+        'cardo_roles',
       ],
       'clavis:idp_status': 'active',
       'clavis:version': CLAVIS_VERSION,
@@ -381,6 +395,7 @@ oidcAdminRoutes.post('/authorize/decision', async (c) => {
           codeChallenge: data.codeChallenge,
           codeChallengeMethod: data.codeChallengeMethod,
           identityId: data.identityId ?? null,
+          ...(data.federatedClaims !== undefined ? { federatedClaims: data.federatedClaims } : {}),
           ip: requestIp(c),
         }),
       ),

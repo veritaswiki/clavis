@@ -2,7 +2,14 @@ import {
   isLocalhost,
   type OidcClientCreatedDTO,
   type OidcClientDTO,
+  type OidcFederatedClaimsDTO,
 } from '@clavis/shared';
+import {
+  DEFAULT_OIDC_SCOPES,
+  SUPPORTED_OIDC_SCOPES,
+  parseStoredFederatedClaims,
+  validateClientFederatedClaims,
+} from './oidc-claims';
 import { internalError, internalJson } from '../../lib/do';
 import { nowIso, randomToken, sha256Hex } from '../../lib/ids';
 import { recordAudit } from './audit-ledger';
@@ -16,7 +23,7 @@ import {
  * AccountDO OIDC client registration & lifecycle management.
  */
 
-export const SUPPORTED_OIDC_SCOPES = ['openid', 'email', 'profile'] as const;
+export { SUPPORTED_OIDC_SCOPES };
 const MAX_CLIENTS = 50;
 const MAX_REDIRECT_URIS = 10;
 
@@ -27,6 +34,7 @@ export interface OAuthClientRow {
   redirect_uris_json: string;
   allowed_scopes_json: string;
   identity_id: string | null;
+  federated_claims_json?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -53,7 +61,7 @@ function normalizeScopes(raw: unknown): string[] {
     ? raw.filter((v): v is string => typeof v === 'string')
     : typeof raw === 'string'
       ? raw.trim().split(/\s+/).filter(Boolean)
-      : [...SUPPORTED_OIDC_SCOPES];
+      : [...DEFAULT_OIDC_SCOPES];
   const valid = new Set<string>(['openid']);
   for (const item of list) {
     if ((SUPPORTED_OIDC_SCOPES as readonly string[]).includes(item)) valid.add(item);
@@ -62,6 +70,7 @@ function normalizeScopes(raw: unknown): string[] {
 }
 
 function toClientDto(row: OAuthClientRow): OidcClientDTO {
+  const federatedClaims = parseStoredFederatedClaims(row.federated_claims_json);
   return {
     clientId: row.client_id,
     name: row.name,
@@ -69,6 +78,7 @@ function toClientDto(row: OAuthClientRow): OidcClientDTO {
     redirectUris: JSON.parse(row.redirect_uris_json) as string[],
     allowedScopes: JSON.parse(row.allowed_scopes_json) as string[],
     identityId: row.identity_id,
+    ...(federatedClaims ? { federatedClaims } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -89,6 +99,7 @@ export async function createOidcClient(
     confidential?: boolean;
     allowedScopes?: string[];
     identityId?: string | null;
+    federatedClaims?: OidcFederatedClaimsDTO | null;
     ip?: string | null;
   },
 ): Promise<Response> {
@@ -135,6 +146,13 @@ export async function createOidcClient(
   }
 
   const allowedScopes = normalizeScopes(body.allowedScopes);
+  const claimsCheck = validateClientFederatedClaims(body.federatedClaims, allowedScopes);
+  if (!claimsCheck.ok) {
+    return internalError(400, claimsCheck.code, claimsCheck.message);
+  }
+  const federatedClaims = claimsCheck.claims;
+  const federatedClaimsJson = federatedClaims ? JSON.stringify(federatedClaims) : null;
+
   const confidential = body.confidential === true;
   const clientId = `clv_${randomToken(18)}`;
   const clientSecret = confidential ? `clvs_${randomToken(32)}` : null;
@@ -144,14 +162,15 @@ export async function createOidcClient(
   store.db.exec(
     `INSERT INTO oauth_clients (
       client_id, name, client_secret_hash, redirect_uris_json,
-      allowed_scopes_json, identity_id, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      allowed_scopes_json, identity_id, federated_claims_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     clientId,
     name,
     clientSecretHash,
     JSON.stringify(uniqueUris),
     JSON.stringify(allowedScopes),
     identityId,
+    federatedClaimsJson,
     now,
     now,
   );
@@ -170,6 +189,7 @@ export async function createOidcClient(
     redirectUris: uniqueUris,
     allowedScopes,
     identityId,
+    ...(federatedClaims ? { federatedClaims } : {}),
     createdAt: now,
     updatedAt: now,
     clientSecret,

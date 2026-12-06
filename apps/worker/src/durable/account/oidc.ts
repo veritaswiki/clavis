@@ -1,6 +1,12 @@
 import { bytesToBase64Url, timingSafeEqual, utf8 } from '@clavis/shared';
 import { internalError, internalJson } from '../../lib/do';
 import { futureIso, nowIso, randomToken, sha256Hex } from '../../lib/ids';
+import type { OidcFederatedClaimsDTO } from '@clavis/shared';
+import {
+  applyFederatedClaimsToPayload,
+  parseStoredFederatedClaims,
+  projectFederatedClaims,
+} from './oidc-claims';
 import type { OAuthClientRow } from './oidc-clients';
 import { ensureOidcSigningKey, getOidcJwks, signEs256Jwt } from './oidc-keys';
 import { recordAudit } from './audit-ledger';
@@ -29,6 +35,7 @@ interface OAuthCodeRow {
   sub: string;
   email: string;
   auth_time: number;
+  federated_claims_json?: string | null;
   expires_at: string;
   used_at: string | null;
   created_at: string;
@@ -40,6 +47,7 @@ interface OAuthAccessTokenRow {
   scope: string;
   sub: string;
   email: string;
+  federated_claims_json?: string | null;
   expires_at: string;
   created_at: string;
 }
@@ -154,6 +162,10 @@ function validateAuthorizeCore(
       status: row.status,
     }));
 
+  const clientFederatedClaims = parseStoredFederatedClaims(client.federated_claims_json);
+  const projected = projectFederatedClaims(dedupedScopes, clientFederatedClaims);
+  const projectedClaims = projected.ok ? projected.claims : null;
+
   return {
     ok: true,
     redirectUri,
@@ -168,6 +180,7 @@ function validateAuthorizeCore(
       redirectUri,
       redirectHost: new URL(redirectUri).host,
       scopes: dedupedScopes,
+      ...(projectedClaims ? { federatedClaims: projectedClaims } : {}),
       state,
       nonce,
       codeChallenge,
@@ -184,7 +197,7 @@ export function validateOidcAuthorize(store: AccountStore, body: AuthorizeParams
 
 export async function approveOidcAuthorize(
   store: AccountStore,
-  body: AuthorizeParamsInput & { identityId?: string | null; ip?: string | null },
+  body: AuthorizeParamsInput & { identityId?: string | null; federatedClaims?: OidcFederatedClaimsDTO | null; ip?: string | null },
 ): Promise<Response> {
   const checked = validateAuthorizeCore(store, body);
   if (!checked.ok || !checked.context) {
@@ -210,6 +223,21 @@ export async function approveOidcAuthorize(
     chosenIdentityId = identity.id;
   }
 
+  const clientRow = store.db.one<OAuthClientRow>(
+    'SELECT * FROM oauth_clients WHERE client_id = ?',
+    checked.context.client.clientId,
+  );
+  const clientClaims = parseStoredFederatedClaims(clientRow?.federated_claims_json);
+  const projection = projectFederatedClaims(
+    checked.context.scopes,
+    clientClaims,
+    body.federatedClaims,
+  );
+  if (!projection.ok) {
+    return internalError(400, projection.code, projection.message);
+  }
+  const federatedClaimsJson = projection.claims ? JSON.stringify(projection.claims) : null;
+
   const now = nowIso();
   store.db.exec('DELETE FROM oauth_codes WHERE expires_at < ?', now);
 
@@ -220,8 +248,8 @@ export async function approveOidcAuthorize(
     `INSERT INTO oauth_codes (
       code_hash, client_id, redirect_uri, scope, nonce,
       code_challenge, code_challenge_method, sub, email,
-      auth_time, expires_at, used_at, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, 'S256', ?, ?, ?, ?, NULL, ?)`,
+      auth_time, federated_claims_json, expires_at, used_at, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 'S256', ?, ?, ?, ?, ?, NULL, ?)`,
     codeHash,
     checked.context.client.clientId,
     checked.context.redirectUri,
@@ -231,6 +259,7 @@ export async function approveOidcAuthorize(
     sub,
     email,
     authTime,
+    federatedClaimsJson,
     futureIso(AUTH_CODE_TTL_SECONDS),
     now,
   );
@@ -354,6 +383,8 @@ export async function redeemOidcToken(
   if (scopes.includes('profile')) {
     claims.preferred_username = row.email.split('@')[0] ?? row.email;
   }
+  const projectedClaims = parseStoredFederatedClaims(row.federated_claims_json);
+  applyFederatedClaimsToPayload(claims, scopes, projectedClaims);
 
   const signingKey = await ensureOidcSigningKey(store);
   const idToken = await signEs256Jwt(signingKey, claims);
@@ -362,13 +393,14 @@ export async function redeemOidcToken(
   const accessToken = `clvat_${randomToken(32)}`;
   store.db.exec(
     `INSERT INTO oauth_access_tokens (
-      token_hash, client_id, scope, sub, email, expires_at, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      token_hash, client_id, scope, sub, email, federated_claims_json, expires_at, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     await sha256Hex(accessToken),
     client.client_id,
     row.scope,
     row.sub,
     row.email,
+    row.federated_claims_json ?? null,
     futureIso(ACCESS_TOKEN_TTL_SECONDS),
     now,
   );
@@ -406,5 +438,10 @@ export async function resolveOidcUserInfo(
   if (scopes.includes('profile')) {
     claims.preferred_username = row.email.split('@')[0] ?? row.email;
   }
+  applyFederatedClaimsToPayload(
+    claims,
+    scopes,
+    parseStoredFederatedClaims(row.federated_claims_json),
+  );
   return internalJson(claims);
 }

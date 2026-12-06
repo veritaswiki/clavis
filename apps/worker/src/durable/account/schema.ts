@@ -205,6 +205,7 @@ export function migrateAccountSchema(db: DoSql): void {
       redirect_uris_json TEXT NOT NULL,
       allowed_scopes_json TEXT NOT NULL,
       identity_id TEXT,
+      federated_claims_json TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     )`,
@@ -221,6 +222,7 @@ export function migrateAccountSchema(db: DoSql): void {
       sub TEXT NOT NULL,
       email TEXT NOT NULL,
       auth_time INTEGER NOT NULL,
+      federated_claims_json TEXT,
       expires_at TEXT NOT NULL,
       used_at TEXT,
       created_at TEXT NOT NULL
@@ -234,10 +236,18 @@ export function migrateAccountSchema(db: DoSql): void {
       scope TEXT NOT NULL,
       sub TEXT NOT NULL,
       email TEXT NOT NULL,
+      federated_claims_json TEXT,
       expires_at TEXT NOT NULL,
       created_at TEXT NOT NULL
     )`,
   );
+  for (const tbl of ['oauth_clients', 'oauth_codes', 'oauth_access_tokens']) {
+    try {
+      db.exec(`ALTER TABLE ${tbl} ADD COLUMN federated_claims_json TEXT`);
+    } catch {
+      // Column already exists.
+    }
+  }
   db.exec(
     `CREATE INDEX IF NOT EXISTS oauth_access_tokens_expires ON oauth_access_tokens(expires_at)`,
   );
