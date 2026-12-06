@@ -1,0 +1,197 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" width="1200" height="680" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">Clavis Edge Vault &amp; Agent Custody Architecture (Dark)</title>
+  <desc id="arch-desc">Clavis self-hosted Cloudflare Edge Vault architecture showing MV3 Browser Extension, clavis-cli and clavis-varlock-plugin local-first clients, Cloudflare Edge Worker with 5 SQLite Durable Objects and 172 Typed DO RPCs, Native OIDC IdP, Agent Key-Custody Gateway with Remote MCP 4 Laws, and CNSA 2.0 Hybrid PQC foundation.</desc>
+  <defs>
+    <style>
+      .sans { font-family: IBM Plex Sans, Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; }
+      .mono { font-family: Berkeley Mono, JetBrains Mono, SF Mono, ui-monospace, Menlo, monospace; }
+    </style>
+    <marker id="arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#8E9288" />
+    </marker>
+    <marker id="arrow-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#F6833B" />
+    </marker>
+    <filter id="card-shadow" x="-2%" y="-2%" width="104%" height="106%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#000000" flood-opacity="0.28" />
+    </filter>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="1200" height="680" rx="14" fill="#0B0D0C" />
+
+  <!-- Header -->
+  <rect x="36" y="28" width="24" height="3" rx="1.5" fill="#F6833B" />
+  <text x="68" y="34" class="sans" font-size="12" font-weight="600" letter-spacing="1.1" fill="#F6833B">CLAVIS · EDGE VAULT &amp; AGENT CUSTODY ARCHITECTURE</text>
+  <text x="36" y="62" class="sans" font-size="21" font-weight="600" fill="#F0F2F1">Zero-Knowledge Identity Plane &amp; Blind AI Key-Custody</text>
+
+  <text x="1164" y="34" text-anchor="end" class="mono" font-size="12" fill="#B4B6AA">100% Self-Hosted · 0 Central Servers · 0 Telemetry</text>
+  <text x="1164" y="58" text-anchor="end" class="mono" font-size="12" fill="#8E9288">Cloudflare Workers · 5 SQLite DOs · 172 Typed RPCs</text>
+
+  <!-- ========================================================= -->
+  <!-- COLUMN 1: CLIENTS & LOCAL-FIRST SYNC                      -->
+  <!-- ========================================================= -->
+  <g filter="url(#card-shadow)">
+    <rect x="36" y="88" width="286" height="456" rx="10" fill="#121614" stroke="#262D29" stroke-width="1.2" />
+  </g>
+  <text x="54" y="114" class="sans" font-size="12" font-weight="600" letter-spacing="0.8" fill="#B4B6AA">01 · CLIENTS &amp; LOCAL-FIRST SYNC</text>
+
+  <!-- 1A: Browser Extension -->
+  <rect x="52" y="130" width="254" height="118" rx="8" fill="#171C19" stroke="#262D29" stroke-width="1" />
+  <text x="66" y="154" class="sans" font-size="14" font-weight="600" fill="#F0F2F1">MV3 Browser Extension</text>
+  <text x="66" y="176" class="sans" font-size="12" fill="#B4B6AA">Chrome &amp; Firefox · activeTab scope</text>
+  <text x="66" y="196" class="sans" font-size="12" fill="#B4B6AA">One-tap alias &amp; deterministic OTP</text>
+  <rect x="66" y="208" width="226" height="26" rx="5" fill="#1E2521" />
+  <text x="76" y="225" class="mono" font-size="12" fill="#F0F2F1">Zero wildcard host injection</text>
+
+  <!-- 1B: CLI & Varlock -->
+  <rect x="52" y="262" width="254" height="118" rx="8" fill="#171C19" stroke="#262D29" stroke-width="1" />
+  <text x="66" y="286" class="sans" font-size="14" font-weight="600" fill="#F0F2F1">clavis-cli &amp; Varlock Bridge</text>
+  <text x="66" y="308" class="mono" font-size="12" fill="#F6833B">clavis-varlock-plugin</text>
+  <text x="66" y="328" class="sans" font-size="12" fill="#B4B6AA">JIT env leases &amp; Remote MCP (/mcp)</text>
+  <text x="66" y="348" class="sans" font-size="12" fill="#B4B6AA">Web Console · Passkey / WebAuthn</text>
+
+  <!-- 1C: Local-First Sync -->
+  <rect x="52" y="394" width="254" height="134" rx="8" fill="#171C19" stroke="#262D29" stroke-width="1" />
+  <text x="66" y="418" class="sans" font-size="14" font-weight="600" fill="#F0F2F1">Local-First Vault Sync</text>
+  <text x="66" y="440" class="sans" font-size="12" fill="#B4B6AA">Martin Kleppmann mixed-version</text>
+  <text x="66" y="458" class="sans" font-size="12" fill="#B4B6AA">compatibility &amp; offline resilience</text>
+  <text x="66" y="480" class="sans" font-size="12" fill="#B4B6AA">Bitwarden mobile sync · Realtime WS</text>
+  <rect x="66" y="492" width="226" height="24" rx="5" fill="#1E2521" />
+  <text x="76" y="508" class="mono" font-size="12" fill="#F0F2F1">Argon2id -&gt; AES-256-GCM</text>
+
+  <!-- ========================================================= -->
+  <!-- COLUMN 2: EDGE CONTROL & STORAGE (CLOUDFLARE)             -->
+  <!-- ========================================================= -->
+  <g filter="url(#card-shadow)">
+    <rect x="390" y="88" width="384" height="456" rx="10" fill="#121614" stroke="#B84312" stroke-width="1.5" />
+  </g>
+  <text x="408" y="114" class="sans" font-size="12" font-weight="600" letter-spacing="0.8" fill="#F6833B">02 · EDGE CONTROL &amp; STORAGE (CLOUDFLARE)</text>
+
+  <!-- 2A: Cloudflare Edge Worker -->
+  <rect x="406" y="130" width="352" height="96" rx="8" fill="#231710" stroke="#B84312" stroke-width="1" />
+  <text x="422" y="154" class="sans" font-size="15" font-weight="600" fill="#F0F2F1">Cloudflare Edge Worker</text>
+  <text x="422" y="176" class="sans" font-size="12" fill="#B4B6AA">AuthN/AuthZ · SSRF · 172 Typed DO RPCs</text>
+  <rect x="422" y="188" width="320" height="26" rx="5" fill="#121614" stroke="#262D29" stroke-width="1" />
+  <text x="434" y="205" class="mono" font-size="12" font-weight="600" fill="#F6833B">DO_HTTP_GLUE_RATCHET = {} (0 glue)</text>
+
+  <!-- Internal connector Worker -> 5 DOs -->
+  <path d="M 582 226 L 582 244" fill="none" stroke="#F6833B" stroke-width="1.6" marker-end="url(#arrow-accent)" />
+
+  <!-- 2B: 5 SQLite Durable Objects -->
+  <rect x="406" y="246" width="352" height="196" rx="8" fill="#171C19" stroke="#262D29" stroke-width="1" />
+  <text x="422" y="270" class="sans" font-size="14" font-weight="600" fill="#F0F2F1">5 SQLite-Backed Durable Objects</text>
+
+  <!-- DO Rows -->
+  <rect x="420" y="282" width="324" height="26" rx="5" fill="#121614" stroke="#262D29" stroke-width="0.9" />
+  <text x="430" y="299" class="mono" font-size="12" font-weight="600" fill="#F0F2F1">AccountDO</text>
+  <text x="518" y="299" class="sans" font-size="12" fill="#B4B6AA">Account state, Passkeys &amp; OIDC</text>
+
+  <rect x="420" y="313" width="324" height="26" rx="5" fill="#121614" stroke="#262D29" stroke-width="0.9" />
+  <text x="430" y="330" class="mono" font-size="12" font-weight="600" fill="#F0F2F1">IdentityDO</text>
+  <text x="518" y="330" class="sans" font-size="12" fill="#B4B6AA">Per-site aliases &amp; DMARC ledger</text>
+
+  <rect x="420" y="344" width="324" height="26" rx="5" fill="#121614" stroke="#262D29" stroke-width="0.9" />
+  <text x="430" y="361" class="mono" font-size="12" font-weight="600" fill="#F0F2F1">VaultDO</text>
+  <text x="518" y="361" class="sans" font-size="12" fill="#B4B6AA">ZK ciphertext &amp; Bitwarden sync</text>
+
+  <rect x="420" y="375" width="324" height="26" rx="5" fill="#121614" stroke="#262D29" stroke-width="0.9" />
+  <text x="430" y="392" class="mono" font-size="12" font-weight="600" fill="#F0F2F1">GatewayDO</text>
+  <text x="518" y="392" class="sans" font-size="12" fill="#B4B6AA">Encrypted keys, quotas &amp; audit</text>
+
+  <rect x="420" y="406" width="324" height="26" rx="5" fill="#121614" stroke="#262D29" stroke-width="0.9" />
+  <text x="430" y="423" class="mono" font-size="12" font-weight="600" fill="#F0F2F1">RealtimeDO</text>
+  <text x="518" y="423" class="sans" font-size="12" fill="#B4B6AA">WebSocket / SSE OTP &amp; HITL push</text>
+
+  <!-- Internal connector 5 DOs -> R2/Email -->
+  <path d="M 582 442 L 582 456" fill="none" stroke="#8E9288" stroke-width="1.5" marker-end="url(#arrow-muted)" />
+
+  <!-- 2C: Optional R2 & Email Routing -->
+  <rect x="406" y="458" width="352" height="70" rx="8" fill="#171C19" stroke="#262D29" stroke-width="1" />
+  <text x="422" y="481" class="sans" font-size="14" font-weight="600" fill="#F0F2F1">Optional R2 &amp; Email Routing</text>
+  <text x="422" y="502" class="sans" font-size="12" fill="#B4B6AA">R2 raw .eml + HTML · Catch-all &amp; SEND_EMAIL</text>
+  <text x="422" y="520" class="mono" font-size="12" fill="#8E9288">Zero secrets required · Workers Free ready</text>
+
+  <!-- ========================================================= -->
+  <!-- COLUMN 3: NATIVE OIDC IDP + AGENT CUSTODY GATEWAY         -->
+  <!-- ========================================================= -->
+
+  <!-- 3A: Native OIDC IdP -->
+  <g filter="url(#card-shadow)">
+    <rect x="842" y="88" width="322" height="196" rx="10" fill="#121614" stroke="#262D29" stroke-width="1.2" />
+  </g>
+  <text x="860" y="114" class="sans" font-size="12" font-weight="600" letter-spacing="0.8" fill="#60A5FA">03 · NATIVE OIDC IDP</text>
+  <text x="860" y="140" class="sans" font-size="14" font-weight="600" fill="#F0F2F1">Federated Identity Provider</text>
+  <rect x="860" y="152" width="286" height="26" rx="5" fill="#101D2E" />
+  <text x="870" y="169" class="mono" font-size="12" fill="#60A5FA">/.well-known/openid-configuration</text>
+  <text x="860" y="198" class="sans" font-size="12" fill="#B4B6AA">Mandatory PKCE S256 · ES256 JWKS</text>
+  <text x="860" y="218" class="sans" font-size="12" fill="#B4B6AA">Fail-closed federated claim projection:</text>
+  <rect x="860" y="230" width="286" height="36" rx="6" fill="#171C19" stroke="#262D29" stroke-width="1" />
+  <text x="872" y="253" class="mono" font-size="12" font-weight="600" fill="#F0F2F1">norma_spaces &amp; cardo_roles</text>
+
+  <!-- 3B: Agent Key-Custody Gateway & Remote MCP -->
+  <g filter="url(#card-shadow)">
+    <rect x="842" y="300" width="322" height="244" rx="10" fill="#121614" stroke="#B84312" stroke-width="1.3" />
+  </g>
+  <text x="860" y="326" class="sans" font-size="12" font-weight="600" letter-spacing="0.8" fill="#F6833B">04 · AGENT CUSTODY &amp; REMOTE MCP</text>
+  <text x="860" y="352" class="sans" font-size="14" font-weight="600" fill="#F0F2F1">Blind Credential Proxy</text>
+  <rect x="860" y="364" width="286" height="26" rx="5" fill="#231710" />
+  <text x="870" y="381" class="mono" font-size="12" font-weight="600" fill="#F6833B">/api/v1/gateway/{invoke,lease}</text>
+  <text x="860" y="409" class="sans" font-size="12" fill="#B4B6AA">HITL 202 pending_approval WebAuthn gate</text>
+  <text x="860" y="429" class="sans" font-size="12" fill="#B4B6AA">WebCrypto HMAC / AWS SigV4 · Path globs</text>
+
+  <!-- Anthropic MCP 4 Laws Box -->
+  <rect x="860" y="442" width="286" height="86" rx="6" fill="#171C19" stroke="#262D29" stroke-width="1" />
+  <text x="872" y="462" class="sans" font-size="12" font-weight="600" fill="#F0F2F1">Anthropic MCP 4 Laws</text>
+  <text x="872" y="482" class="sans" font-size="12" fill="#B4B6AA">• Actionable Errors · Zero Secret Echo</text>
+  <text x="872" y="500" class="sans" font-size="12" fill="#B4B6AA">• 16 KiB Bounded Output Cap</text>
+  <text x="872" y="518" class="sans" font-size="12" fill="#B4B6AA">• Lethal-Trifecta Egress Guard</text>
+
+  <!-- ========================================================= -->
+  <!-- BOTTOM STRIP: CNSA 2.0 HYBRID PQC FOUNDATION              -->
+  <!-- ========================================================= -->
+  <g filter="url(#card-shadow)">
+    <rect x="36" y="576" width="1128" height="78" rx="10" fill="#121614" stroke="#39433D" stroke-width="1.2" />
+  </g>
+  <text x="56" y="604" class="sans" font-size="12" font-weight="600" letter-spacing="0.8" fill="#34D399">05 · CNSA 2.0 HYBRID PQC &amp; ZERO-KNOWLEDGE FOUNDATION</text>
+  <text x="56" y="628" class="sans" font-size="12" fill="#B4B6AA">Client-side envelope encryption &amp; PQC audit signing across Vault &amp; Edge</text>
+
+  <!-- Spec Chip 1: KEM -->
+  <rect x="546" y="590" width="204" height="50" rx="6" fill="#0E241C" stroke="#262D29" stroke-width="1" />
+  <text x="558" y="609" class="sans" font-size="12" font-weight="600" fill="#34D399">Hybrid Key Exchange</text>
+  <text x="558" y="629" class="mono" font-size="12" fill="#F0F2F1">ECDH-P384 + ML-KEM-1024</text>
+
+  <!-- Spec Chip 2: Signatures -->
+  <rect x="762" y="590" width="196" height="50" rx="6" fill="#0E241C" stroke="#262D29" stroke-width="1" />
+  <text x="774" y="609" class="sans" font-size="12" font-weight="600" fill="#34D399">Hybrid Signatures</text>
+  <text x="774" y="629" class="mono" font-size="12" fill="#F0F2F1">ECDSA-P384 + ML-DSA-87</text>
+
+  <!-- Spec Chip 3: Vault -->
+  <rect x="970" y="590" width="178" height="50" rx="6" fill="#0E241C" stroke="#262D29" stroke-width="1" />
+  <text x="982" y="609" class="sans" font-size="12" font-weight="600" fill="#34D399">Zero-Knowledge Vault</text>
+  <text x="982" y="629" class="mono" font-size="12" fill="#F0F2F1">AES-256-GCM (AAD)</text>
+
+  <!-- ========================================================= -->
+  <!-- ORTHOGONAL CONNECTORS                                     -->
+  <!-- ========================================================= -->
+  <!-- Col 1 <-> Col 2 (Worker HTTPS/WS) -->
+  <path d="M 324 178 L 386 178" fill="none" stroke="#F6833B" stroke-width="1.6" marker-start="url(#arrow-accent)" marker-end="url(#arrow-accent)" />
+  <text x="356" y="168" text-anchor="middle" class="mono" font-size="12" fill="#B4B6AA">HTTPS</text>
+
+  <!-- Col 1 <-> Col 2 (Local-First Sync to VaultDO/RealtimeDO) -->
+  <path d="M 324 458 L 356 458 L 356 357 L 386 357" fill="none" stroke="#8E9288" stroke-width="1.5" marker-start="url(#arrow-muted)" marker-end="url(#arrow-muted)" />
+  <text x="356" y="476" text-anchor="middle" class="mono" font-size="12" fill="#8E9288">Sync</text>
+
+  <!-- Col 2 -> Col 3A (Worker/AccountDO -> Native OIDC IdP) -->
+  <path d="M 776 178 L 838 178" fill="none" stroke="#8E9288" stroke-width="1.6" marker-end="url(#arrow-muted)" />
+  <text x="808" y="168" text-anchor="middle" class="mono" font-size="12" fill="#B4B6AA">OIDC</text>
+
+  <!-- Col 2 <-> Col 3B (GatewayDO <-> Agent Custody & Remote MCP) -->
+  <path d="M 776 388 L 838 388" fill="none" stroke="#F6833B" stroke-width="1.6" marker-start="url(#arrow-accent)" marker-end="url(#arrow-accent)" />
+  <text x="808" y="378" text-anchor="middle" class="mono" font-size="12" fill="#B4B6AA">MCP</text>
+
+  <!-- Bottom PQC Strip -> Columns 1, 2, 3 -->
+  <path d="M 179 576 L 179 548" fill="none" stroke="#8E9288" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrow-muted)" />
+  <path d="M 582 576 L 582 548" fill="none" stroke="#8E9288" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrow-muted)" />
+  <path d="M 1003 576 L 1003 548" fill="none" stroke="#8E9288" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrow-muted)" />
+</svg>
