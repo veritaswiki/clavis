@@ -3,7 +3,7 @@ import type { AliasStatus, IdentityDTO, MailSummaryDTO, TraceSenderDTO } from '@
 import type { InboundMailRecord } from '../email/types';
 import type { Env } from '../env';
 import { getVaultStub } from '../lib/account';
-import { doRpc, internalError, internalJson } from '../lib/do';
+import { doRpc, internalError, internalJson, parseRpcJsonObject, responseToRpcJson, type RpcJsonResult } from '../lib/do';
 import { DoSql } from '../lib/do-sql';
 import { canTransition } from '../lib/domain';
 import { nowIso } from '../lib/ids';
@@ -92,6 +92,28 @@ export class IdentityDO extends DurableObject<Env> implements IdentityDORpc {
 
   async traceSendersRpc(): Promise<TraceSenderDTO[]> {
     return traceSenders(this.store);
+  }
+
+  async initIdentityRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid identity init payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(this.init(parsed.value as { identity?: IdentityDTO }));
+  }
+
+  async setMailArchivedRpc(id: string, archived: boolean): Promise<RpcJsonResult> {
+    return responseToRpcJson(setMailArchived(this.store, id, { archived }));
+  }
+
+  async deleteMailRpc(id: string): Promise<RpcJsonResult> {
+    return responseToRpcJson(deleteMail(this.store, id));
+  }
+
+  async purgeMailBeforeRpc(cutoffIso: string): Promise<RpcJsonResult> {
+    return responseToRpcJson(purgeMailBefore(this.store, { cutoffIso }));
+  }
+
+  async exportLegacyVaultRpc(): Promise<RpcJsonResult> {
+    return responseToRpcJson(internalJson(exportLegacyVault(this.store)));
   }
 
   private migrate(): void {

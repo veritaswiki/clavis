@@ -7,7 +7,7 @@ import {
 } from '@clavis/shared';
 import type { Env } from '../env';
 import { getAccountStub, getIdentityStub, getRealtimeStub } from './account';
-import { createDoLockGuard, DOError, doDelete, doPost, doRpc, withDoLock } from './do';
+import { createDoLockGuard, DOError, doRpc, doRpcJson, withDoLock } from './do';
 import { ApiError } from './http';
 
 /**
@@ -107,18 +107,21 @@ export async function provisionIdentity(
         name: 'create_account_identity',
         execute: async (ctx) => {
           const created = await withDoLock(lockGuard, 'AccountDO', () =>
-            doPost<IdentityDTO>(getAccountStub(env), '/identities', {
-              ...payload,
-              ...(input.audit ? { audit: input.audit } : {}),
-            }),
+            doRpcJson<IdentityDTO>('account.createIdentity', () =>
+              getAccountStub(env).createIdentityRpc(
+                JSON.stringify({
+                  ...payload,
+                  ...(input.audit ? { audit: input.audit } : {}),
+                }),
+              ),
+            ),
           );
           ctx.created = created;
           return created;
         },
         compensate: async (_ctx, created: IdentityDTO) => {
-          await doDelete(
-            getAccountStub(env),
-            `/identities/${encodeURIComponent(created.id)}`,
+          await doRpcJson('account.deleteIdentity', () =>
+            getAccountStub(env).deleteIdentityRpc(created.id),
           ).catch(() => undefined);
         },
       },
@@ -127,7 +130,11 @@ export async function provisionIdentity(
         execute: async (ctx) => {
           const created = ctx.created!;
           await withDoLock(lockGuard, 'IdentityDO', () =>
-            doPost(getIdentityStub(env, created.id), '/init', { identity: created }),
+            doRpcJson('identity.init', () =>
+              getIdentityStub(env, created.id).initIdentityRpc(
+                JSON.stringify({ identity: created }),
+              ),
+            ),
           );
           return { initialized: true };
         },

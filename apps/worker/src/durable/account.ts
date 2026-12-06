@@ -11,12 +11,28 @@ import type {
   PushSubscriptionSummaryDTO,
 } from '@clavis/shared';
 import type { Env } from '../env';
-import { internalError } from '../lib/do';
+import { internalError, internalJson, parseRpcJsonObject, responseToRpcJson, type RpcJsonResult } from '../lib/do';
 import { DoSql, SlidingWindowRateLimiter } from '../lib/do-sql';
 import { purgeStaleAnomalySignals } from './account/anomaly-guard';
 import { verifyAccountAuditLedger } from './account/audit-ledger';
 import { signAuditCheckpointResult } from './account/audit-signing';
-import { consumeOwnerAuthProofResult, getAccountStateSnapshot } from './account/auth';
+import {
+  changeOwnerPassword,
+  checkLoginRateLimit,
+  checkPasskeyOptionsRateLimit,
+  completeSetup,
+  consumeOwnerAuthProofResult,
+  ensureOwnerWebAuthnUserId,
+  getAccountStateSnapshot,
+  getVaultKey,
+  loginOwner,
+  loginOwnerByPasskey,
+  recordPasskeyLoginFailure,
+  setDomain,
+  setVaultKey,
+  setupOwner,
+  verifyOwnerPassphrase,
+} from './account/auth';
 import { getFeatureFlagOverrides, setFeatureFlagOverridesResult } from './account/feature-flags';
 import {
   abortIdempotencyResult,
@@ -25,12 +41,16 @@ import {
   purgeExpiredIdempotencyKeys,
 } from './account/idempotency-store';
 import {
+  createIdentity,
+  deleteIdentity,
   findIdentity,
   listIdentities,
   lookupIdentityResult,
   recordMailStatsResult,
   recordVaultCountResult,
   resolveAliasResult,
+  syncMailStats,
+  syncMailStatsBatch,
   updateIdentityResult,
 } from './account/identities';
 import {
@@ -42,6 +62,7 @@ import {
   listAliasKeys,
   listPushSubscriptions,
   listPushSubscriptionsInternal,
+  recordMailRetentionPurge,
   recordPushDeliveryResult,
   revokeAliasKeyResult,
   savePushSubscriptionResult,
@@ -50,13 +71,29 @@ import {
   setOtpForwardingResult,
   validateAliasKeyResult,
 } from './account/mobile-settings';
+import {
+  approveOidcAuthorize,
+  getOidcJwks,
+  redeemOidcToken,
+  resolveOidcUserInfo,
+  validateOidcAuthorize,
+} from './account/oidc';
+import { createOidcClient, deleteOidcClient, listOidcClients } from './account/oidc-clients';
 import { getAccountSecuritySummary, routeAccountRequest } from './account/router';
 import { migrateAccountSchema } from './account/schema';
 import {
   addAuditResult,
+  consumePairing,
   consumeRealtimeTicketResult,
+  createPairing,
   createRealtimeTicketResult,
+  listActiveSessions,
   listAuditResult,
+  listExtensionTokens,
+  revokeExtensionToken,
+  revokeOtherSessions,
+  revokeSession,
+  revokeSessionById,
   validateSessionResult,
 } from './account/sessions-pairing';
 import type { AccountState, AccountStore, SessionValidation } from './account/types';
@@ -292,6 +329,182 @@ export class AccountDO extends DurableObject<Env> implements AccountDORpc {
 
   async abortIdempotencyRpc(key: string): Promise<{ ok: boolean }> {
     return abortIdempotencyResult(this.store, key);
+  }
+
+  async createIdentityRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid identity payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(await createIdentity(this.store, parsed.value as never));
+  }
+
+  async deleteIdentityRpc(id: string): Promise<RpcJsonResult> {
+    return responseToRpcJson(deleteIdentity(this.store, id));
+  }
+
+  async syncMailStatsRpc(id: string, payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid mail stats payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(syncMailStats(this.store, id, parsed.value as never));
+  }
+
+  async syncMailStatsBatchRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid mail stats batch payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(syncMailStatsBatch(this.store, parsed.value as never));
+  }
+
+  async recordMailRetentionPurgeRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid retention purge payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(recordMailRetentionPurge(this.store, parsed.value as never));
+  }
+
+  async setupOwnerRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid setup payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(await setupOwner(this.store, parsed.value as never));
+  }
+
+  async setDomainRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid domain payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(await setDomain(this.store, parsed.value as never));
+  }
+
+  async setVaultKeyRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid vault key payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(await setVaultKey(this.store, parsed.value as never));
+  }
+
+  async completeSetupRpc(): Promise<RpcJsonResult> {
+    return responseToRpcJson(await completeSetup(this.store));
+  }
+
+  async getOwnerWebAuthnUserRpc(): Promise<RpcJsonResult> {
+    return responseToRpcJson(ensureOwnerWebAuthnUserId(this.store));
+  }
+
+  async verifyOwnerPassphraseRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid owner passphrase payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(await verifyOwnerPassphrase(this.store, parsed.value as never));
+  }
+
+  async getOidcJwksRpc(): Promise<RpcJsonResult> {
+    return responseToRpcJson(await getOidcJwks(this.store));
+  }
+
+  async listOidcClientsRpc(): Promise<RpcJsonResult> {
+    return responseToRpcJson(internalJson(listOidcClients(this.store)));
+  }
+
+  async createOidcClientRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid OIDC client payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(await createOidcClient(this.store, parsed.value as never));
+  }
+
+  async deleteOidcClientRpc(clientId: string, ip?: string | null): Promise<RpcJsonResult> {
+    return responseToRpcJson(await deleteOidcClient(this.store, clientId, ip ?? null));
+  }
+
+  async validateOidcAuthorizeRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid OIDC authorize payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(validateOidcAuthorize(this.store, parsed.value as never));
+  }
+
+  async approveOidcAuthorizeRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid OIDC approve payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(await approveOidcAuthorize(this.store, parsed.value as never));
+  }
+
+  async redeemOidcTokenRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid OIDC token payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(await redeemOidcToken(this.store, parsed.value as never));
+  }
+
+  async resolveOidcUserInfoRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid OIDC userinfo payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(await resolveOidcUserInfo(this.store, parsed.value as never));
+  }
+
+  async loginOwnerRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid login payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(await loginOwner(this.store, parsed.value as never));
+  }
+
+  async checkPasskeyOptionsRateLimitRpc(ip: string): Promise<RpcJsonResult> {
+    return responseToRpcJson(checkPasskeyOptionsRateLimit(this.store, { ip }));
+  }
+
+  async checkLoginRateLimitRpc(ip: string): Promise<RpcJsonResult> {
+    return responseToRpcJson(checkLoginRateLimit(this.store, { ip }));
+  }
+
+  async recordPasskeyLoginFailureRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid passkey failure payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(await recordPasskeyLoginFailure(this.store, parsed.value as never));
+  }
+
+  async loginOwnerByPasskeyRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid passkey login payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(await loginOwnerByPasskey(this.store, parsed.value as never));
+  }
+
+  async changeOwnerPasswordRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid change password payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(await changeOwnerPassword(this.store, parsed.value as never));
+  }
+
+  async revokeSessionRpc(token: string): Promise<RpcJsonResult> {
+    return responseToRpcJson(await revokeSession(this.store, { token }));
+  }
+
+  async createPairingRpc(): Promise<RpcJsonResult> {
+    return responseToRpcJson(await createPairing(this.store));
+  }
+
+  async consumePairingRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid pairing payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(await consumePairing(this.store, parsed.value as never));
+  }
+
+  async listExtensionTokensRpc(): Promise<RpcJsonResult> {
+    return responseToRpcJson(internalJson(listExtensionTokens(this.store)));
+  }
+
+  async revokeExtensionTokenRpc(id: string): Promise<RpcJsonResult> {
+    return responseToRpcJson(await revokeExtensionToken(this.store, { id }));
+  }
+
+  async listActiveSessionsRpc(currentSessionId?: string | null): Promise<RpcJsonResult> {
+    return responseToRpcJson(internalJson(listActiveSessions(this.store, currentSessionId ?? null)));
+  }
+
+  async revokeOtherSessionsRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid revoke-others payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(await revokeOtherSessions(this.store, parsed.value as never));
+  }
+
+  async revokeSessionByIdRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid revoke-by-id payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(await revokeSessionById(this.store, parsed.value as never));
+  }
+
+  async getVaultKeyRpc(): Promise<RpcJsonResult> {
+    return responseToRpcJson(getVaultKey(this.store));
   }
 
   override async alarm(): Promise<void> {

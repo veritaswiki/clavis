@@ -1,3 +1,4 @@
+import type { RpcJsonResult } from '../../lib/do';
 import type {
   AliasKeyCreatedDTO,
   AliasKeyDTO,
@@ -281,4 +282,38 @@ export interface AccountDORpc extends Rpc.DurableObjectBranded {
   beginIdempotencyRpc(input: IdempotencyBeginRpcInput): Promise<IdempotencyBeginRpcResult>;
   completeIdempotencyRpc(input: IdempotencyCompleteRpcInput): Promise<{ ok: boolean }>;
   abortIdempotencyRpc(key: string): Promise<{ ok: boolean }>;
+  createIdentityRpc(payloadJson: string): Promise<RpcJsonResult>;
+  deleteIdentityRpc(id: string): Promise<RpcJsonResult>;
+  syncMailStatsRpc(id: string, payloadJson: string): Promise<RpcJsonResult>;
+  syncMailStatsBatchRpc(payloadJson: string): Promise<RpcJsonResult>;
+  recordMailRetentionPurgeRpc(payloadJson: string): Promise<RpcJsonResult>;
+  setupOwnerRpc(payloadJson: string): Promise<RpcJsonResult>;
+  setDomainRpc(payloadJson: string): Promise<RpcJsonResult>;
+  setVaultKeyRpc(payloadJson: string): Promise<RpcJsonResult>;
+  completeSetupRpc(): Promise<RpcJsonResult>;
+  getOwnerWebAuthnUserRpc(): Promise<RpcJsonResult>;
+  verifyOwnerPassphraseRpc(payloadJson: string): Promise<RpcJsonResult>;
+  getOidcJwksRpc(): Promise<RpcJsonResult>;
+  listOidcClientsRpc(): Promise<RpcJsonResult>;
+  createOidcClientRpc(payloadJson: string): Promise<RpcJsonResult>;
+  deleteOidcClientRpc(clientId: string, ip?: string | null): Promise<RpcJsonResult>;
+  validateOidcAuthorizeRpc(payloadJson: string): Promise<RpcJsonResult>;
+  approveOidcAuthorizeRpc(payloadJson: string): Promise<RpcJsonResult>;
+  redeemOidcTokenRpc(payloadJson: string): Promise<RpcJsonResult>;
+  resolveOidcUserInfoRpc(payloadJson: string): Promise<RpcJsonResult>;
+  loginOwnerRpc(payloadJson: string): Promise<RpcJsonResult>;
+  checkPasskeyOptionsRateLimitRpc(ip: string): Promise<RpcJsonResult>;
+  checkLoginRateLimitRpc(ip: string): Promise<RpcJsonResult>;
+  recordPasskeyLoginFailureRpc(payloadJson: string): Promise<RpcJsonResult>;
+  loginOwnerByPasskeyRpc(payloadJson: string): Promise<RpcJsonResult>;
+  changeOwnerPasswordRpc(payloadJson: string): Promise<RpcJsonResult>;
+  revokeSessionRpc(token: string): Promise<RpcJsonResult>;
+  createPairingRpc(): Promise<RpcJsonResult>;
+  consumePairingRpc(payloadJson: string): Promise<RpcJsonResult>;
+  listExtensionTokensRpc(): Promise<RpcJsonResult>;
+  revokeExtensionTokenRpc(id: string): Promise<RpcJsonResult>;
+  listActiveSessionsRpc(currentSessionId?: string | null): Promise<RpcJsonResult>;
+  revokeOtherSessionsRpc(payloadJson: string): Promise<RpcJsonResult>;
+  revokeSessionByIdRpc(payloadJson: string): Promise<RpcJsonResult>;
+  getVaultKeyRpc(): Promise<RpcJsonResult>;
 }

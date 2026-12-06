@@ -6,7 +6,7 @@ import type {
 } from '@clavis/shared';
 import type { AppEnv } from '../env';
 import { getAccountStub, getGatewayStub, requestIp } from '../lib/account';
-import { DOError, doDelete, doJson, doPost } from '../lib/do';
+import { DOError, doRpcJson } from '../lib/do';
 import { resolveRequestAppContext } from '../lib/domain';
 import { broadcastRealtime } from '../lib/effects';
 import {
@@ -30,16 +30,15 @@ gatewayWebAuthnRoutes.post('/webauthn/challenges', requireAuth, requireWeb, asyn
     fallbackMessage: 'Invalid challenge request',
   });
   const reqCtx = resolveRequestAppContext(c.req.url, null);
-  const created = await doPost<{ id: string; purpose: string; challenge: string; expiresAt: string }>(
-    getGatewayStub(c.env),
-    '/webauthn/challenges',
-    body,
+  const created = await doRpcJson<{ id: string; purpose: string; challenge: string; expiresAt: string }>(
+    'gateway.issueWebAuthnChallenge',
+    () => getGatewayStub(c.env).issueWebAuthnChallengeRpc(JSON.stringify(body)),
   );
   let userId: string | undefined;
   if (body.purpose === 'register') {
-    const ownerInfo = await doJson<{ webauthnUserId: string }>(
-      getAccountStub(c.env),
-      '/owner/webauthn-user',
+    const ownerInfo = await doRpcJson<{ webauthnUserId: string }>(
+      'account.getOwnerWebAuthnUser',
+      () => getAccountStub(c.env).getOwnerWebAuthnUserRpc(),
     ).catch(() => null);
     userId = ownerInfo?.webauthnUserId;
   }
@@ -55,9 +54,9 @@ gatewayWebAuthnRoutes.post('/webauthn/challenges', requireAuth, requireWeb, asyn
 });
 
 gatewayWebAuthnRoutes.get('/webauthn/credentials', requireAuth, requireWeb, async (c) => {
-  const data = await doJson<{ items: WebAuthnCredentialDTO[] }>(
-    getGatewayStub(c.env),
-    '/webauthn/credentials',
+  const data = await doRpcJson<{ items: WebAuthnCredentialDTO[] }>(
+    'gateway.listWebAuthnCredentials',
+    () => getGatewayStub(c.env).listWebAuthnCredentialsRpc(),
   );
   return c.json(data);
 });
@@ -65,10 +64,12 @@ gatewayWebAuthnRoutes.get('/webauthn/credentials', requireAuth, requireWeb, asyn
 gatewayWebAuthnRoutes.post('/webauthn/credentials', requireAuth, requireWeb, async (c) => {
   const body = await parseJson(c, registerWebAuthnSchema);
   const reqCtx = resolveRequestAppContext(c.req.url, null);
-  const created = await doPost<WebAuthnCredentialDTO>(
-    getGatewayStub(c.env),
-    '/webauthn/credentials',
-    { ...body, expectedOrigin: reqCtx.expectedOrigin },
+  const created = await doRpcJson<WebAuthnCredentialDTO>(
+    'gateway.registerWebAuthnCredential',
+    () =>
+      getGatewayStub(c.env).registerWebAuthnCredentialRpc(
+        JSON.stringify({ ...body, expectedOrigin: reqCtx.expectedOrigin }),
+      ),
   );
   return c.json(created, 201);
 });
@@ -85,15 +86,17 @@ gatewayWebAuthnRoutes.delete('/webauthn/credentials/:id', requireAuth, requireWe
     // B8: Verify owner passphrase directly in AccountDO without minting or leaking a web session,
     // and mint a short-lived credential-bound HMAC-SHA256 authorization proof for GatewayDO.
     try {
-      const verified = await doPost<{ valid: true; ownerAuthProof?: OwnerAuthProof }>(
-        getAccountStub(c.env),
-        '/owner/verify-passphrase',
-        {
-          secret: body.ownerPassphrase,
-          ip: requestIp(c),
-          credentialId: passkeyId,
-          sessionId: c.get('auth').tokenId,
-        },
+      const verified = await doRpcJson<{ valid: true; ownerAuthProof?: OwnerAuthProof }>(
+        'account.verifyOwnerPassphrase',
+        () =>
+          getAccountStub(c.env).verifyOwnerPassphraseRpc(
+            JSON.stringify({
+              secret: body.ownerPassphrase,
+              ip: requestIp(c),
+              credentialId: passkeyId,
+              sessionId: c.get('auth').tokenId,
+            }),
+          ),
       );
       ownerAuthProof = verified.ownerAuthProof;
     } catch (err) {
@@ -107,26 +110,26 @@ gatewayWebAuthnRoutes.delete('/webauthn/credentials/:id', requireAuth, requireWe
     }
   }
 
-  await doDelete(
-    getGatewayStub(c.env),
-    `/webauthn/credentials/${encodeURIComponent(passkeyId)}`,
-    {
-      challengeId: body.challengeId,
-      assertion: body.assertion,
-      expectedOrigin: reqCtx.expectedOrigin,
-      expectedRpId: reqCtx.expectedRpId,
-      ...(ownerAuthProof ? { ownerAuthProof } : {}),
-    },
+  await doRpcJson('gateway.deleteWebAuthnCredential', () =>
+    getGatewayStub(c.env).deleteWebAuthnCredentialRpc(
+      passkeyId,
+      JSON.stringify({
+        challengeId: body.challengeId,
+        assertion: body.assertion,
+        expectedOrigin: reqCtx.expectedOrigin,
+        expectedRpId: reqCtx.expectedRpId,
+        ...(ownerAuthProof ? { ownerAuthProof } : {}),
+      }),
+    ),
   );
   return c.json({ ok: true });
 });
 
 gatewayWebAuthnRoutes.get('/approvals', requireAuth, async (c) => {
-  const status = c.req.query('status');
-  const q = status ? `?status=${encodeURIComponent(status)}` : '';
-  const data = await doJson<{ items: ApprovalRequestDTO[]; trustWindows: TrustWindowDTO[] }>(
-    getGatewayStub(c.env),
-    `/approvals${q}`,
+  const status = c.req.query('status') ?? null;
+  const data = await doRpcJson<{ items: ApprovalRequestDTO[]; trustWindows: TrustWindowDTO[] }>(
+    'gateway.listApprovals',
+    () => getGatewayStub(c.env).listApprovalsRpc(status),
   );
   return c.json(data);
 });
@@ -134,14 +137,19 @@ gatewayWebAuthnRoutes.get('/approvals', requireAuth, async (c) => {
 gatewayWebAuthnRoutes.post('/approvals/:id/resolve', requireAuth, requireWeb, async (c) => {
   const body = await parseJson(c, resolveApprovalSchema);
   const reqCtx = resolveRequestAppContext(c.req.url, null);
-  const resolved = await doPost<{
+  const resolved = await doRpcJson<{
     approval: ApprovalRequestDTO;
     trustWindow: TrustWindowDTO | null;
-  }>(getGatewayStub(c.env), `/approvals/${encodeURIComponent(c.req.param('id'))}/resolve`, {
-    ...body,
-    expectedOrigin: reqCtx.expectedOrigin,
-    expectedRpId: reqCtx.expectedRpId,
-  });
+  }>('gateway.resolveApproval', () =>
+    getGatewayStub(c.env).resolveApprovalRpc(
+      c.req.param('id'),
+      JSON.stringify({
+        ...body,
+        expectedOrigin: reqCtx.expectedOrigin,
+        expectedRpId: reqCtx.expectedRpId,
+      }),
+    ),
+  );
   await broadcastRealtime(c.env, {
     type: 'gateway.approval_resolved',
     approvalId: resolved.approval.id,
@@ -151,9 +159,8 @@ gatewayWebAuthnRoutes.post('/approvals/:id/resolve', requireAuth, requireWeb, as
 });
 
 gatewayWebAuthnRoutes.delete('/trust-windows/:id', requireAuth, requireWeb, async (c) => {
-  await doDelete(
-    getGatewayStub(c.env),
-    `/trust-windows/${encodeURIComponent(c.req.param('id'))}`,
+  await doRpcJson('gateway.deleteTrustWindow', () =>
+    getGatewayStub(c.env).deleteTrustWindowRpc(c.req.param('id')),
   );
   return c.json({ ok: true });
 });

@@ -16,7 +16,7 @@ import {
 import type { AppEnv } from '../env';
 import { getGatewayStub } from '../lib/account';
 import { executeOwnerProbe } from '../lib/custody-probe';
-import { doDelete, doJson, doPatch, doPost, doPut, doRpc } from '../lib/do';
+import { doRpc, doRpcJson } from '../lib/do';
 import { broadcastRealtime } from '../lib/effects';
 import {
   createAgentSchema,
@@ -39,7 +39,7 @@ import { requireAuth, requireWeb } from '../middleware';
 export const gatewayAdminRoutes = new Hono<AppEnv>();
 
 gatewayAdminRoutes.get('/summary', requireAuth, async (c) => {
-  const stats = await doJson<GatewayStatsDTO>(getGatewayStub(c.env), '/summary');
+  const stats = await doRpcJson<GatewayStatsDTO>('gateway.getSummary', () => getGatewayStub(c.env).getSummaryRpc());
   const origin = new URL(c.req.url).origin;
   return c.json({
     ...stats,
@@ -59,25 +59,22 @@ gatewayAdminRoutes.post('/credentials', requireAuth, async (c) => {
   const auth = c.get('auth');
   const body = await parseJson(c, createCredentialSchema);
   const source = body.source ?? (auth.scope === 'extension' ? 'extension_capture' : 'console');
-  const created = await doPost<ServiceCredentialDTO>(getGatewayStub(c.env), '/credentials', {
-    ...body,
-    source,
-  });
+  const created = await doRpcJson<ServiceCredentialDTO>('gateway.createCredential', () =>
+    getGatewayStub(c.env).createCredentialRpc(JSON.stringify({ ...body, source })),
+  );
   return c.json(created, 201);
 });
 
 gatewayAdminRoutes.patch('/credentials/:id', requireAuth, requireWeb, async (c) => {
   const body = await parseJson(c, updateCredentialSchema);
-  const updated = await doPatch<ServiceCredentialDTO>(
-    getGatewayStub(c.env),
-    `/credentials/${encodeURIComponent(c.req.param('id'))}`,
-    body,
+  const updated = await doRpcJson<ServiceCredentialDTO>('gateway.updateCredential', () =>
+    getGatewayStub(c.env).updateCredentialRpc(c.req.param('id'), JSON.stringify(body)),
   );
   return c.json(updated);
 });
 
 gatewayAdminRoutes.delete('/credentials/:id', requireAuth, requireWeb, async (c) => {
-  await doDelete(getGatewayStub(c.env), `/credentials/${encodeURIComponent(c.req.param('id'))}`);
+  await doRpcJson('gateway.deleteCredential', () => getGatewayStub(c.env).deleteCredentialRpc(c.req.param('id')));
   return c.json({ ok: true });
 });
 
@@ -97,32 +94,29 @@ gatewayAdminRoutes.post('/credentials/:id/probe', requireAuth, requireWeb, async
 
 // Agents: extension can list agents (to assign captured keys); web manages create/update/kill/delete
 gatewayAdminRoutes.get('/agents', requireAuth, async (c) => {
-  const data = await doJson<{ items: AgentConnectionDTO[] }>(getGatewayStub(c.env), '/agents');
+  const data = await doRpcJson<{ items: AgentConnectionDTO[] }>('gateway.listAgents', () => getGatewayStub(c.env).listAgentsRpc());
   return c.json(data);
 });
 
 gatewayAdminRoutes.post('/agents', requireAuth, requireWeb, async (c) => {
   const body = await parseJson(c, createAgentSchema);
-  const created = await doPost<AgentConnectionCreatedDTO>(getGatewayStub(c.env), '/agents', body);
+  const created = await doRpcJson<AgentConnectionCreatedDTO>('gateway.createAgent', () => getGatewayStub(c.env).createAgentRpc(JSON.stringify(body)));
   return c.json(created, 201);
 });
 
 gatewayAdminRoutes.patch('/agents/:id', requireAuth, requireWeb, async (c) => {
   const body = await parseJson(c, updateAgentSchema);
-  const updated = await doPatch<AgentConnectionDTO>(
-    getGatewayStub(c.env),
-    `/agents/${encodeURIComponent(c.req.param('id'))}`,
-    body,
+  const updated = await doRpcJson<AgentConnectionDTO>('gateway.updateAgent', () =>
+    getGatewayStub(c.env).updateAgentRpc(c.req.param('id'), JSON.stringify(body)),
   );
   return c.json(updated);
 });
 
 gatewayAdminRoutes.post('/agents/:id/kill', requireAuth, requireWeb, async (c) => {
   const raw = (await safeJsonObject(c)) as { killed?: boolean };
-  const result = await doPost<AgentConnectionDTO & { revokedApprovalIds?: string[] }>(
-    getGatewayStub(c.env),
-    `/agents/${encodeURIComponent(c.req.param('id'))}/kill`,
-    raw,
+  const result = await doRpcJson<AgentConnectionDTO & { revokedApprovalIds?: string[] }>(
+    'gateway.toggleAgentKill',
+    () => getGatewayStub(c.env).toggleAgentKillRpc(c.req.param('id'), JSON.stringify(raw)),
   );
   const { revokedApprovalIds, ...agentDto } = result;
   if (Array.isArray(revokedApprovalIds)) {
@@ -138,83 +132,80 @@ gatewayAdminRoutes.post('/agents/:id/kill', requireAuth, requireWeb, async (c) =
 });
 
 gatewayAdminRoutes.delete('/agents/:id', requireAuth, requireWeb, async (c) => {
-  await doDelete(getGatewayStub(c.env), `/agents/${encodeURIComponent(c.req.param('id'))}`);
+  await doRpcJson('gateway.deleteAgent', () => getGatewayStub(c.env).deleteAgentRpc(c.req.param('id')));
   return c.json({ ok: true });
 });
 
 // Semantic Permission Matrix Rules
 gatewayAdminRoutes.get('/rules', requireAuth, requireWeb, async (c) => {
-  const agentId = c.req.query('agentId');
-  const q = agentId ? `?agentId=${encodeURIComponent(agentId)}` : '';
-  const data = await doJson<{ items: PermissionRuleDTO[] }>(getGatewayStub(c.env), `/rules${q}`);
+  const agentId = c.req.query('agentId') ?? null;
+  const data = await doRpcJson<{ items: PermissionRuleDTO[] }>('gateway.listRules', () =>
+    getGatewayStub(c.env).listRulesRpc(agentId),
+  );
   return c.json(data);
 });
 
 gatewayAdminRoutes.put('/rules', requireAuth, requireWeb, async (c) => {
   const body = await parseJson(c, upsertRuleSchema);
-  const saved = await doPut<PermissionRuleDTO>(getGatewayStub(c.env), '/rules', body);
+  const saved = await doRpcJson<PermissionRuleDTO>('gateway.upsertRule', () => getGatewayStub(c.env).upsertRuleRpc(JSON.stringify(body)));
   return c.json(saved);
 });
 
 gatewayAdminRoutes.delete('/rules/:id', requireAuth, requireWeb, async (c) => {
-  await doDelete(getGatewayStub(c.env), `/rules/${encodeURIComponent(c.req.param('id'))}`);
+  await doRpcJson('gateway.deleteRule', () => getGatewayStub(c.env).deleteRuleRpc(c.req.param('id')));
   return c.json({ ok: true });
 });
 
 // Daily Tool Quotas & Circuit Breaker
 gatewayAdminRoutes.get('/quotas', requireAuth, requireWeb, async (c) => {
-  const data = await doJson<{ quotas: ToolQuotaDTO[]; usage: ToolUsageDTO[] }>(
-    getGatewayStub(c.env),
-    '/quotas',
+  const data = await doRpcJson<{ quotas: ToolQuotaDTO[]; usage: ToolUsageDTO[] }>(
+    'gateway.listQuotas',
+    () => getGatewayStub(c.env).listQuotasRpc(),
   );
   return c.json(data);
 });
 
 gatewayAdminRoutes.put('/quotas', requireAuth, requireWeb, async (c) => {
   const body = await parseJson(c, upsertQuotaSchema);
-  const saved = await doPut<ToolQuotaDTO>(getGatewayStub(c.env), '/quotas', body);
+  const saved = await doRpcJson<ToolQuotaDTO>('gateway.upsertQuota', () => getGatewayStub(c.env).upsertQuotaRpc(JSON.stringify(body)));
   return c.json(saved);
 });
 
 gatewayAdminRoutes.post('/quotas/reset', requireAuth, requireWeb, async (c) => {
   const body = await parseJson(c, resetQuotaSchema);
-  await doPost(getGatewayStub(c.env), '/quotas/reset', body);
+  await doRpcJson('gateway.resetQuotaCircuit', () => getGatewayStub(c.env).resetQuotaCircuitRpc(JSON.stringify(body)));
   return c.json({ ok: true });
 });
 
 // Immutable Custody Audit & Cost Ledger
 gatewayAdminRoutes.get('/audit', requireAuth, requireWeb, async (c) => {
   const limit = c.req.query('limit') ?? '50';
-  const data = await doJson<{ items: CustodyAuditEntryDTO[] }>(
-    getGatewayStub(c.env),
-    `/audit?limit=${encodeURIComponent(limit)}`,
+  const data = await doRpcJson<{ items: CustodyAuditEntryDTO[] }>('gateway.listAudit', () =>
+    getGatewayStub(c.env).listAuditRpc(limit),
   );
   return c.json(data);
 });
 
 // Scoped Capability Tokens (external/team agent delegation)
 gatewayAdminRoutes.get('/capabilities', requireAuth, requireWeb, async (c) => {
-  const data = await doJson<{ items: CapabilityTokenDTO[] }>(
-    getGatewayStub(c.env),
-    '/capabilities',
+  const data = await doRpcJson<{ items: CapabilityTokenDTO[] }>('gateway.listCapabilities', () =>
+    getGatewayStub(c.env).listCapabilitiesRpc(),
   );
   return c.json(data);
 });
 
 gatewayAdminRoutes.post('/capabilities', requireAuth, requireWeb, async (c) => {
   const body = await parseJson(c, createCapabilitySchema);
-  const created = await doPost<CapabilityTokenCreatedDTO>(
-    getGatewayStub(c.env),
-    '/capabilities',
-    body,
+  const created = await doRpcJson<CapabilityTokenCreatedDTO>('gateway.createCapability', () =>
+    getGatewayStub(c.env).createCapabilityRpc(JSON.stringify(body)),
   );
   return c.json(created, 201);
 });
 
 gatewayAdminRoutes.delete('/capabilities/:id', requireAuth, requireWeb, async (c) => {
-  const res = await doDelete<{ ok: true; revokedApprovalIds?: string[] }>(
-    getGatewayStub(c.env),
-    `/capabilities/${encodeURIComponent(c.req.param('id'))}`,
+  const res = await doRpcJson<{ ok: true; revokedApprovalIds?: string[] }>(
+    'gateway.revokeCapability',
+    () => getGatewayStub(c.env).revokeCapabilityRpc(c.req.param('id')),
   );
   for (const approvalId of res.revokedApprovalIds ?? []) {
     await broadcastRealtime(c.env, { type: 'gateway.approval_resolved', approvalId, status: 'refused' });

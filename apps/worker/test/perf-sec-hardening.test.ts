@@ -316,7 +316,26 @@ describe('Phase B Worker performance & security hardening', () => {
                   }
                   const val = Reflect.get(stubTarget, stubProp, stubTarget);
                   if (typeof val === 'function') {
-                    return (...args: unknown[]) => Reflect.apply(val, stubTarget, args);
+                    return (...args: unknown[]) => {
+                      if (stubProp === 'listNativeItemsRpc') {
+                        log.push(args[0] ? `/native/items?identityId=${encodeURIComponent(String(args[0]))}` : '/native/items');
+                      } else if (stubProp === 'deltaNativeItemsRpc') {
+                        log.push(args[0] ? `/native/delta?${String(args[0])}` : '/native/delta');
+                      } else if (stubProp === 'createNativeItemRpc') {
+                        log.push('/native/items');
+                      } else if (stubProp === 'pendingLegacyImportsRpc') {
+                        log.push('/native/legacy-pending');
+                      } else if (stubProp === 'importLegacyVaultRpc') {
+                        log.push('/native/import-legacy');
+                      } else if (stubProp === 'markLegacyMigrationCompleteRpc') {
+                        log.push('/native/legacy-complete');
+                      } else if (stubProp === 'listIdentitiesRpc') {
+                        log.push('/identities');
+                      } else if (stubProp === 'exportLegacyVaultRpc') {
+                        log.push('/vault/export');
+                      }
+                      return Reflect.apply(val, stubTarget, args);
+                    };
                   }
                   return val;
                 },

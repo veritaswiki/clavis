@@ -206,17 +206,7 @@ function checkFile(filePath) {
 //   or direct DO stub .fetch() fails closed with ERROR [cf-do-http-glue-ratchet].
 // - Listed files may only shrink; when a file drops below its cap, tighten the ratchet here.
 const DO_HTTP_GLUE_ALLOWLIST_FILES = new Set(['apps/worker/src/lib/do.ts']);
-const DO_HTTP_GLUE_RATCHET = Object.freeze({
-  'apps/worker/src/routes/bitwarden-protocol.ts': 19,
-  'apps/worker/src/routes/gateway-admin.ts': 19,
-  'apps/worker/src/routes/vault.ts': 18,
-  'apps/worker/src/routes/auth.ts': 16,
-  'apps/worker/src/routes/oidc.ts': 10,
-  'apps/worker/src/routes/setup.ts': 10,
-  'apps/worker/src/routes/gateway-webauthn.ts': 9,
-  'apps/worker/src/lib/mail-ops.ts': 7,
-  'apps/worker/src/lib/effects.ts': 3,
-});
+const DO_HTTP_GLUE_RATCHET = Object.freeze({});
 const DO_HTTP_GLUE_CALL_RX = /\b(?:doJson|doPost|doPut|doPatch|doDelete|doRawFetch)\s*(?:<|\()/g;
 const RAW_DO_STUB_FETCH_RX = /\b(?:get(?:Account|Identity|Gateway|Vault|Realtime)Stub\s*\([^)]*\)|(?:account|identity|gateway|vault|realtime)Stub)\.fetch\s*\(/g;
 

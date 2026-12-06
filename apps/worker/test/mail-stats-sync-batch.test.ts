@@ -90,6 +90,34 @@ function createSpiedEnv(baseEnv: Env) {
                   return stubTarget.fetch(input as RequestInfo, init);
                 };
               }
+              if (stubProp === 'syncMailStatsBatchRpc') {
+                return async (payloadJson: string) => {
+                  onAccountFetch({
+                    method: 'POST',
+                    path: '/identities/mail-stats/sync-batch',
+                    body: JSON.parse(payloadJson),
+                  });
+                  return Reflect.apply(
+                    (stubTarget as unknown as Record<string, (...a: unknown[]) => unknown>).syncMailStatsBatchRpc,
+                    stubTarget,
+                    [payloadJson],
+                  );
+                };
+              }
+              if (stubProp === 'syncMailStatsRpc') {
+                return async (identityId: string, payloadJson: string) => {
+                  onAccountFetch({
+                    method: 'POST',
+                    path: `/identities/${encodeURIComponent(identityId)}/mail-stats/sync`,
+                    body: JSON.parse(payloadJson),
+                  });
+                  return Reflect.apply(
+                    (stubTarget as unknown as Record<string, (...a: unknown[]) => unknown>).syncMailStatsRpc,
+                    stubTarget,
+                    [identityId, payloadJson],
+                  );
+                };
+              }
               const value = Reflect.get(stubTarget, stubProp, stubTarget);
               if (typeof value === 'function') {
                 return (...args: unknown[]) => Reflect.apply(value, stubTarget, args);

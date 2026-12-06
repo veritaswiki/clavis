@@ -218,6 +218,12 @@ describe('Schema Migrations (#15), Query Batching (#16), Event Sourcing (#9), Wo
                 { error: { code: 'identity_init_boom', message: 'Simulated IdentityDO failure' } },
                 { status: 500 },
               ),
+            initIdentityRpc: async () => ({
+              ok: false,
+              status: 500,
+              code: 'identity_init_boom',
+              error: 'Simulated IdentityDO failure',
+            }),
           }) as unknown as DurableObjectStub,
       } as unknown as DurableObjectNamespace<IdentityDORpc>,
     };

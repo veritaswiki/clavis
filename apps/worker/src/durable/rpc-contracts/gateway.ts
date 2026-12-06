@@ -1,3 +1,4 @@
+import type { RpcJsonResult } from '../../lib/do';
 import type {
   ApprovalRequestDTO,
   AuditLedgerChainStatusDTO,
@@ -164,4 +165,32 @@ export interface GatewayDORpc extends Rpc.DurableObjectBranded {
   updateMailDraftRpc(id: string, input: UpdateMailDraftRpcInput): Promise<MailDraftRpcResult>;
   deleteMailDraftRpc(id: string): Promise<{ ok: boolean; status?: 404; code?: string; error?: string }>;
   recordMailDraftStatusRpc(id: string, input: RecordMailDraftStatusRpcInput): Promise<MailDraftRpcResult>;
+  issueWebAuthnChallengeRpc(payloadJson: string): Promise<RpcJsonResult>;
+  listWebAuthnCredentialsRpc(): Promise<RpcJsonResult>;
+  registerWebAuthnCredentialRpc(payloadJson: string): Promise<RpcJsonResult>;
+  deleteWebAuthnCredentialRpc(id: string, payloadJson?: string | null): Promise<RpcJsonResult>;
+  listApprovalsRpc(status?: string | null): Promise<RpcJsonResult>;
+  resolveApprovalRpc(id: string, payloadJson: string): Promise<RpcJsonResult>;
+  deleteTrustWindowRpc(id: string): Promise<RpcJsonResult>;
+  issueLoginPasskeyOptionsRpc(): Promise<RpcJsonResult>;
+  verifyLoginPasskeyAssertionRpc(payloadJson: string): Promise<RpcJsonResult>;
+  getSummaryRpc(): Promise<RpcJsonResult>;
+  createCredentialRpc(payloadJson: string): Promise<RpcJsonResult>;
+  updateCredentialRpc(id: string, payloadJson: string): Promise<RpcJsonResult>;
+  deleteCredentialRpc(id: string): Promise<RpcJsonResult>;
+  listAgentsRpc(): Promise<RpcJsonResult>;
+  createAgentRpc(payloadJson: string): Promise<RpcJsonResult>;
+  updateAgentRpc(id: string, payloadJson: string): Promise<RpcJsonResult>;
+  toggleAgentKillRpc(id: string, payloadJson: string): Promise<RpcJsonResult>;
+  deleteAgentRpc(id: string): Promise<RpcJsonResult>;
+  listRulesRpc(agentId?: string | null): Promise<RpcJsonResult>;
+  upsertRuleRpc(payloadJson: string): Promise<RpcJsonResult>;
+  deleteRuleRpc(id: string): Promise<RpcJsonResult>;
+  listQuotasRpc(): Promise<RpcJsonResult>;
+  upsertQuotaRpc(payloadJson: string): Promise<RpcJsonResult>;
+  resetQuotaCircuitRpc(payloadJson: string): Promise<RpcJsonResult>;
+  listAuditRpc(limit?: string | null): Promise<RpcJsonResult>;
+  listCapabilitiesRpc(): Promise<RpcJsonResult>;
+  createCapabilityRpc(payloadJson: string): Promise<RpcJsonResult>;
+  revokeCapabilityRpc(id: string): Promise<RpcJsonResult>;
 }

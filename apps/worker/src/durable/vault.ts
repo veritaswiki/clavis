@@ -1,13 +1,14 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { BitwardenStatusDTO } from '@clavis/shared';
 import type { Env } from '../env';
-import { internalError, internalJson } from '../lib/do';
+import { internalError, internalJson, parseRpcJsonObject, responseToRpcJson, type RpcJsonResult } from '../lib/do';
 import { safeJsonRequest } from '../lib/http';
 import { BwAttachmentService } from './vault/bw-attachments';
 import { BwAuthService } from './vault/bw-auth';
 import { BwStoreService } from './vault/bw-store';
 import { BwTokenService } from './vault/bw-tokens';
 import { VaultDb } from './vault/context';
+import { migrateVaultSchema } from './vault/schema';
 import { NativeVaultMigrations } from './vault/native-migrations';
 import { NativeVaultStore } from './vault/native-store';
 import type {
@@ -55,7 +56,7 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
     this.nativeStore = new NativeVaultStore(this.db);
     this.nativeMigrations = new NativeVaultMigrations(this.db);
     ctx.blockConcurrencyWhile(async () => {
-      this.migrate();
+      migrateVaultSchema(this.db.sql);
     });
   }
 
@@ -145,138 +146,219 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
     return this.nativeMigrations.resetLegacyMigrationStateResult(identityId);
   }
 
-  private migrate(): void {
-    this.db.sql.exec(`
-      CREATE TABLE IF NOT EXISTS bw_account (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        user_id TEXT NOT NULL,
-        email TEXT NOT NULL,
-        name TEXT,
-        master_hash_salt TEXT NOT NULL,
-        master_hash_verifier TEXT NOT NULL,
-        kdf INTEGER NOT NULL,
-        kdf_iterations INTEGER NOT NULL,
-        kdf_memory INTEGER,
-        kdf_parallelism INTEGER,
-        enc_key TEXT NOT NULL,
-        enc_private_key TEXT,
-        public_key TEXT,
-        security_stamp TEXT NOT NULL,
-        jwt_secret TEXT NOT NULL,
-        revision INTEGER NOT NULL DEFAULT 1,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+  async setNativeVaultKeyRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid native vault key payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(this.nativeMigrations.setNativeVaultKey(parsed.value as never));
+  }
+
+  async setBridgeKeyRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid bridge key payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(this.bwAuth.setBridgeKey(parsed.value as never));
+  }
+
+  async getNativeVaultKeyRpc(): Promise<RpcJsonResult> {
+    return responseToRpcJson(this.nativeMigrations.getNativeVaultKey());
+  }
+
+  async pendingLegacyImportsRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid legacy pending payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(internalJson(this.nativeMigrations.pendingLegacyImports(parsed.value as never)));
+  }
+
+  async markLegacyMigrationCompleteRpc(): Promise<RpcJsonResult> {
+    return responseToRpcJson(this.nativeMigrations.markLegacyMigrationComplete());
+  }
+
+  async importLegacyVaultRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid legacy import payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(this.nativeMigrations.importLegacyVault(parsed.value as never));
+  }
+
+  async listNativeItemsRpc(identityId?: string | null): Promise<RpcJsonResult> {
+    const url = new URL('https://do.local/native/items');
+    if (identityId) url.searchParams.set('identityId', identityId);
+    return responseToRpcJson(
+      internalJson({
+        ...this.nativeStore.listNativeItems(url),
+        legacyMigrated: this.nativeMigrations.isIdentityLegacyMigrated(identityId ?? null),
+      }),
+    );
+  }
+
+  async deltaNativeItemsRpc(queryString: string): Promise<RpcJsonResult> {
+    const url = new URL(`https://do.local/native/delta${queryString ? `?${queryString}` : ''}`);
+    const identityId = url.searchParams.get('identityId');
+    return responseToRpcJson(
+      internalJson({
+        ...this.nativeStore.deltaNativeItems(url),
+        legacyMigrated: this.nativeMigrations.isIdentityLegacyMigrated(identityId),
+      }),
+    );
+  }
+
+  async createNativeItemRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid native item payload');
+    if (!parsed.ok) return parsed.result;
+    const body = parsed.value;
+    if (
+      body.requireLegacyMigrated === true &&
+      !this.nativeMigrations.isIdentityLegacyMigrated(
+        typeof body.identityId === 'string' ? body.identityId : null,
       )
-    `);
-    this.db.sql.exec(`
-      CREATE TABLE IF NOT EXISTS bw_refresh_tokens (
-        token_hash TEXT PRIMARY KEY,
-        device_id TEXT NOT NULL,
-        device_name TEXT,
-        created_at TEXT NOT NULL,
-        expires_at TEXT NOT NULL,
-        revoked_at TEXT
-      )
-    `);
-    this.db.sql.exec(`
-      CREATE TABLE IF NOT EXISTS bw_folders (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        revision INTEGER NOT NULL DEFAULT 1,
-        revision_date TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      )
-    `);
-    this.db.sql.exec(`
-      CREATE TABLE IF NOT EXISTS bw_ciphers (
-        id TEXT PRIMARY KEY,
-        folder_id TEXT,
-        type INTEGER NOT NULL,
-        name TEXT NOT NULL,
-        payload_json TEXT NOT NULL,
-        revision INTEGER NOT NULL DEFAULT 1,
-        revision_date TEXT NOT NULL,
-        creation_date TEXT NOT NULL,
-        deleted_date TEXT
-      )
-    `);
-    this.db.sql.exec('CREATE INDEX IF NOT EXISTS bw_ciphers_updated ON bw_ciphers(revision_date DESC)');
-    this.db.sql.exec(`
-      CREATE TABLE IF NOT EXISTS bw_attachments (
-        id TEXT PRIMARY KEY,
-        cipher_id TEXT NOT NULL,
-        file_name TEXT NOT NULL,
-        key TEXT,
-        size INTEGER NOT NULL,
-        r2_key TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      )
-    `);
-    this.db.sql.exec('CREATE INDEX IF NOT EXISTS bw_attachments_cipher ON bw_attachments(cipher_id)');
-    this.db.sql.exec(`
-      CREATE TABLE IF NOT EXISTS bw_rate_limits (
-        key TEXT PRIMARY KEY,
-        count INTEGER NOT NULL,
-        window_start TEXT NOT NULL,
-        locked_until TEXT,
-        strikes INTEGER NOT NULL DEFAULT 0
-      )
-    `);
-    try {
-      this.db.sql.exec('ALTER TABLE bw_rate_limits ADD COLUMN strikes INTEGER NOT NULL DEFAULT 0');
-    } catch {
-      // Column already exists.
+    ) {
+      return responseToRpcJson(
+        internalError(428, 'legacy_migration_required', 'Legacy vault migration required'),
+      );
     }
-    this.db.sql.exec(`
-      CREATE TABLE IF NOT EXISTS bw_tombstones (
-        id TEXT PRIMARY KEY,
-        revision INTEGER NOT NULL,
-        deleted_at TEXT NOT NULL
-      )
-    `);
-    this.db.sql.exec(`
-      CREATE TABLE IF NOT EXISTS vault_meta (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-      )
-    `);
-    this.db.sql.exec(`
-      CREATE TABLE IF NOT EXISTS native_vault_items (
-        id TEXT PRIMARY KEY,
-        identity_id TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        blob_json TEXT NOT NULL,
-        revision INTEGER NOT NULL,
-        native_stale INTEGER NOT NULL DEFAULT 0,
-        deleted_at TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      )
-    `);
-    const nativeCols = this.db.sql.all<{ name: string }>('PRAGMA table_info(native_vault_items)');
-    if (!nativeCols.some((c) => c.name === 'native_stale')) {
-      this.db.sql.exec('ALTER TABLE native_vault_items ADD COLUMN native_stale INTEGER NOT NULL DEFAULT 0');
+    return responseToRpcJson(this.nativeStore.createNativeItem(body as never));
+  }
+
+  async migrateNativeKdfRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid KDF migration payload');
+    if (!parsed.ok) return parsed.result;
+    const body = parsed.value;
+    if (
+      body.requireLegacyMigrated === true &&
+      !this.nativeMigrations.isLegacyMigrationComplete()
+    ) {
+      return responseToRpcJson(
+        internalError(428, 'legacy_migration_required', 'Legacy vault migration required'),
+      );
     }
-    if (!nativeCols.some((c) => c.name === 'deleted_at')) {
-      this.db.sql.exec('ALTER TABLE native_vault_items ADD COLUMN deleted_at TEXT');
+    return responseToRpcJson(this.nativeMigrations.migrateNativeKdf(body as never));
+  }
+
+  async updateNativeItemRpc(id: string, payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid native item update payload');
+    if (!parsed.ok) return parsed.result;
+    const body = parsed.value;
+    if (
+      body.requireLegacyMigrated === true &&
+      !this.nativeMigrations.isIdentityLegacyMigrated(
+        typeof body.identityId === 'string' ? body.identityId : null,
+      )
+    ) {
+      return responseToRpcJson(
+        internalError(428, 'legacy_migration_required', 'Legacy vault migration required'),
+      );
     }
-    this.db.sql.exec('CREATE INDEX IF NOT EXISTS native_vault_identity ON native_vault_items(identity_id)');
-    this.db.sql.exec('CREATE INDEX IF NOT EXISTS native_vault_revision ON native_vault_items(revision)');
-    this.db.sql.exec(`
-      CREATE TABLE IF NOT EXISTS native_vault_tombstones (
-        id TEXT PRIMARY KEY,
-        identity_id TEXT NOT NULL,
-        revision INTEGER NOT NULL,
-        deleted_at TEXT NOT NULL
-      )
-    `);
-    this.db.sql.exec('CREATE INDEX IF NOT EXISTS native_tomb_rev ON native_vault_tombstones(revision)');
-    this.db.sql.exec(`
-      CREATE TABLE IF NOT EXISTS legacy_imports (
-        identity_id TEXT PRIMARY KEY,
-        imported_at TEXT NOT NULL
-      )
-    `);
+    return responseToRpcJson(this.nativeStore.updateNativeItem(id, body as never));
+  }
+
+  async deleteNativeItemRpc(id: string, queryString: string): Promise<RpcJsonResult> {
+    const url = new URL(`https://do.local/native/items/${encodeURIComponent(id)}${queryString ? `?${queryString}` : ''}`);
+    if (
+      url.searchParams.get('requireLegacyMigrated') === '1' &&
+      !this.nativeMigrations.isIdentityLegacyMigrated(url.searchParams.get('identityId'))
+    ) {
+      return responseToRpcJson(
+        internalError(428, 'legacy_migration_required', 'Legacy vault migration required'),
+      );
+    }
+    return responseToRpcJson(this.nativeStore.deleteNativeItem(id, url, {}));
+  }
+
+  async bwPreloginRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid prelogin payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(this.bwTokens.prelogin(parsed.value as never));
+  }
+
+  async bwIssueTokenRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid token payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(await this.bwTokens.issueToken(parsed.value as never));
+  }
+
+  async bwSyncRpc(queryString?: string | null): Promise<RpcJsonResult> {
+    const url = new URL(`https://do.local/sync${queryString ? `?${queryString}` : ''}`);
+    return responseToRpcJson(this.bwStore.sync(url));
+  }
+
+  async bwListFoldersRpc(): Promise<RpcJsonResult> {
+    return responseToRpcJson(internalJson(this.bwStore.listFolders()));
+  }
+
+  async bwCreateFolderRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid folder payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(this.bwStore.createFolder(parsed.value as never));
+  }
+
+  async bwGetFolderRpc(id: string): Promise<RpcJsonResult> {
+    return responseToRpcJson(this.bwStore.getFolder(id));
+  }
+
+  async bwUpdateFolderRpc(id: string, payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid folder update payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(this.bwStore.updateFolder(id, parsed.value as never));
+  }
+
+  async bwDeleteFolderRpc(id: string): Promise<RpcJsonResult> {
+    return responseToRpcJson(this.bwStore.deleteFolder(id));
+  }
+
+  async bwListCiphersRpc(origin: string): Promise<RpcJsonResult> {
+    const url = new URL(`https://do.local/ciphers?origin=${encodeURIComponent(origin)}`);
+    return responseToRpcJson(internalJson(this.bwStore.listCiphers(url)));
+  }
+
+  async bwCreateCipherRpc(payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid cipher payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(this.bwStore.createCipher(parsed.value as never));
+  }
+
+  async bwGetCipherRpc(id: string, origin: string): Promise<RpcJsonResult> {
+    const url = new URL(`https://do.local/ciphers/${encodeURIComponent(id)}?origin=${encodeURIComponent(origin)}`);
+    return responseToRpcJson(this.bwStore.getCipher(id, url));
+  }
+
+  async bwUpdateCipherRpc(id: string, queryString: string, payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid cipher update payload');
+    if (!parsed.ok) return parsed.result;
+    const url = new URL(`https://do.local/ciphers/${encodeURIComponent(id)}${queryString}`);
+    return responseToRpcJson(this.bwStore.updateCipher(id, parsed.value as never, url));
+  }
+
+  async bwSoftDeleteCipherRpc(id: string, queryString: string, payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid cipher soft-delete payload');
+    if (!parsed.ok) return parsed.result;
+    const url = new URL(`https://do.local/ciphers/${encodeURIComponent(id)}/delete${queryString}`);
+    return responseToRpcJson(this.bwStore.softDeleteCipher(id, url, parsed.value as never));
+  }
+
+  async bwRestoreCipherRpc(id: string, queryString: string, payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid cipher restore payload');
+    if (!parsed.ok) return parsed.result;
+    const url = new URL(`https://do.local/ciphers/${encodeURIComponent(id)}/restore${queryString}`);
+    return responseToRpcJson(this.bwStore.restoreCipher(id, url, parsed.value as never));
+  }
+
+  async bwHardDeleteCipherRpc(id: string, queryString: string, payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid cipher delete payload');
+    if (!parsed.ok) return parsed.result;
+    const url = new URL(`https://do.local/ciphers/${encodeURIComponent(id)}${queryString}`);
+    return responseToRpcJson(this.bwStore.hardDeleteCipher(id, url, parsed.value as never));
+  }
+
+  async bwAddAttachmentRpc(cipherId: string, payloadJson: string): Promise<RpcJsonResult> {
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid attachment payload');
+    if (!parsed.ok) return parsed.result;
+    return responseToRpcJson(this.bwAttachments.addAttachment(cipherId, parsed.value as never));
+  }
+
+  async bwGetAttachmentRpc(cipherId: string, attachmentId: string): Promise<RpcJsonResult> {
+    return responseToRpcJson(this.bwAttachments.getAttachment(cipherId, attachmentId));
+  }
+
+  async bwDeleteAttachmentRpc(cipherId: string, attachmentId: string): Promise<RpcJsonResult> {
+    return responseToRpcJson(this.bwAttachments.deleteAttachment(cipherId, attachmentId));
   }
 
   override async fetch(request: Request): Promise<Response> {
