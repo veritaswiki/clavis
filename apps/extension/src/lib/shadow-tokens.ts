@@ -6,6 +6,8 @@
  * Values mirror `apps/extension/src/styles.css` (dark default + light media query)
  * so every injected card matches the Clavis design system with zero palette drift.
  */
+export const OVERLAY_HOST_Z_INDEX = 2147483646;
+
 export const SHADOW_TOKENS_CSS = `
 @layer tokens, components;
 @layer tokens {
@@ -38,6 +40,7 @@ export const SHADOW_TOKENS_CSS = `
   --clv-ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
   --clv-ease-snappy: cubic-bezier(0.2, 0.9, 0.3, 1);
   --clv-ease-exit: cubic-bezier(0.32, 0, 0.67, 0);
+  --z-overlay-max: ${OVERLAY_HOST_Z_INDEX};
 }
 @media (prefers-color-scheme: light) {
   :host {

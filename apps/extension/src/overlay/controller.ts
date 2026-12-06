@@ -3,6 +3,7 @@ import type { MailSummaryDTO } from '@clavis/shared/types';
 import type { ContentTranslationKey } from '../i18n/content';
 import { createContentSession, type ContentSession } from '../lib/content-session';
 import { findFields, type DetectedFields } from '../lib/dom-utils';
+import { OVERLAY_HOST_Z_INDEX } from '../lib/shadow-tokens';
 import { createOverlayFieldActions } from './field-actions';
 import {
   attachOverlayDrag,
@@ -36,7 +37,7 @@ export function createClavisOverlay(session: ContentSession = createContentSessi
     'position:fixed',
     `left:${OVERLAY_MARGIN}px`,
     `top:${OVERLAY_MARGIN}px`,
-    'z-index:2147483646',
+    `z-index:${OVERLAY_HOST_Z_INDEX}`,
     `width:${OVERLAY_CARD_WIDTH}px`,
     'max-width:calc(100vw - 24px)',
     'pointer-events:none',

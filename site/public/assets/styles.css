@@ -72,6 +72,12 @@
   --radius-xs: 6px;
   --radius-sm: 8px;
   --radius-md: 12px;
+
+  /* Z-index ladder */
+  --z-drawer-backdrop: 44;
+  --z-drawer: 45;
+  --z-header: 50;
+  --z-skip-link: 200;
 }
 
 :root[data-theme='light'] {
@@ -238,7 +244,7 @@ kbd {
   position: fixed;
   top: -100px;
   left: 16px;
-  z-index: 200;
+  z-index: var(--z-skip-link);
   padding: 10px 16px;
   border-radius: var(--radius-sm);
   background: var(--brass);
@@ -269,7 +275,7 @@ kbd {
 .site-header {
   position: sticky;
   top: 0;
-  z-index: 50;
+  z-index: var(--z-header);
   height: var(--nav-h);
   background: var(--bg-nav);
   border-bottom: 1px solid var(--border);
@@ -433,7 +439,7 @@ kbd {
 .mobile-drawer-backdrop {
   position: fixed;
   inset: var(--nav-h) 0 0 0;
-  z-index: 44;
+  z-index: var(--z-drawer-backdrop);
   background: rgba(0, 0, 0, 0.56);
   backdrop-filter: blur(4px);
 }
@@ -448,7 +454,7 @@ kbd {
   top: var(--nav-h);
   left: 0;
   right: 0;
-  z-index: 45;
+  z-index: var(--z-drawer);
   max-height: calc(100dvh - var(--nav-h));
   overflow-y: auto;
   overscroll-behavior: contain;
