@@ -363,7 +363,7 @@ export class QuotasAuditStore {
     );
   }
 
-  async verifyAuditLedger(): Promise<Response> {
+  async verifyAuditLedgerResult(): Promise<AuditLedgerChainStatusDTO> {
     const totalEntries =
       this.sql.one<{ count: number }>('SELECT COUNT(*) AS count FROM custody_audit')?.count ?? 0;
     const legacyUnchainedEntries =
@@ -410,7 +410,11 @@ export class QuotasAuditStore {
       brokenAtSeq: res.brokenAtSeq,
       reason: res.reason,
     };
-    return internalJson(status);
+    return status;
+  }
+
+  async verifyAuditLedger(): Promise<Response> {
+    return internalJson(await this.verifyAuditLedgerResult());
   }
 
   private buildUsageSummaries(

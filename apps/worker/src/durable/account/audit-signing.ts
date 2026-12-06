@@ -2,6 +2,7 @@ import {
   utf8,
   type AuditCheckpointPayloadDTO,
   type HybridAuditPublicKeyDTO,
+  type HybridAuditSignatureDTO,
   type HybridSigAlgorithm,
 } from '@clavis/shared';
 import {
@@ -196,12 +197,21 @@ function isAuditCheckpointPayload(value: unknown): value is AuditCheckpointPaylo
   );
 }
 
-export async function signAuditCheckpointResponse(
+export async function signAuditCheckpointResult(
   store: AccountStore,
   body: unknown,
-): Promise<Response> {
+): Promise<{
+  ok: boolean;
+  status?: 400 | 500;
+  code?: string;
+  error?: string;
+  signature?: HybridAuditSignatureDTO;
+  publicKey?: HybridAuditPublicKeyDTO;
+  algorithm?: HybridSigAlgorithm;
+  verified?: boolean;
+}> {
   if (!isAuditCheckpointPayload(body)) {
-    return internalError(400, 'invalid_checkpoint', 'Audit checkpoint payload is invalid');
+    return { ok: false, status: 400, code: 'invalid_checkpoint', error: 'Audit checkpoint payload is invalid' };
   }
   const keypair = await ensureHybridAuditSigningKeypair(store);
   const isCnsa2 = keypair.algorithm === CNSA2_SIG_ALGORITHM;
@@ -212,12 +222,38 @@ export async function signAuditCheckpointResponse(
     ? await verifyCnsa2Payload(body, signature, keypair.publicKey)
     : await verifyHybridAuditPayload(body, signature, keypair.publicKey);
   if (!selfVerified) {
-    return internalError(500, 'signature_self_check_failed', 'Hybrid audit signature self-check failed');
+    return {
+      ok: false,
+      status: 500,
+      code: 'signature_self_check_failed',
+      error: 'Hybrid audit signature self-check failed',
+    };
   }
-  return internalJson({
+  return {
+    ok: true,
     signature,
     publicKey: keypair.publicKey,
     algorithm: keypair.algorithm,
     verified: true,
+  };
+}
+
+export async function signAuditCheckpointResponse(
+  store: AccountStore,
+  body: unknown,
+): Promise<Response> {
+  const res = await signAuditCheckpointResult(store, body);
+  if (!res.ok) {
+    return internalError(
+      res.status ?? 400,
+      res.code ?? 'invalid_checkpoint',
+      res.error ?? 'Audit checkpoint payload is invalid',
+    );
+  }
+  return internalJson({
+    signature: res.signature,
+    publicKey: res.publicKey,
+    algorithm: res.algorithm,
+    verified: res.verified,
   });
 }

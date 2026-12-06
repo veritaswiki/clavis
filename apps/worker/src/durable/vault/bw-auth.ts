@@ -92,24 +92,52 @@ export class BwAuthService {
     };
   }
 
-  keyMaterial(): Response {
+  keyMaterialResult(): {
+    ok: boolean;
+    status?: 404;
+    code?: string;
+    error?: string;
+    material?: BitwardenKeyMaterialDTO;
+  } {
     const acc = this.db.account();
-    if (!acc) return internalError(404, 'vault_not_configured', 'Mobile sync vault is not configured');
+    if (!acc) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'vault_not_configured',
+        error: 'Mobile sync vault is not configured',
+      };
+    }
     const { cipherCount, folderCount } = this.countEntities();
-    return internalJson({
-      email: acc.email,
-      kdf: acc.kdf,
-      kdfIterations: acc.kdf_iterations,
-      kdfMemory: acc.kdf_memory,
-      kdfParallelism: acc.kdf_parallelism,
-      key: acc.enc_key,
-      privateKey: acc.enc_private_key,
-      publicKey: acc.public_key,
-      cipherCount,
-      folderCount,
-      revision: this.db.canonicalRevision(),
-      bridgeKey: this.db.getBridgeKey(),
-    } satisfies BitwardenKeyMaterialDTO);
+    return {
+      ok: true,
+      material: {
+        email: acc.email,
+        kdf: acc.kdf,
+        kdfIterations: acc.kdf_iterations,
+        kdfMemory: acc.kdf_memory,
+        kdfParallelism: acc.kdf_parallelism,
+        key: acc.enc_key,
+        privateKey: acc.enc_private_key,
+        publicKey: acc.public_key,
+        cipherCount,
+        folderCount,
+        revision: this.db.canonicalRevision(),
+        bridgeKey: this.db.getBridgeKey(),
+      },
+    };
+  }
+
+  keyMaterial(): Response {
+    const res = this.keyMaterialResult();
+    if (!res.ok || !res.material) {
+      return internalError(
+        res.status ?? 404,
+        res.code ?? 'vault_not_configured',
+        res.error ?? 'Mobile sync vault is not configured',
+      );
+    }
+    return internalJson(res.material);
   }
 
   async configure(body: {
@@ -372,9 +400,9 @@ export class BwAuthService {
     return internalJson({ ok: true, hasBridgeKey: true });
   }
 
-  revokeAllSessions(): Response {
+  revokeAllSessionsResult(): { ok: boolean } {
     const acc = this.db.account();
-    if (!acc) return internalJson({ ok: true });
+    if (!acc) return { ok: true };
     const now = nowIso();
     const newStamp = crypto.randomUUID();
     const newSecret = bytesToBase64Url(randomBytes(32));
@@ -387,6 +415,10 @@ export class BwAuthService {
       );
       this.db.sql.exec('UPDATE bw_refresh_tokens SET revoked_at = ? WHERE revoked_at IS NULL', now);
     });
-    return internalJson({ ok: true });
+    return { ok: true };
+  }
+
+  revokeAllSessions(): Response {
+    return internalJson(this.revokeAllSessionsResult());
   }
 }

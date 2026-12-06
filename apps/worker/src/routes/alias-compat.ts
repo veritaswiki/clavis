@@ -13,7 +13,7 @@ import {
 } from '@clavis/shared';
 import type { AppEnv, Env } from '../env';
 import { getAccountStub, requestIp } from '../lib/account';
-import { doDelete, doJson, doPost, doPut, doRpc } from '../lib/do';
+import { DOError, doRpc } from '../lib/do';
 import { resolveEffectiveMailDomain } from '../lib/domain';
 import { provisionIdentity } from '../lib/effects';
 import { ApiError, extractBearerToken, safeJsonObject } from '../lib/http';
@@ -69,20 +69,29 @@ export const aliasKeyRoutes = new Hono<AppEnv>();
 aliasKeyRoutes.use('*', requireAuth, requireWeb);
 
 aliasKeyRoutes.get('/', async (c) => {
-  const items = await doJson<AliasKeyDTO[]>(getAccountStub(c.env), '/alias-keys');
+  const items = await doRpc('account.listAliasKeys', () =>
+    getAccountStub(c.env).listAliasKeysRpc(),
+  );
   return c.json({ items });
 });
 
 aliasKeyRoutes.post('/', async (c) => {
   const body = await parseJson(c, CreateAliasKeySchema);
-  const created = await doPost<AliasKeyCreatedDTO>(getAccountStub(c.env), '/alias-keys', body);
+  const created = await doRpc('account.createAliasKey', () =>
+    getAccountStub(c.env).createAliasKeyRpc(body),
+  );
   return c.json(created, 201);
 });
 
 aliasKeyRoutes.delete('/:id', async (c) => {
   const id = c.req.param('id');
   if (!id || id.length > 80) throw new ApiError(400, 'invalid_key', 'Alias key id is invalid');
-  await doPost(getAccountStub(c.env), '/alias-keys/revoke', { id });
+  const res = await doRpc('account.revokeAliasKey', () =>
+    getAccountStub(c.env).revokeAliasKeyRpc(id),
+  );
+  if (!res.ok) {
+    throw new DOError(res.status ?? 400, res.code ?? 'invalid_request', res.error ?? 'Alias key id is required');
+  }
   return c.json({ ok: true });
 });
 
@@ -98,17 +107,24 @@ mobileSettingsRoutes.get('/otp-forwarding', async (c) => {
 
 mobileSettingsRoutes.put('/otp-forwarding', async (c) => {
   const body = await parseJson(c, OtpForwardingSchema);
-  const settings = await doPut<OtpForwardingSettingsDTO>(
-    getAccountStub(c.env),
-    '/settings/otp-forwarding',
-    body,
+  const res = await doRpc('account.setOtpForwarding', () =>
+    getAccountStub(c.env).setOtpForwardingRpc(body),
   );
-  return c.json(settings);
+  if (!res.ok || !res.settings) {
+    throw new DOError(
+      res.status ?? 400,
+      res.code ?? 'invalid_destination',
+      res.error ?? 'Invalid OTP forwarding settings',
+    );
+  }
+  return c.json(res.settings);
 });
 
 mobileSettingsRoutes.get('/push/subscriptions', async (c) => {
   const [items, vapidPublicKey] = await Promise.all([
-    doJson<PushSubscriptionSummaryDTO[]>(getAccountStub(c.env), '/push/subscriptions'),
+    doRpc('account.listPushSubscriptions', () =>
+      getAccountStub(c.env).listPushSubscriptionsRpc(),
+    ),
     resolveVapidPublicKey(c.env, new URL(c.req.url).origin),
   ]);
   return c.json({
@@ -120,17 +136,22 @@ mobileSettingsRoutes.get('/push/subscriptions', async (c) => {
 
 mobileSettingsRoutes.post('/push/subscriptions', async (c) => {
   const body = await parseJson(c, PushSubscriptionSchema);
-  const saved = await doPost<PushSubscriptionSummaryDTO>(
-    getAccountStub(c.env),
-    '/push/subscriptions',
-    {
+  const res = await doRpc('account.savePushSubscription', () =>
+    getAccountStub(c.env).savePushSubscriptionRpc({
       endpoint: body.endpoint,
       p256dh: body.keys.p256dh,
       auth: body.keys.auth,
       userAgent: c.req.header('user-agent') ?? null,
-    },
+    }),
   );
-  return c.json(saved, 201);
+  if (!res.ok || !res.subscription) {
+    throw new DOError(
+      res.status ?? 400,
+      res.code ?? 'invalid_subscription',
+      res.error ?? 'Invalid push subscription',
+    );
+  }
+  return c.json(res.subscription, 201);
 });
 
 mobileSettingsRoutes.post('/push/test', async (c) => {
@@ -150,26 +171,35 @@ mobileSettingsRoutes.post('/push/test', async (c) => {
 
 mobileSettingsRoutes.delete('/push/subscriptions/:id', async (c) => {
   const id = c.req.param('id');
-  await doDelete(getAccountStub(c.env), `/push/subscriptions/${encodeURIComponent(id)}`);
+  await doRpc('account.deletePushSubscription', () =>
+    getAccountStub(c.env).deletePushSubscriptionRpc(id),
+  );
   return c.json({ ok: true });
 });
 
 mobileSettingsRoutes.get('/mail-retention', async (c) => {
-  const settings = await doJson<MailRetentionSettingsDTO>(
-    getAccountStub(c.env),
-    '/settings/mail-retention',
+  const settings = await doRpc('account.getMailRetention', () =>
+    getAccountStub(c.env).getMailRetentionRpc(),
   );
   return c.json(settings);
 });
 
 mobileSettingsRoutes.put('/mail-retention', async (c) => {
   const body = await parseJson(c, MailRetentionSchema);
-  const settings = await doPut<MailRetentionSettingsDTO>(
-    getAccountStub(c.env),
-    '/settings/mail-retention',
-    { retentionDays: body.retentionDays, ip: requestIp(c) },
+  const res = await doRpc('account.setMailRetention', () =>
+    getAccountStub(c.env).setMailRetentionRpc({
+      retentionDays: body.retentionDays,
+      ip: requestIp(c),
+    }),
   );
-  return c.json(settings);
+  if (!res.ok || !res.settings) {
+    throw new DOError(
+      res.status ?? 400,
+      res.code ?? 'invalid_retention_days',
+      res.error ?? 'Invalid mail retention settings',
+    );
+  }
+  return c.json(res.settings);
 });
 
 mobileSettingsRoutes.post('/mail-retention/purge', async (c) => {
@@ -274,9 +304,9 @@ async function requireAliasGenKey(
   if (!token) {
     throw new ApiError(401, 'unauthorized', 'A scoped Clavis alias_gen API key is required');
   }
-  const res = await doPost<AliasKeyValidation>(getAccountStub(c.env), '/alias-keys/validate', {
-    token,
-  });
+  const res = await doRpc('account.validateAliasKey', () =>
+    getAccountStub(c.env).validateAliasKeyRpc(token),
+  );
   if (!res.valid || !res.id || res.scope !== 'alias_gen') {
     throw new ApiError(401, 'unauthorized', 'Alias API key is invalid, revoked, or expired');
   }
@@ -314,11 +344,10 @@ async function createOrReuseCompatIdentity(
   // If the caller supplied a real site origin and an active alias already exists
   // for that exact origin, reuse it to preserve 1-site-1-alias isolation.
   if (parsed.ok) {
-    const existing = await doJson<{ match: string; identity: IdentityDTO | null }>(
-      getAccountStub(env),
-      `/identities/lookup?origin=${encodeURIComponent(site.origin)}&registrableDomain=${encodeURIComponent(site.registrableDomain)}`,
+    const existing = await doRpc('account.lookupIdentity', () =>
+      getAccountStub(env).lookupIdentityRpc(site.origin, site.registrableDomain),
     );
-    if (existing.match === 'exact' && existing.identity && existing.identity.status === 'active') {
+    if (existing.ok && existing.match === 'exact' && existing.identity && existing.identity.status === 'active') {
       return existing.identity;
     }
   }

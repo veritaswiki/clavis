@@ -211,14 +211,10 @@ const DO_HTTP_GLUE_RATCHET = Object.freeze({
   'apps/worker/src/routes/gateway-admin.ts': 19,
   'apps/worker/src/routes/vault.ts': 18,
   'apps/worker/src/routes/auth.ts': 16,
-  'apps/worker/src/routes/alias-compat.ts': 11,
   'apps/worker/src/routes/oidc.ts': 10,
   'apps/worker/src/routes/setup.ts': 10,
   'apps/worker/src/routes/gateway-webauthn.ts': 9,
-  'apps/worker/src/routes/security.ts': 8,
   'apps/worker/src/lib/mail-ops.ts': 7,
-  'apps/worker/src/lib/webpush.ts': 7,
-  'apps/worker/src/routes/bitwarden-admin.ts': 5,
   'apps/worker/src/lib/effects.ts': 3,
 });
 const DO_HTTP_GLUE_CALL_RX = /\b(?:doJson|doPost|doPut|doPatch|doDelete|doRawFetch)\s*(?:<|\()/g;

@@ -35,10 +35,11 @@ export function listAliasKeys(store: AccountStore): AliasKeyDTO[] {
     }));
 }
 
-export async function createAliasKey(
+export async function createAliasKeyResult(
   store: AccountStore,
-  body: { label?: string; expiresInDays?: number | null },
-): Promise<Response> {
+  rawBody?: { label?: unknown; expiresInDays?: unknown } | null,
+): Promise<AliasKeyCreatedDTO> {
+  const body = rawBody && typeof rawBody === 'object' ? rawBody : {};
   const label = sanitizeLabel(body.label) ?? 'Bitwarden Mobile Alias Generator';
   const id = crypto.randomUUID();
   const token = `clv_ag_${randomToken(28)}`;
@@ -63,46 +64,66 @@ export async function createAliasKey(
     expiresAt,
   );
   await recordAudit(store, 'auth.alias_key_created', 'owner', { id, label, scope: 'alias_gen' }, null);
-  return internalJson(
-    {
-      id,
-      label,
-      scope: 'alias_gen',
-      token,
-      createdAt: now,
-      lastUsedAt: null,
-      expiresAt,
-    } satisfies AliasKeyCreatedDTO,
-    201,
-  );
+  return {
+    id,
+    label,
+    scope: 'alias_gen',
+    token,
+    createdAt: now,
+    lastUsedAt: null,
+    expiresAt,
+  };
 }
 
-export async function validateAliasKey(
+export async function createAliasKey(
   store: AccountStore,
-  body: { token?: string },
+  body: { label?: string; expiresInDays?: number | null },
 ): Promise<Response> {
-  const token = typeof body.token === 'string' ? body.token.trim() : '';
-  if (!token || !token.startsWith('clv_ag_')) {
-    return internalJson({ valid: false });
+  return internalJson(await createAliasKeyResult(store, body), 201);
+}
+
+export async function validateAliasKeyResult(
+  store: AccountStore,
+  rawToken: unknown,
+): Promise<{ valid: boolean; id?: string; label?: string; scope?: 'alias_gen' }> {
+  const token = typeof rawToken === 'string' ? rawToken.trim() : '';
+  if (!token || !token.startsWith('clv_ag_') || token.length > 256) {
+    return { valid: false };
   }
   const tokenHash = await sha256Hex(`alias_gen:${token}`);
   const row = store.db.all<AliasKeyRow>(
     'SELECT * FROM alias_keys WHERE token_hash = ? AND revoked_at IS NULL',
     tokenHash,
   )[0];
-  if (!row) return internalJson({ valid: false });
+  if (!row) return { valid: false };
   if (row.expires_at && Date.parse(row.expires_at) <= Date.now()) {
-    return internalJson({ valid: false });
+    return { valid: false };
   }
   store.db.exec('UPDATE alias_keys SET last_used_at = ? WHERE id = ?', nowIso(), row.id);
-  return internalJson({ valid: true, id: row.id, label: row.label, scope: 'alias_gen' });
+  return { valid: true, id: row.id, label: row.label, scope: 'alias_gen' };
+}
+
+export async function validateAliasKey(
+  store: AccountStore,
+  body: { token?: string },
+): Promise<Response> {
+  return internalJson(await validateAliasKeyResult(store, body?.token));
+}
+
+export async function revokeAliasKeyResult(
+  store: AccountStore,
+  rawId: unknown,
+): Promise<{ ok: boolean; status?: 400; code?: string; error?: string }> {
+  const id = typeof rawId === 'string' ? rawId.trim() : '';
+  if (!id) return { ok: false, status: 400, code: 'invalid_request', error: 'Alias key id is required' };
+  store.db.exec('UPDATE alias_keys SET revoked_at = ? WHERE id = ?', nowIso(), id);
+  await recordAudit(store, 'auth.alias_key_revoked', 'owner', { id }, null);
+  return { ok: true };
 }
 
 export async function revokeAliasKey(store: AccountStore, body: { id?: string }): Promise<Response> {
-  const id = typeof body.id === 'string' ? body.id : '';
-  if (!id) return internalError(400, 'invalid_request', 'Alias key id is required');
-  store.db.exec('UPDATE alias_keys SET revoked_at = ? WHERE id = ?', nowIso(), id);
-  await recordAudit(store, 'auth.alias_key_revoked', 'owner', { id }, null);
+  const res = await revokeAliasKeyResult(store, body?.id);
+  if (!res.ok) return internalError(res.status ?? 400, res.code ?? 'invalid_request', res.error ?? 'Alias key id is required');
   return internalJson({ ok: true });
 }
 
@@ -115,22 +136,33 @@ export function getOtpForwarding(store: AccountStore): OtpForwardingSettingsDTO 
   };
 }
 
-export async function setOtpForwarding(
+export async function setOtpForwardingResult(
   store: AccountStore,
-  body: { enabled?: boolean; destination?: string | null },
-): Promise<Response> {
+  rawBody: unknown,
+): Promise<{
+  ok: boolean;
+  status?: 400;
+  code?: string;
+  error?: string;
+  settings?: OtpForwardingSettingsDTO;
+}> {
+  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as {
+    enabled?: unknown;
+    destination?: unknown;
+  };
   const enabled = Boolean(body.enabled);
   const rawDest = typeof body.destination === 'string' ? body.destination.trim() : '';
   const destination = rawDest ? normalizeEmail(rawDest) : null;
   if (enabled && !destination) {
-    return internalError(
-      400,
-      'invalid_destination',
-      'Enter a valid destination email address before enabling OTP forwarding',
-    );
+    return {
+      ok: false,
+      status: 400,
+      code: 'invalid_destination',
+      error: 'Enter a valid destination email address before enabling OTP forwarding',
+    };
   }
   if (rawDest && !destination) {
-    return internalError(400, 'invalid_destination', 'Enter a valid email address');
+    return { ok: false, status: 400, code: 'invalid_destination', error: 'Enter a valid email address' };
   }
   setMeta(store, 'otp_forward_enabled', enabled ? '1' : '0');
   if (destination) {
@@ -145,7 +177,18 @@ export async function setOtpForwarding(
     { enabled, hasDestination: Boolean(destination) },
     null,
   );
-  return internalJson(getOtpForwarding(store));
+  return { ok: true, settings: getOtpForwarding(store) };
+}
+
+export async function setOtpForwarding(
+  store: AccountStore,
+  body: { enabled?: boolean; destination?: string | null },
+): Promise<Response> {
+  const res = await setOtpForwardingResult(store, body);
+  if (!res.ok || !res.settings) {
+    return internalError(res.status ?? 400, res.code ?? 'invalid_destination', res.error ?? 'Invalid OTP forwarding settings');
+  }
+  return internalJson(res.settings);
 }
 
 export function listPushSubscriptions(store: AccountStore): PushSubscriptionSummaryDTO[] {
@@ -185,24 +228,36 @@ export function listPushSubscriptionsInternal(store: AccountStore): Array<{
     }));
 }
 
-export function savePushSubscription(
+export function savePushSubscriptionResult(
   store: AccountStore,
-  body: {
-    endpoint?: string;
-    p256dh?: string;
-    auth?: string;
-    userAgent?: string | null;
-  },
-): Response {
+  rawBody: unknown,
+): {
+  ok: boolean;
+  status?: 400;
+  code?: string;
+  error?: string;
+  subscription?: PushSubscriptionSummaryDTO;
+} {
+  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as {
+    endpoint?: unknown;
+    p256dh?: unknown;
+    auth?: unknown;
+    userAgent?: unknown;
+  };
   const endpoint = typeof body.endpoint === 'string' ? body.endpoint.trim() : '';
   const p256dh = typeof body.p256dh === 'string' ? body.p256dh.trim() : '';
   const auth = typeof body.auth === 'string' ? body.auth.trim() : '';
   if (!endpoint || !p256dh || !auth || endpoint.length > 2048) {
-    return internalError(400, 'invalid_subscription', 'Push subscription fields are incomplete');
+    return {
+      ok: false,
+      status: 400,
+      code: 'invalid_subscription',
+      error: 'Push subscription fields are incomplete',
+    };
   }
   const endpointCheck = validatePushEndpoint(endpoint);
   if (!endpointCheck.ok) {
-    return internalError(400, 'invalid_subscription', endpointCheck.error);
+    return { ok: false, status: 400, code: 'invalid_subscription', error: endpointCheck.error };
   }
   const endpointHost = endpointCheck.host;
   const canonicalEndpoint = endpointCheck.url.toString();
@@ -210,17 +265,28 @@ export function savePushSubscription(
     const p256Bytes = base64UrlToBytes(p256dh);
     const authBytes = base64UrlToBytes(auth);
     if (p256Bytes.length !== 65 || p256Bytes[0] !== 0x04) {
-      return internalError(
-        400,
-        'invalid_subscription',
-        'Push p256dh key must be an uncompressed 65-byte P-256 public key',
-      );
+      return {
+        ok: false,
+        status: 400,
+        code: 'invalid_subscription',
+        error: 'Push p256dh key must be an uncompressed 65-byte P-256 public key',
+      };
     }
     if (authBytes.length !== 16) {
-      return internalError(400, 'invalid_subscription', 'Push auth secret must be 16 bytes');
+      return {
+        ok: false,
+        status: 400,
+        code: 'invalid_subscription',
+        error: 'Push auth secret must be 16 bytes',
+      };
     }
   } catch {
-    return internalError(400, 'invalid_subscription', 'Push subscription keys are not valid base64url');
+    return {
+      ok: false,
+      status: 400,
+      code: 'invalid_subscription',
+      error: 'Push subscription keys are not valid base64url',
+    };
   }
 
   const existing = store.db.all<PushSubRow>(
@@ -243,8 +309,9 @@ export function savePushSubscription(
     now,
   );
   const accepted = Boolean(existing?.last_success_at && !existing?.last_error);
-  return internalJson(
-    {
+  return {
+    ok: true,
+    subscription: {
       id,
       endpointHost,
       userAgent,
@@ -254,16 +321,37 @@ export function savePushSubscription(
       lastPushError: existing?.last_error ?? null,
       pushServiceAccepted: accepted,
       deliveryVerified: accepted,
-    } satisfies PushSubscriptionSummaryDTO,
-    201,
-  );
+    },
+  };
 }
 
-export function recordPushDelivery(
+export function savePushSubscription(
   store: AccountStore,
-  id: string,
-  body: { ok?: boolean; error?: string | null; at?: string },
+  body: { endpoint?: string; p256dh?: string; auth?: string; userAgent?: string | null },
 ): Response {
+  const res = savePushSubscriptionResult(store, body);
+  if (!res.ok || !res.subscription) {
+    return internalError(
+      res.status ?? 400,
+      res.code ?? 'invalid_subscription',
+      res.error ?? 'Invalid push subscription',
+    );
+  }
+  return internalJson(res.subscription, 201);
+}
+
+export function recordPushDeliveryResult(
+  store: AccountStore,
+  rawId: unknown,
+  rawBody: unknown,
+): { ok: boolean } {
+  const id = typeof rawId === 'string' ? rawId.trim() : '';
+  if (!id) return { ok: false };
+  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as {
+    ok?: unknown;
+    error?: unknown;
+    at?: unknown;
+  };
   const at = typeof body.at === 'string' ? body.at : nowIso();
   if (body.ok) {
     store.db.exec(
@@ -280,12 +368,26 @@ export function recordPushDelivery(
       id,
     );
   }
-  return internalJson({ ok: true });
+  return { ok: true };
+}
+
+export function recordPushDelivery(
+  store: AccountStore,
+  id: string,
+  body: { ok?: boolean; error?: string | null; at?: string },
+): Response {
+  return internalJson(recordPushDeliveryResult(store, id, body));
+}
+
+export function deletePushSubscriptionResult(store: AccountStore, rawId: unknown): { ok: boolean } {
+  const id = typeof rawId === 'string' ? rawId.trim() : '';
+  if (!id) return { ok: false };
+  store.db.exec('DELETE FROM push_subscriptions WHERE id = ?', id);
+  return { ok: true };
 }
 
 export function deletePushSubscription(store: AccountStore, id: string): Response {
-  store.db.exec('DELETE FROM push_subscriptions WHERE id = ?', id);
-  return internalJson({ ok: true });
+  return internalJson(deletePushSubscriptionResult(store, id));
 }
 
 // ---------------------------------------------------------------- Custom App Domain
@@ -391,17 +493,28 @@ export function getMailRetention(store: AccountStore): MailRetentionSettingsDTO 
   };
 }
 
-export async function setMailRetention(
+export async function setMailRetentionResult(
   store: AccountStore,
-  body: { retentionDays?: number; ip?: string | null },
-): Promise<Response> {
+  rawBody: unknown,
+): Promise<{
+  ok: boolean;
+  status?: 400;
+  code?: string;
+  error?: string;
+  settings?: MailRetentionSettingsDTO;
+}> {
+  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as {
+    retentionDays?: unknown;
+    ip?: unknown;
+  };
   const days = body.retentionDays;
   if (typeof days !== 'number' || !Number.isInteger(days) || days < 0 || days > 3650) {
-    return internalError(
-      400,
-      'invalid_retention_days',
-      'Retention days must be an integer between 0 (keep forever) and 3650',
-    );
+    return {
+      ok: false,
+      status: 400,
+      code: 'invalid_retention_days',
+      error: 'Retention days must be an integer between 0 (keep forever) and 3650',
+    };
   }
   setMeta(store, 'mail_retention_days', String(days));
   await recordAudit(
@@ -411,7 +524,22 @@ export async function setMailRetention(
     { retentionDays: days },
     typeof body.ip === 'string' ? body.ip : null,
   );
-  return internalJson(getMailRetention(store));
+  return { ok: true, settings: getMailRetention(store) };
+}
+
+export async function setMailRetention(
+  store: AccountStore,
+  body: { retentionDays?: number; ip?: string | null },
+): Promise<Response> {
+  const res = await setMailRetentionResult(store, body);
+  if (!res.ok || !res.settings) {
+    return internalError(
+      res.status ?? 400,
+      res.code ?? 'invalid_retention_days',
+      res.error ?? 'Invalid mail retention settings',
+    );
+  }
+  return internalJson(res.settings);
 }
 
 export function recordMailRetentionPurge(

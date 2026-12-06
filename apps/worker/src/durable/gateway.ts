@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import type { ApprovalRequestDTO, MailDraftDTO, SecretShareDTO, ServiceCredentialDTO } from '@clavis/shared';
+import type { ApprovalRequestDTO, AuditLedgerChainStatusDTO, MailDraftDTO, SecretShareDTO, ServiceCredentialDTO } from '@clavis/shared';
 import type { Env } from '../env';
 import { internalError, internalJson } from '../lib/do';
 import { DoSql } from '../lib/do-sql';
@@ -21,6 +21,7 @@ import type {
   CreateShareRpcInput,
   CreateShareRpcResult,
   GatewayDORpc,
+  GatewaySecuritySummaryRpc,
   MailDraftRpcResult,
   OwnerUnwrapRpcInput,
   OwnerUnwrapRpcResult,
@@ -88,6 +89,20 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
 
   async getApprovalRpc(id: string): Promise<ApprovalRequestDTO | null> {
     return this.approvals.getApprovalResult(id);
+  }
+
+  async getSecuritySummaryRpc(): Promise<GatewaySecuritySummaryRpc> {
+    const passkeyCount =
+      this.sql.one<{ count: number }>('SELECT COUNT(*) AS count FROM webauthn_credentials')
+        ?.count ?? 0;
+    return {
+      passkeyCount,
+      gatewayChainedEntries: this.quotas.getAuditChainedCount(),
+    };
+  }
+
+  async verifyAuditLedgerRpc(): Promise<AuditLedgerChainStatusDTO> {
+    return this.quotas.verifyAuditLedgerResult();
   }
 
   async recordExecutionRpc(input: RecordExecutionRpcInput): Promise<RecordExecutionRpcResult> {

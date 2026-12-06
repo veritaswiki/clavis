@@ -1,4 +1,4 @@
-import type { VaultBlobDTO, VaultItemDTO, VaultKdf } from '@clavis/shared';
+import type { VaultBlobDTO, VaultItemDTO, VaultKdf, VaultKeyDTO } from '@clavis/shared';
 import { internalError, internalJson } from '../../lib/do';
 import { isUuid, nowIso } from '../../lib/ids';
 import { sanitizeVaultBlob, sanitizeVaultKdf } from '../../lib/vault-validation';
@@ -76,16 +76,42 @@ export class NativeVaultMigrations {
     }
   }
 
-  getNativeVaultKey(): Response {
+  getNativeVaultKeyResult(): {
+    ok: boolean;
+    status?: 404;
+    code?: string;
+    error?: string;
+    key?: VaultKeyDTO & { revision?: number };
+  } {
     const rec = this.readKeyRecord();
     if (!rec) {
-      return internalError(404, 'vault_key_missing', 'Vault key has not been configured');
+      return {
+        ok: false,
+        status: 404,
+        code: 'vault_key_missing',
+        error: 'Vault key has not been configured',
+      };
     }
-    return internalJson({
-      ...rec,
-      bridgeKey: this.db.getBridgeKey(),
-      revision: this.db.canonicalRevision(),
-    });
+    return {
+      ok: true,
+      key: {
+        ...rec,
+        bridgeKey: this.db.getBridgeKey(),
+        revision: this.db.canonicalRevision(),
+      },
+    };
+  }
+
+  getNativeVaultKey(): Response {
+    const res = this.getNativeVaultKeyResult();
+    if (!res.ok || !res.key) {
+      return internalError(
+        res.status ?? 404,
+        res.code ?? 'vault_key_missing',
+        res.error ?? 'Vault key has not been configured',
+      );
+    }
+    return internalJson(res.key);
   }
 
   setNativeVaultKey(body: {

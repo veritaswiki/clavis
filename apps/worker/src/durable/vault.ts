@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
+import type { BitwardenStatusDTO } from '@clavis/shared';
 import type { Env } from '../env';
 import { internalError, internalJson } from '../lib/do';
 import { safeJsonRequest } from '../lib/http';
@@ -10,7 +11,11 @@ import { VaultDb } from './vault/context';
 import { NativeVaultMigrations } from './vault/native-migrations';
 import { NativeVaultStore } from './vault/native-store';
 import type {
+  BitwardenConfigureRpcResult,
+  BitwardenKeyMaterialRpcResult,
+  BitwardenRotateRpcResult,
   VaultDORpc,
+  VaultKeyRpcResult,
   VaultRevisionRpcResult,
   VaultTokenVerifyRpcResult,
 } from './rpc-contracts';
@@ -61,6 +66,71 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
 
   async getRevisionRpc(): Promise<VaultRevisionRpcResult | null> {
     return this.bwStore.getRevisionResult();
+  }
+
+  async getNativeKeyRpc(): Promise<VaultKeyRpcResult> {
+    return this.nativeMigrations.getNativeVaultKeyResult();
+  }
+
+  async getBitwardenStatusRpc(): Promise<BitwardenStatusDTO> {
+    return this.bwAuth.status();
+  }
+
+  async getBitwardenKeyMaterialRpc(): Promise<BitwardenKeyMaterialRpcResult> {
+    return this.bwAuth.keyMaterialResult();
+  }
+
+  async configureBitwardenRpc(payloadJson: string): Promise<BitwardenConfigureRpcResult> {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(payloadJson);
+    } catch {
+      return { ok: false, status: 400, code: 'invalid_json', error: 'Invalid Bitwarden configure payload' };
+    }
+    const res = await this.bwAuth.configure(parsed as Parameters<BwAuthService['configure']>[0]);
+    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!res.ok) {
+      const errObj = body?.error as { code?: string; message?: string } | undefined;
+      return {
+        ok: false,
+        status: res.status,
+        code: typeof errObj?.code === 'string' ? errObj.code : 'invalid_request',
+        error: typeof errObj?.message === 'string' ? errObj.message : 'Bitwarden configure failed',
+      };
+    }
+    return { ok: true, vaultStatus: body as unknown as BitwardenStatusDTO };
+  }
+
+  async rotateBitwardenRpc(payloadJson: string): Promise<BitwardenRotateRpcResult> {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(payloadJson);
+    } catch {
+      return { ok: false, status: 400, code: 'invalid_json', error: 'Invalid Bitwarden rotate payload' };
+    }
+    const res = await this.bwAuth.rotateCredentials(
+      parsed as Parameters<BwAuthService['rotateCredentials']>[0],
+    );
+    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!res.ok) {
+      const errObj = body?.error as { code?: string; message?: string } | undefined;
+      return {
+        ok: false,
+        status: res.status,
+        code: typeof errObj?.code === 'string' ? errObj.code : 'invalid_request',
+        error: typeof errObj?.message === 'string' ? errObj.message : 'Bitwarden rotate failed',
+      };
+    }
+    return {
+      ok: true,
+      vaultStatus: body?.status as BitwardenStatusDTO,
+      previousSecurityStamp: String(body?.previousSecurityStamp ?? ''),
+      securityStamp: String(body?.securityStamp ?? ''),
+    };
+  }
+
+  async revokeBitwardenSessionsRpc(): Promise<{ ok: boolean }> {
+    return this.bwAuth.revokeAllSessionsResult();
   }
 
   async resetLegacyMigrationRpc(identityId?: string | null): Promise<{ ok: boolean }> {
