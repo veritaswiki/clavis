@@ -87,46 +87,55 @@ export function createVaultItem(
   if (!identity) return internalError(404, 'identity_not_found', 'Identity is not initialized');
   const id = typeof body.id === 'string' ? body.id : '';
   if (!isUuid(id)) return internalError(400, 'invalid_item_id', 'Vault item id must be a UUID');
-  if (body.kind !== 'password' && body.kind !== 'passkey') {
+  const kind = body.kind;
+  if (kind !== 'password' && kind !== 'passkey') {
     return internalError(400, 'invalid_kind', 'Vault item kind must be password or passkey');
   }
   const blob = sanitizeVaultBlob(body.blob);
   if (!blob) return internalError(400, 'invalid_blob', 'Vault blob is invalid or too large');
-  const existing = store.db.all<{ id: string }>('SELECT id FROM vault_items WHERE id = ?', id)[0];
-  if (existing) return internalError(409, 'vault_item_exists', 'Vault item already exists');
-  const now = nowIso();
   const revision =
     typeof body.revision === 'number' && Number.isInteger(body.revision) && body.revision > 0
       ? body.revision
       : 1;
-  store.db.exec(
-    'INSERT INTO vault_items (id, kind, blob_json, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-    id,
-    body.kind,
-    JSON.stringify(blob),
-    revision,
-    now,
-    now,
-  );
-  store.db.exec('DELETE FROM vault_tombstones WHERE id = ?', id);
-  const row = store.db.all<VaultRow>('SELECT * FROM vault_items WHERE id = ?', id)[0];
-  return internalJson({ item: toVaultItem(identity.id, row), count: store.vaultCount() }, 201);
+  const blobJson = JSON.stringify(blob);
+  const result = store.storage.transactionSync(() => {
+    const existing = store.db.all<{ id: string }>('SELECT id FROM vault_items WHERE id = ?', id)[0];
+    if (existing) return null;
+    const now = nowIso();
+    store.db.exec(
+      'INSERT INTO vault_items (id, kind, blob_json, revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+      id,
+      kind,
+      blobJson,
+      revision,
+      now,
+      now,
+    );
+    store.db.exec('DELETE FROM vault_tombstones WHERE id = ?', id);
+    const row = store.db.all<VaultRow>('SELECT * FROM vault_items WHERE id = ?', id)[0];
+    return { item: toVaultItem(identity.id, row), count: store.vaultCount() };
+  });
+  if (!result) return internalError(409, 'vault_item_exists', 'Vault item already exists');
+  return internalJson(result, 201);
 }
 
 export function deleteVaultItem(store: IdentityStore, id: string, url: URL): Response {
-  const existing = store.db.all<VaultRow>('SELECT * FROM vault_items WHERE id = ?', id)[0];
-  store.db.exec('DELETE FROM vault_items WHERE id = ?', id);
-  if (existing) {
-    const revParam = Number.parseInt(url.searchParams.get('revision') ?? '', 10);
-    const rev = Number.isFinite(revParam) && revParam > 0 ? revParam : (existing.revision ?? 1) + 1;
-    store.db.exec(
-      `INSERT INTO vault_tombstones (id, revision, deleted_at)
-       VALUES (?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET revision = excluded.revision, deleted_at = excluded.deleted_at`,
-      id,
-      rev,
-      nowIso(),
-    );
-  }
-  return internalJson({ ok: true, count: store.vaultCount() });
+  const revParam = Number.parseInt(url.searchParams.get('revision') ?? '', 10);
+  const count = store.storage.transactionSync(() => {
+    const existing = store.db.all<VaultRow>('SELECT * FROM vault_items WHERE id = ?', id)[0];
+    store.db.exec('DELETE FROM vault_items WHERE id = ?', id);
+    if (existing) {
+      const rev = Number.isFinite(revParam) && revParam > 0 ? revParam : (existing.revision ?? 1) + 1;
+      store.db.exec(
+        `INSERT INTO vault_tombstones (id, revision, deleted_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET revision = excluded.revision, deleted_at = excluded.deleted_at`,
+        id,
+        rev,
+        nowIso(),
+      );
+    }
+    return store.vaultCount();
+  });
+  return internalJson({ ok: true, count });
 }
