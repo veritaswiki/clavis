@@ -16,6 +16,7 @@ export interface CliIO {
   configPath?: string;
   env?: NodeJS.ProcessEnv;
   sleep?: (ms: number) => Promise<void>;
+  requestTimeoutMs?: number;
   spawnChild?: (
     command: string,
     args: string[],
