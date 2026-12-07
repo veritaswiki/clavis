@@ -18,6 +18,7 @@ Run before claiming completion or committing locally:
 - **`GATEWAY_KEK` fail-closed**: when `ENVIRONMENT === "production"` and `GATEWAY_KEK` is unset, `SecretBox` must fail closed unless `ALLOW_MANAGED_KEK === "true"` is explicitly opted in. Never add fail-open default secrets or `ctx.passThroughOnException()`.
 - **Constant-time crypto**: use Web Crypto CSPRNG (`crypto.getRandomValues` / `crypto.randomUUID`); compare Worker secrets/HMACs by hashing to fixed-length `SHA-256` then calling `crypto.subtle.timingSafeEqual()` (avoid length-short-circuit JS loops).
 - **Runtime hygiene**: never destructure `ctx.waitUntil`; consume or `cancel()` unused response bodies; prefer zero-hop bindings over Cloudflare REST API calls.
+- **Zero prose comments**: production code must contain zero human prose comments (`//`, `/* */`, `#`); rely on self-explanatory naming, types, and structure, keeping ONLY machine-parsed compiler/L1 directives (`// cf-sec-ignore:`, `@ts-*`, `eslint-disable`, `SPDX`). Track `total_loc` and non-comment `code_sloc` separately during code-reduction accounting.
 
 ## Fan-Out, R2 & Observability
 - **R2 batch delete**: always delete R2 objects in chunks of `<= 1000` keys via `bucket.delete(keys[])` (`deleteR2KeysBatch`), never per-key loops.
