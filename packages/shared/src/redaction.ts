@@ -61,7 +61,10 @@ const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\
 const BEARER_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 
 const KNOWN_SECRET_TOKEN_RE =
-  /\b(?:sk-(?:proj|svcacct|admin|ant-api\d{2}|ant-admin\d{2}|live|test)-[A-Za-z0-9_-]{16,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{36,}|AIza[0-9A-Za-z_-]{35}|cf_(?:pat|api)_[A-Za-z0-9_-]{24,}|tskey-(?:api|auth|client)-[A-Za-z0-9_-]{20,}|lin_api_[A-Za-z0-9]{24,}|xox[baprs]-[0-9]{8,}-[0-9]{8,}-[A-Za-z0-9]{16,}|re_[A-Za-z0-9_]{24,}|AKIA[0-9A-Z]{16})\b/g;
+  /\b(?:sk-(?:proj|svcacct|admin|ant-api\d{2}|ant-admin\d{2}|live|test)-[A-Za-z0-9_-]{16,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{36,}|AIza[0-9A-Za-z_-]{35}|cf_(?:pat|api)_[A-Za-z0-9_-]{24,}|tskey-(?:api|auth|client)-[A-Za-z0-9_-]{20,}|lin_api_[A-Za-z0-9]{24,}|xox[baprs]-[0-9]{8,}-[0-9]{8,}-[A-Za-z0-9]{16,}|re_[A-Za-z0-9_]{24,}|AKIA[0-9A-Z]{16}|clv(?:at|s|k|a)_[A-Za-z0-9_-]{16,}|glpat-[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{20,}|pypi-[A-Za-z0-9_-]{20,})\b/g;
+
+const URL_CREDENTIALS_RE =
+  /\b([a-z][a-z0-9+.-]*:\/\/)(?:[^/\s:@?#]+:[^/\s@?#]*|:[^/\s@?#]+)@/gi;
 
 const COOKIE_HEADER_RE = /\b(cookie|set-cookie)\s*[:=]\s*([^\r\n]+)/gi;
 
@@ -129,6 +132,7 @@ export function redactString(input: string, options: RedactOptions = {}): string
     .replace(JWT_RE, marker)
     .replace(BEARER_RE, (_m, scheme: string) => `${scheme} ${marker}`)
     .replace(KNOWN_SECRET_TOKEN_RE, marker)
+    .replace(URL_CREDENTIALS_RE, (_m, scheme: string) => `${scheme}${marker}@`)
     .replace(COOKIE_HEADER_RE, (_m, header: string) => `${header}: ${marker}`)
     .replace(KV_SECRET_RE, (_m, key: string, sep: string) => `${key}${sep}${marker}`);
 
@@ -204,6 +208,34 @@ export function redactObject<T>(value: T, options: RedactOptions = {}): T {
         for (const item of node.values()) {
           out.add(walk(item, depth + 1));
         }
+        return out;
+      }
+      if (typeof Headers !== 'undefined' && node instanceof Headers) {
+        const out: Record<string, string> = {};
+        node.forEach((v, k) => {
+          out[k] =
+            SENSITIVE_HEADER_NAMES.has(k.toLowerCase()) ||
+            isSensitiveKey(k, options.extraSensitiveKeys)
+              ? marker
+              : redactString(v, options);
+        });
+        return out;
+      }
+      if (typeof URLSearchParams !== 'undefined' && node instanceof URLSearchParams) {
+        const out: Record<string, string | string[]> = {};
+        node.forEach((v, k) => {
+          const redactedVal = isSensitiveKey(k, options.extraSensitiveKeys)
+            ? marker
+            : redactString(v, options);
+          const existing = out[k];
+          if (existing === undefined) {
+            out[k] = redactedVal;
+          } else if (Array.isArray(existing)) {
+            existing.push(redactedVal);
+          } else {
+            out[k] = [existing, redactedVal];
+          }
+        });
         return out;
       }
 
