@@ -58,7 +58,6 @@ export function hasUnsafeHeaderValue(value: string): boolean {
   return UNSAFE_HEADER_VALUE_RE.test(value);
 }
 
-/** Hop-by-hop or Cloudflare proxy headers that may be mutated during fetch() and must not be signed. */
 const UNSIGNED_HOP_BY_HOP_HEADERS = new Set([
   ...CALLER_FORBIDDEN_HEADERS,
   'accept-encoding',
