@@ -11,14 +11,17 @@ import {
 import {
   ALWAYS_STRIPPED_HEADERS,
   AWS_SIGV4_STRIPPED_HEADERS,
+  CALLER_FORBIDDEN_HEADERS,
   assertSecureSigningTransport,
+  hasUnsafeHeaderValue,
+  isValidHttpHeaderName,
   signAwsSigV4Request,
   type SignedRequestMetadata,
   type SigningContext,
 } from './aws-sigv4';
 import { hmacBytes } from './crypto';
 
-export { signAwsSigV4Request };
+export { assertSecureSigningTransport, signAwsSigV4Request };
 export type { SignedRequestMetadata, SigningContext };
 
 /**
@@ -41,6 +44,26 @@ export function isSigningAuthMode(
   mode: AuthInjectionMode,
 ): mode is 'hmac-sha256' | 'hmac-sha512' | 'aws-sigv4' {
   return mode === 'hmac-sha256' || mode === 'hmac-sha512' || mode === 'aws-sigv4';
+}
+
+function formatHeaderPrefix(prefix: string | undefined, value: string): string {
+  const rawPrefix = prefix ?? '';
+  if (!rawPrefix) return value;
+  return /[=:\s]$/.test(rawPrefix) ? `${rawPrefix}${value}` : `${rawPrefix} ${value}`;
+}
+
+function resolveValidatedHeaderName(
+  rawHeaderName: string | undefined,
+  fallback: string,
+  fieldName: string,
+): string {
+  if (rawHeaderName === undefined || rawHeaderName === '') {
+    return fallback;
+  }
+  if (!isValidHttpHeaderName(rawHeaderName)) {
+    throw new Error(`Invalid HTTP header name for ${fieldName}`);
+  }
+  return rawHeaderName;
 }
 
 /**
@@ -183,6 +206,25 @@ export async function signHmacRequest(ctx: SigningContext): Promise<SignedReques
     throw new Error(`Expected HMAC auth mode, got "${config.mode}"`);
   }
   assertSecureSigningTransport(url, ctx.allowLocalhostHttp);
+
+  const signatureHeader = resolveValidatedHeaderName(
+    config.signatureHeader,
+    DEFAULT_HMAC_SIGNATURE_HEADER,
+    'signatureHeader',
+  );
+  let explicitTsHeader: string | undefined;
+  if (config.timestampHeader !== undefined && config.timestampHeader !== '') {
+    if (!isValidHttpHeaderName(config.timestampHeader)) {
+      throw new Error('Invalid HTTP header name for timestampHeader');
+    }
+    explicitTsHeader = config.timestampHeader;
+  }
+  const resolvedKeyHeader = resolveValidatedHeaderName(
+    config.keyHeader,
+    DEFAULT_HMAC_KEY_HEADER,
+    'keyHeader',
+  );
+
   stripProtectedHeadersFrom(headers, config);
 
   const method = ctx.method.toUpperCase();
@@ -214,16 +256,8 @@ export async function signHmacRequest(ctx: SigningContext): Promise<SignedReques
   const sigBytes = await hmacBytes(hashAlg, keyBytes, utf8(message));
   const encodedSig = (config.encoding ?? 'hex') === 'base64' ? bytesToBase64(sigBytes) : bytesToHex(sigBytes);
 
-  const signatureHeader = config.signatureHeader?.trim() || DEFAULT_HMAC_SIGNATURE_HEADER;
-  const rawPrefix = config.prefix ?? '';
-  const headerValue = rawPrefix
-    ? /[=:\s]$/.test(rawPrefix)
-      ? `${rawPrefix}${encodedSig}`
-      : `${rawPrefix} ${encodedSig}`
-    : encodedSig;
-  headers.set(signatureHeader, headerValue);
+  headers.set(signatureHeader, formatHeaderPrefix(config.prefix, encodedSig));
 
-  const explicitTsHeader = config.timestampHeader?.trim();
   if (explicitTsHeader) {
     headers.set(explicitTsHeader, timestamp);
   } else if (!config.stringToSign || config.stringToSign.includes('{timestamp}')) {
@@ -232,7 +266,7 @@ export async function signHmacRequest(ctx: SigningContext): Promise<SignedReques
 
   const keyId = config.keyId?.trim();
   if (keyId) {
-    headers.set(config.keyHeader?.trim() || DEFAULT_HMAC_KEY_HEADER, keyId);
+    headers.set(resolvedKeyHeader, keyId);
   }
 
   return {
@@ -266,17 +300,20 @@ export function applyAuthInjection(
 ): void {
   const protectedHeaders = getProtectedAuthHeaders(config);
   if (callerHeaders) {
-    for (const [k, v] of Object.entries(callerHeaders)) {
-      if (protectedHeaders.has(k.toLowerCase())) continue;
-      headers.set(k, v);
+    for (const [rawKey, value] of Object.entries(callerHeaders)) {
+      const key = rawKey.trim();
+      if (!key || !isValidHttpHeaderName(key)) continue;
+      if (typeof value !== 'string' || hasUnsafeHeaderValue(value)) continue;
+      const lower = key.toLowerCase();
+      if (protectedHeaders.has(lower) || CALLER_FORBIDDEN_HEADERS.has(lower)) continue;
+      headers.set(key, value);
     }
   }
   if (config.mode === 'bearer') {
     headers.set('Authorization', `Bearer ${secretValue}`);
   } else if (config.mode === 'header') {
-    const headerName = config.headerName?.trim() || 'X-API-Key';
-    const prefix = config.prefix ? `${config.prefix} ` : '';
-    headers.set(headerName, `${prefix}${secretValue}`);
+    const headerName = resolveValidatedHeaderName(config.headerName, 'X-API-Key', 'headerName');
+    headers.set(headerName, formatHeaderPrefix(config.prefix, secretValue));
   } else if (config.mode === 'query') {
     const param = config.queryParam?.trim() || 'api_key';
     url.searchParams.set(param, secretValue);

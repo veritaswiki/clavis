@@ -11,6 +11,7 @@ import {
 } from '@clavis/shared';
 import {
   applyAuthInjection,
+  assertSecureSigningTransport,
   signAwsSigV4Request,
   signHmacRequest,
   signOutboundRequest,
@@ -317,6 +318,217 @@ describe('pure WebCrypto edge request signing (HMAC-SHA256/512 & AWS SigV4)', ()
     expect(spoofed.get('X-Amz-Content-Sha256')).toBeNull();
     expect(spoofed.get('X-Amz-Security-Token')).toBeNull();
     expect(spoofed.get('X-Custom-Allowed')).toBe('keep-me');
+  });
+
+  it('blocks whitespace-padded protected headers, proxy/hop-by-hop headers, and CRLF values in applyAuthInjection', () => {
+    const headers = new Headers();
+    applyAuthInjection(
+      new URL('https://api.example.com/v1/items'),
+      headers,
+      { mode: 'header', headerName: 'X-Custom-Auth', prefix: 'ApiKey=' },
+      'secret-val',
+      {
+        ' authorization ': 'Bearer spoofed',
+        ' x-api-key ': 'spoofed-key',
+        ' x-custom-auth ': 'spoofed-custom',
+        'X-Forwarded-For': '127.0.0.1',
+        'X-Forwarded-Host': 'evil.example',
+        'X-Forwarded-Proto': 'http',
+        Forwarded: 'for=127.0.0.1',
+        'CF-Connecting-IP': '1.2.3.4',
+        'True-Client-IP': '5.6.7.8',
+        Connection: 'keep-alive',
+        'Keep-Alive': 'timeout=5',
+        'Proxy-Connection': 'keep-alive',
+        'Transfer-Encoding': 'chunked',
+        Upgrade: 'websocket',
+        TE: 'trailers',
+        'X-Evil-CRLF': 'ok\r\nX-Injected: true',
+        'X-Evil-NUL': 'ok\u0000bad',
+        'Bad Header Name': 'nope',
+        'X-Trace-Id': 'trace-ok',
+      },
+    );
+
+    expect(headers.get('Authorization')).toBeNull();
+    expect(headers.get('X-Api-Key')).toBeNull();
+    expect(headers.get('X-Custom-Auth')).toBe('ApiKey=secret-val');
+    expect(headers.get('X-Forwarded-For')).toBeNull();
+    expect(headers.get('X-Forwarded-Host')).toBeNull();
+    expect(headers.get('X-Forwarded-Proto')).toBeNull();
+    expect(headers.get('Forwarded')).toBeNull();
+    expect(headers.get('CF-Connecting-IP')).toBeNull();
+    expect(headers.get('True-Client-IP')).toBeNull();
+    expect(headers.get('Connection')).toBeNull();
+    expect(headers.get('Keep-Alive')).toBeNull();
+    expect(headers.get('Proxy-Connection')).toBeNull();
+    expect(headers.get('Transfer-Encoding')).toBeNull();
+    expect(headers.get('Upgrade')).toBeNull();
+    expect(headers.get('TE')).toBeNull();
+    expect(headers.get('X-Evil-CRLF')).toBeNull();
+    expect(headers.get('X-Evil-NUL')).toBeNull();
+    expect(headers.get('X-Trace-Id')).toBe('trace-ok');
+
+    const sigv4Headers = new Headers();
+    applyAuthInjection(
+      new URL('https://iam.amazonaws.com/'),
+      sigv4Headers,
+      {
+        mode: 'aws-sigv4',
+        accessKeyId: 'AKIDEXAMPLE',
+        awsRegion: 'us-east-1',
+        awsService: 'iam',
+      },
+      'secret',
+      { ' x-amz-date ': '19990101T000000Z' },
+    );
+    expect(sigv4Headers.get('X-Amz-Date')).toBeNull();
+  });
+
+  it('rejects embedded credentials and multi-trailing-dot hosts in assertSecureSigningTransport', () => {
+    expect(() =>
+      assertSecureSigningTransport(new URL('https://user:pass@api.example.com/v1'), false),
+    ).toThrow(/credentials/i);
+    expect(() =>
+      assertSecureSigningTransport(new URL('https://user@api.example.com/v1'), false),
+    ).toThrow(/credentials/i);
+    expect(() =>
+      assertSecureSigningTransport(new URL('http://localhost../'), true),
+    ).toThrow(/hostname/i);
+    expect(() =>
+      assertSecureSigningTransport(new URL('https://api.example.com../v1'), false),
+    ).toThrow(/hostname/i);
+    expect(() =>
+      assertSecureSigningTransport(new URL('http://localhost./v1'), true),
+    ).not.toThrow();
+  });
+
+  it('rejects malformed SigV4 scope fields, normalizes non-S3 canonical URIs, and blocks CRLF header values', async () => {
+    const fixedNow = new Date('2026-12-03T12:00:00Z');
+    for (const badConfig of [
+      { accessKeyId: 'AKID/evil', awsRegion: 'us-east-1', awsService: 'iam' },
+      { accessKeyId: 'AKID,evil', awsRegion: 'us-east-1', awsService: 'iam' },
+      { accessKeyId: 'AKID\r\nevil', awsRegion: 'us-east-1', awsService: 'iam' },
+      { accessKeyId: 'AKIDEXAMPLE', awsRegion: 'us-east-1/s3', awsService: 'iam' },
+      { accessKeyId: 'AKIDEXAMPLE', awsRegion: 'us-east-1,bad', awsService: 'iam' },
+      { accessKeyId: 'AKIDEXAMPLE', awsRegion: 'us-east-1\r\n', awsService: 'iam' },
+      { accessKeyId: 'AKIDEXAMPLE', awsRegion: 'us-east-1', awsService: 'iam/s3' },
+      { accessKeyId: 'AKIDEXAMPLE', awsRegion: 'us-east-1', awsService: 'iam,s3' },
+      { accessKeyId: 'AKIDEXAMPLE', awsRegion: 'us-east-1', awsService: 'iam\r\n' },
+    ]) {
+      await expect(
+        signAwsSigV4Request({
+          method: 'GET',
+          url: new URL('https://iam.amazonaws.com/'),
+          headers: new Headers(),
+          secretValue: 'secret-key-1234',
+          config: { mode: 'aws-sigv4', ...badConfig },
+          now: fixedNow,
+        }),
+      ).rejects.toThrow(/Invalid AWS SigV4/i);
+    }
+
+    const baseCfg = {
+      mode: 'aws-sigv4' as const,
+      accessKeyId: 'AKIDEXAMPLE',
+      awsRegion: 'us-east-1',
+      awsService: 'execute-api',
+    };
+
+    const cleanMeta = await signAwsSigV4Request({
+      method: 'GET',
+      url: new URL('https://api.example.com/v1/secret'),
+      headers: new Headers(),
+      secretValue: 'secret-key-1234',
+      config: baseCfg,
+      now: fixedNow,
+    });
+    const dirtyPathMeta = await signAwsSigV4Request({
+      method: 'GET',
+      url: new URL('https://api.example.com/v1/%2e/items/%2e%2e//secret'),
+      headers: new Headers(),
+      secretValue: 'secret-key-1234',
+      config: baseCfg,
+      now: fixedNow,
+    });
+    expect(dirtyPathMeta.signature).toBe(cleanMeta.signature);
+
+    const trailingCleanMeta = await signAwsSigV4Request({
+      method: 'GET',
+      url: new URL('https://api.example.com/v1/items/'),
+      headers: new Headers(),
+      secretValue: 'secret-key-1234',
+      config: baseCfg,
+      now: fixedNow,
+    });
+    const trailingDirtyMeta = await signAwsSigV4Request({
+      method: 'GET',
+      url: new URL('https://api.example.com/v1//items/'),
+      headers: new Headers(),
+      secretValue: 'secret-key-1234',
+      config: baseCfg,
+      now: fixedNow,
+    });
+    expect(trailingDirtyMeta.signature).toBe(trailingCleanMeta.signature);
+
+    const badPctMeta = await signAwsSigV4Request({
+      method: 'GET',
+      url: new URL('https://api.example.com/v1/100%ZZ'),
+      headers: new Headers(),
+      secretValue: 'secret-key-1234',
+      config: baseCfg,
+      now: fixedNow,
+    });
+    const encodedPctMeta = await signAwsSigV4Request({
+      method: 'GET',
+      url: new URL('https://api.example.com/v1/100%25ZZ'),
+      headers: new Headers(),
+      secretValue: 'secret-key-1234',
+      config: baseCfg,
+      now: fixedNow,
+    });
+    expect(badPctMeta.signature).toBe(encodedPctMeta.signature);
+
+    const mockHeaders = new Headers();
+    mockHeaders.forEach = ((cb: (value: string, key: string, parent: Headers) => void) => {
+      Headers.prototype.forEach.call(mockHeaders, cb);
+      cb('bad\r\nvalue', 'x-custom', mockHeaders);
+    }) as Headers['forEach'];
+    await expect(
+      signAwsSigV4Request({
+        method: 'GET',
+        url: new URL('https://api.example.com/v1/secret'),
+        headers: mockHeaders,
+        secretValue: 'secret-key-1234',
+        config: baseCfg,
+        now: fixedNow,
+      }),
+    ).rejects.toThrow(/Invalid header value/i);
+  });
+
+  it('rejects invalid custom HMAC header names containing whitespace, colons, or CRLF', async () => {
+    for (const badConfig of [
+      { signatureHeader: 'X-Bad Header' },
+      { signatureHeader: 'X-Bad:Header' },
+      { signatureHeader: 'X-Bad\r\nHeader' },
+      { timestampHeader: 'X-Ts Header' },
+      { timestampHeader: 'X-Ts:Header' },
+      { timestampHeader: 'X-Ts\r\nHeader' },
+      { keyHeader: 'X-Key Header', keyId: 'kid_1' },
+      { keyHeader: 'X-Key:Header', keyId: 'kid_1' },
+      { keyHeader: 'X-Key\r\nHeader', keyId: 'kid_1' },
+    ]) {
+      await expect(
+        signHmacRequest({
+          method: 'POST',
+          url: new URL('https://webhooks.example.com/events'),
+          headers: new Headers(),
+          body: '{}',
+          secretValue: 'secret-key-1234',
+          config: { mode: 'hmac-sha256', ...badConfig },
+        }),
+      ).rejects.toThrow(/Invalid HTTP header name/i);
+    }
   });
 });
 
