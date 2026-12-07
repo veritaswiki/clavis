@@ -3,26 +3,35 @@ import { evaluateUrlPathPolicy, extractRawUrlPath } from './path-policy';
 
 export { isPrivateOrReservedHost };
 
+const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+function isValidDomainLabels(domain: string): boolean {
+  const labels = domain.split('.');
+  return labels.length > 0 && labels.every((label) => DNS_LABEL_RE.test(label));
+}
+
 export function normalizeDomainPattern(pattern: string): string | null {
   const trimmed = pattern.trim().toLowerCase().replace(/\.$/, '');
   if (!trimmed || trimmed.length > 253) return null;
   if (trimmed.startsWith('*.')) {
     const base = trimmed.slice(2);
-    if (!base.includes('.') || !/^[a-z0-9.-]+$/.test(base)) return null;
+    if (!base.includes('.') || !isValidDomainLabels(base)) return null;
     return `*.${base}`;
   }
-  if (!/^[a-z0-9.-]+$/.test(trimmed)) return null;
+  if (!isValidDomainLabels(trimmed)) return null;
   return trimmed;
 }
 
 export function matchesDomainWhitelist(hostname: string, allowedDomains: readonly string[]): boolean {
-  const host = hostname.trim().toLowerCase().replace(/\.$/, '');
+  const rawHost = hostname.trim().toLowerCase();
+  if (!rawHost || rawHost.includes('..')) return false;
+  const host = rawHost.replace(/\.+$/, '');
   if (!host || allowedDomains.length === 0) return false;
   for (const rawPattern of allowedDomains) {
     const pattern = normalizeDomainPattern(rawPattern);
     if (!pattern) continue;
     if (pattern.startsWith('*.')) {
-      const suffix = pattern.slice(1); // `.example.com`
+      const suffix = pattern.slice(1);
       if (host.endsWith(suffix) && host.length > suffix.length) return true;
     } else if (host === pattern) {
       return true;
@@ -60,7 +69,14 @@ export function validateUpstreamTarget(
   if (url.username || url.password) {
     return { ok: false, reason: 'Target URL cannot contain embedded credentials' };
   }
-  const hostname = url.hostname.toLowerCase().replace(/\.$/, '');
+  const rawHostname = url.hostname.toLowerCase();
+  if (!rawHostname || rawHostname.includes('..')) {
+    return { ok: false, reason: 'Target URL hostname is malformed' };
+  }
+  const hostname = rawHostname.replace(/\.+$/, '');
+  if (!hostname) {
+    return { ok: false, reason: 'Target URL hostname is malformed' };
+  }
   const localAllowed = Boolean(options.allowLocalhostHttp && isLocalhost(hostname));
 
   if (url.protocol !== 'https:' && !(localAllowed && url.protocol === 'http:')) {
