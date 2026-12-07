@@ -9,7 +9,7 @@
 
 ## 2. OIDC & WebAuthn `202` Single-Use State Machine (`INV-AUTH`)
 - **`INV-AUTH-1` (Mandatory PKCE `S256` & Audience Binding)**: Authorization codes require `code_challenge_method = S256`, expire deterministically, and are single-use; replaying an authorization code revokes the issued token chain.
-- **`INV-AUTH-2` (Fail-Closed Federated Claims)**: `norma_spaces` and `cardo_roles` are projected strictly from verified owner/federated policy mappings; unknown or escalated claim sets are rejected fail-closed.
+- **`INV-AUTH-2` (Fail-Closed Federated Claims)**: `memory_spaces` and `cardo_roles` are projected strictly from verified owner/federated policy mappings; unknown or escalated claim sets are rejected fail-closed.
 - **`INV-AUTH-3` (Single-Use `202` HITL Approval)**: WebAuthn `confirm`-tier approvals verify `UP` + `UV (0x04)` + monotonic `signCount` + `query/body` digest binding and transition `pending -> approved -> consumed` atomically (0 replays accepted).
 
 ## 3. Kleppmann Local-First Sync Convergence (`INV-SYNC`)

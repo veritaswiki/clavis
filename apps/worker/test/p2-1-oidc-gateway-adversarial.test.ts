@@ -85,21 +85,20 @@ describe('P2-1 Dimension 2 & 3: OIDC Federated Claims, Gateway Invoke/Lease, Web
     await resetState();
   });
 
-  it('enforces OIDC ES256 signature integrity, norma_spaces/cardo_roles fail-closed projection, and RFC 6749 code-replay token revocation', async () => {
+  it('enforces OIDC ES256 signature integrity, memory_spaces/cardo_roles fail-closed projection, and RFC 6749 code-replay token revocation', async () => {
     const { cookie } = await seedOwner();
 
-    // 1. Register confidential OIDC client with explicit norma + cardo scopes & claims
     const createClientRes = await api('/api/v1/oidc/clients', {
       method: 'POST',
       cookie,
       body: {
-        name: 'Norma & Cardo Bench Client',
+        name: 'Memory & Cardo Bench Client',
         redirectUris: ['https://rp.example.test/callback'],
         confidential: true,
-        allowedScopes: ['openid', 'email', 'profile', 'norma', 'cardo'],
+        allowedScopes: ['openid', 'email', 'profile', 'memory', 'cardo'],
         federatedClaims: {
-          normaSpaces: ['alpha', 'beta'],
-          normaPerms: ['read', 'write'],
+          memorySpaces: ['alpha', 'beta'],
+          memoryPerms: ['read', 'write'],
           cardoRoles: ['operator'],
         },
       },
@@ -123,12 +122,12 @@ describe('P2-1 Dimension 2 & 3: OIDC Federated Claims, Gateway Invoke/Lease, Web
         clientId: createdClient.clientId,
         redirectUri: 'https://rp.example.test/callback',
         responseType: 'code',
-        scope: 'openid email norma cardo',
+        scope: 'openid email memory cardo',
         nonce,
         codeChallenge,
         codeChallengeMethod: 'S256',
         federatedClaims: {
-          normaSpaces: ['alpha', 'unauthorized-admin-space'],
+          memorySpaces: ['alpha', 'unauthorized-admin-space'],
           cardoRoles: ['superadmin'],
         },
       },
@@ -146,13 +145,13 @@ describe('P2-1 Dimension 2 & 3: OIDC Federated Claims, Gateway Invoke/Lease, Web
         clientId: createdClient.clientId,
         redirectUri: 'https://rp.example.test/callback',
         responseType: 'code',
-        scope: 'openid email norma cardo',
+        scope: 'openid email memory cardo',
         nonce,
         codeChallenge,
         codeChallengeMethod: 'S256',
         federatedClaims: {
-          normaSpaces: ['alpha'],
-          normaPerms: ['read'],
+          memorySpaces: ['alpha'],
+          memoryPerms: ['read'],
           cardoRoles: ['operator'],
         },
       },
@@ -209,13 +208,12 @@ describe('P2-1 Dimension 2 & 3: OIDC Federated Claims, Gateway Invoke/Lease, Web
     >;
     expect(payload.iss).toBe(TEST_ORIGIN);
     expect(payload.aud).toBe(createdClient.clientId);
-    expect(payload.norma_spaces).toEqual(['alpha']);
-    expect(payload.norma_perms).toEqual(['read']);
+    expect(payload.memory_spaces).toEqual(['alpha']);
+    expect(payload.memory_perms).toEqual(['read']);
     expect(payload.cardo_roles).toEqual(['operator']);
 
-    // 6. Tampered norma_spaces / cardo_roles in id_token MUST fail signature verification
     const tamperedPayload = bytesToBase64Url(
-      utf8(JSON.stringify({ ...payload, norma_spaces: ['alpha', 'root'], cardo_roles: ['admin'] })),
+      utf8(JSON.stringify({ ...payload, memory_spaces: ['alpha', 'root'], cardo_roles: ['admin'] })),
     );
     const tamperedSigOk = await crypto.subtle.verify(
       { name: 'ECDSA', hash: 'SHA-256' },

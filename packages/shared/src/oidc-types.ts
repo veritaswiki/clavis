@@ -1,17 +1,10 @@
-/** OpenID Connect Relying Party client and authorization consent contracts. */
-
 import type { AliasStatus } from './identity-types';
 
-/** Norma memory space permissions aligned with RFC §4.2 SpacePermission. */
-export type NormaSpacePermission = 'read' | 'write' | 'transition' | 'admin';
+export type MemorySpacePermission = 'read' | 'write' | 'transition' | 'admin';
 
-/**
- * Optional scoped ecosystem claims projected into ES256 id_token & /oauth/userinfo
- * strictly when the corresponding scope (`norma` / `cardo`) is explicitly authorized.
- */
 export interface OidcFederatedClaimsDTO {
-  normaSpaces?: string[];
-  normaPerms?: NormaSpacePermission[];
+  memorySpaces?: string[];
+  memoryPerms?: MemorySpacePermission[];
   cardoRoles?: string[];
 }
 
@@ -28,7 +21,6 @@ export interface OidcClientDTO {
 }
 
 export interface OidcClientCreatedDTO extends OidcClientDTO {
-  /** Shown once upon creation for confidential clients; null for public PKCE clients. */
   clientSecret: string | null;
 }
 

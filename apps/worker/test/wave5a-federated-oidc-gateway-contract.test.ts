@@ -209,14 +209,13 @@ describe('Wave 5A PR-5.7: OIDC federated claim projection golden contract', () =
       code_challenge_methods_supported: string[];
       id_token_signing_alg_values_supported: string[];
     }>(discoveryRes);
-    expect(discovery.scopes_supported).toEqual(['openid', 'email', 'profile', 'norma', 'cardo']);
+    expect(discovery.scopes_supported).toEqual(['openid', 'email', 'profile', 'memory', 'cardo']);
     expect(discovery.claims_supported).toEqual(
-      expect.arrayContaining(['norma_spaces', 'norma_perms', 'cardo_roles']),
+      expect.arrayContaining(['memory_spaces', 'memory_perms', 'cardo_roles']),
     );
     expect(discovery.code_challenge_methods_supported).toEqual(['S256']);
     expect(discovery.id_token_signing_alg_values_supported).toEqual(['ES256']);
 
-    // Default client gets ONLY ['openid', 'email', 'profile'] (never norma/cardo)
     const redirectUri = 'https://default-rp.example.com/cb';
     const defRes = await api('/api/v1/oidc/clients', {
       method: 'POST',
@@ -228,9 +227,8 @@ describe('Wave 5A PR-5.7: OIDC federated claim projection golden contract', () =
     expect(defClient.allowedScopes).toEqual(['openid', 'email', 'profile']);
     expect(defClient.federatedClaims).toBeUndefined();
 
-    // Requesting norma or cardo scope on a default client fails closed with invalid_scope
     const pkce = await makePkce('default-deny');
-    for (const disallowedScope of ['openid norma', 'openid cardo']) {
+    for (const disallowedScope of ['openid memory', 'openid cardo']) {
       const ctxRes = await api(
         `/api/v1/oidc/authorize/context?${new URLSearchParams({
           client_id: defClient.clientId,
@@ -250,10 +248,10 @@ describe('Wave 5A PR-5.7: OIDC federated claim projection golden contract', () =
     const badRegistrations: Array<{ body: Record<string, unknown>; expectedCode: string }> = [
       {
         body: {
-          name: 'Missing Norma Scope',
+          name: 'Missing Memory Scope',
           redirectUris: [redirectUri],
           allowedScopes: ['openid', 'email'],
-          federatedClaims: { normaSpaces: ['work-biz'] },
+          federatedClaims: { memorySpaces: ['work-biz'] },
         },
         expectedCode: 'invalid_scope',
       },
@@ -261,7 +259,7 @@ describe('Wave 5A PR-5.7: OIDC federated claim projection golden contract', () =
         body: {
           name: 'Missing Cardo Scope',
           redirectUris: [redirectUri],
-          allowedScopes: ['openid', 'norma'],
+          allowedScopes: ['openid', 'memory'],
           federatedClaims: { cardoRoles: ['operator'] },
         },
         expectedCode: 'invalid_scope',
@@ -270,8 +268,8 @@ describe('Wave 5A PR-5.7: OIDC federated claim projection golden contract', () =
         body: {
           name: 'Wildcard Space Rejected',
           redirectUris: [redirectUri],
-          allowedScopes: ['openid', 'norma'],
-          federatedClaims: { normaSpaces: ['*'], normaPerms: ['read'] },
+          allowedScopes: ['openid', 'memory'],
+          federatedClaims: { memorySpaces: ['*'], memoryPerms: ['read'] },
         },
         expectedCode: 'invalid_federated_claims',
       },
@@ -279,8 +277,8 @@ describe('Wave 5A PR-5.7: OIDC federated claim projection golden contract', () =
         body: {
           name: 'Orphan Perms Rejected',
           redirectUris: [redirectUri],
-          allowedScopes: ['openid', 'norma'],
-          federatedClaims: { normaPerms: ['read'] },
+          allowedScopes: ['openid', 'memory'],
+          federatedClaims: { memoryPerms: ['read'] },
         },
         expectedCode: 'invalid_federated_claims',
       },
@@ -307,7 +305,7 @@ describe('Wave 5A PR-5.7: OIDC federated claim projection golden contract', () =
     }
   });
 
-  it('prunes norma_spaces/norma_perms/cardo_roles strictly by authorized scope, supports narrowing, and blocks escalation/wrong-secret/revocation', async () => {
+  it('prunes memory_spaces/memory_perms/cardo_roles strictly by authorized scope, supports narrowing, and blocks escalation/wrong-secret/revocation', async () => {
     const { cookie } = await seedOwner();
     const redirectUri = 'https://cardo.example.com/auth/callback';
 
@@ -315,13 +313,13 @@ describe('Wave 5A PR-5.7: OIDC federated claim projection golden contract', () =
       method: 'POST',
       cookie,
       body: {
-        name: 'Cardo + Norma Federated RP',
+        name: 'Cardo + Memory Federated RP',
         redirectUris: [redirectUri],
         confidential: true,
-        allowedScopes: ['openid', 'email', 'norma', 'cardo'],
+        allowedScopes: ['openid', 'email', 'memory', 'cardo'],
         federatedClaims: {
-          normaSpaces: ['work-biz', 'ops-infra'],
-          normaPerms: ['read', 'write'],
+          memorySpaces: ['work-biz', 'ops-infra'],
+          memoryPerms: ['read', 'write'],
           cardoRoles: ['operator', 'viewer'],
         },
       },
@@ -329,22 +327,21 @@ describe('Wave 5A PR-5.7: OIDC federated claim projection golden contract', () =
     expect(createRes.status).toBe(201);
     const client = await readJson<OidcClientCreatedDTO>(createRes);
     expect(client.federatedClaims).toEqual({
-      normaSpaces: ['work-biz', 'ops-infra'],
-      normaPerms: ['read', 'write'],
+      memorySpaces: ['work-biz', 'ops-infra'],
+      memoryPerms: ['read', 'write'],
       cardoRoles: ['operator', 'viewer'],
     });
 
     const jwksRes = await api('/oauth/jwks');
     const jwk = (await readJson<{ keys: Array<JsonWebKey & { kid: string }> }>(jwksRes)).keys[0]!;
 
-    // 1. Consent context for scope="openid norma" exposes ONLY Norma claims (prunes cardoRoles)
-    const pkceCtx = await makePkce('ctx-norma');
+    const pkceCtx = await makePkce('ctx-memory');
     const ctxRes = await api(
       `/api/v1/oidc/authorize/context?${new URLSearchParams({
         client_id: client.clientId,
         redirect_uri: redirectUri,
         response_type: 'code',
-        scope: 'openid norma',
+        scope: 'openid memory',
         code_challenge: pkceCtx.challenge,
         code_challenge_method: 'S256',
       }).toString()}`,
@@ -353,11 +350,10 @@ describe('Wave 5A PR-5.7: OIDC federated claim projection golden contract', () =
     expect(ctxRes.status).toBe(200);
     const ctx = await readJson<OidcAuthorizeContextDTO>(ctxRes);
     expect(ctx.federatedClaims).toEqual({
-      normaSpaces: ['work-biz', 'ops-infra'],
-      normaPerms: ['read', 'write'],
+      memorySpaces: ['work-biz', 'ops-infra'],
+      memoryPerms: ['read', 'write'],
     });
 
-    // 2. Scope="openid email" -> ZERO federated claims emitted in id_token or /oauth/userinfo
     const emailOnly = await completeOidcExchange({
       cookie,
       clientId: client.clientId,
@@ -367,30 +363,28 @@ describe('Wave 5A PR-5.7: OIDC federated claim projection golden contract', () =
       jwk,
     });
     expect(emailOnly.payload.email).toBeTruthy();
-    expect(emailOnly.payload.norma_spaces).toBeUndefined();
-    expect(emailOnly.payload.norma_perms).toBeUndefined();
+    expect(emailOnly.payload.memory_spaces).toBeUndefined();
+    expect(emailOnly.payload.memory_perms).toBeUndefined();
     expect(emailOnly.payload.cardo_roles).toBeUndefined();
-    expect(emailOnly.userinfo.norma_spaces).toBeUndefined();
+    expect(emailOnly.userinfo.memory_spaces).toBeUndefined();
     expect(emailOnly.userinfo.cardo_roles).toBeUndefined();
 
-    // 3. Scope="openid norma" -> ONLY norma_spaces + norma_perms emitted; cardo_roles & email omitted
-    const normaOnly = await completeOidcExchange({
+    const memoryOnly = await completeOidcExchange({
       cookie,
       clientId: client.clientId,
       clientSecret: client.clientSecret,
       redirectUri,
-      scope: 'openid norma',
+      scope: 'openid memory',
       jwk,
     });
-    expect(normaOnly.payload.norma_spaces).toEqual(['work-biz', 'ops-infra']);
-    expect(normaOnly.payload.norma_perms).toEqual(['read', 'write']);
-    expect(normaOnly.payload.cardo_roles).toBeUndefined();
-    expect(normaOnly.payload.email).toBeUndefined();
-    expect(normaOnly.userinfo.norma_spaces).toEqual(['work-biz', 'ops-infra']);
-    expect(normaOnly.userinfo.norma_perms).toEqual(['read', 'write']);
-    expect(normaOnly.userinfo.cardo_roles).toBeUndefined();
+    expect(memoryOnly.payload.memory_spaces).toEqual(['work-biz', 'ops-infra']);
+    expect(memoryOnly.payload.memory_perms).toEqual(['read', 'write']);
+    expect(memoryOnly.payload.cardo_roles).toBeUndefined();
+    expect(memoryOnly.payload.email).toBeUndefined();
+    expect(memoryOnly.userinfo.memory_spaces).toEqual(['work-biz', 'ops-infra']);
+    expect(memoryOnly.userinfo.memory_perms).toEqual(['read', 'write']);
+    expect(memoryOnly.userinfo.cardo_roles).toBeUndefined();
 
-    // 4. Scope="openid cardo" -> ONLY cardo_roles emitted; norma_spaces & norma_perms omitted
     const cardoOnly = await completeOidcExchange({
       cookie,
       clientId: client.clientId,
@@ -400,39 +394,37 @@ describe('Wave 5A PR-5.7: OIDC federated claim projection golden contract', () =
       jwk,
     });
     expect(cardoOnly.payload.cardo_roles).toEqual(['operator', 'viewer']);
-    expect(cardoOnly.payload.norma_spaces).toBeUndefined();
-    expect(cardoOnly.payload.norma_perms).toBeUndefined();
+    expect(cardoOnly.payload.memory_spaces).toBeUndefined();
+    expect(cardoOnly.payload.memory_perms).toBeUndefined();
     expect(cardoOnly.userinfo.cardo_roles).toEqual(['operator', 'viewer']);
-    expect(cardoOnly.userinfo.norma_spaces).toBeUndefined();
+    expect(cardoOnly.userinfo.memory_spaces).toBeUndefined();
 
-    // 5. Scope="openid norma cardo" with owner consent narrowing -> emits ONLY narrowed subset
     const narrowed = await completeOidcExchange({
       cookie,
       clientId: client.clientId,
       clientSecret: client.clientSecret,
       redirectUri,
-      scope: 'openid norma cardo',
+      scope: 'openid memory cardo',
       federatedClaims: {
-        normaSpaces: ['work-biz'],
-        normaPerms: ['read'],
+        memorySpaces: ['work-biz'],
+        memoryPerms: ['read'],
         cardoRoles: ['operator'],
       },
       jwk,
     });
-    expect(narrowed.payload.norma_spaces).toEqual(['work-biz']);
-    expect(narrowed.payload.norma_perms).toEqual(['read']);
+    expect(narrowed.payload.memory_spaces).toEqual(['work-biz']);
+    expect(narrowed.payload.memory_perms).toEqual(['read']);
     expect(narrowed.payload.cardo_roles).toEqual(['operator']);
-    expect(narrowed.userinfo.norma_spaces).toEqual(['work-biz']);
-    expect(narrowed.userinfo.norma_perms).toEqual(['read']);
+    expect(narrowed.userinfo.memory_spaces).toEqual(['work-biz']);
+    expect(narrowed.userinfo.memory_perms).toEqual(['read']);
     expect(narrowed.userinfo.cardo_roles).toEqual(['operator']);
 
-    // 6. Consent-time claim escalation MUST fail closed with claim_escalation_denied
     const pkceEsc = await makePkce('escalation');
     const escalations: Array<{ scope: string; federatedClaims: OidcFederatedClaimsDTO }> = [
-      { scope: 'openid norma', federatedClaims: { normaSpaces: ['ra2'] } },
-      { scope: 'openid norma', federatedClaims: { normaSpaces: ['work-biz'], normaPerms: ['admin'] } },
+      { scope: 'openid memory', federatedClaims: { memorySpaces: ['ra2'] } },
+      { scope: 'openid memory', federatedClaims: { memorySpaces: ['work-biz'], memoryPerms: ['admin'] } },
       { scope: 'openid cardo', federatedClaims: { cardoRoles: ['superadmin'] } },
-      { scope: 'openid norma', federatedClaims: { cardoRoles: ['operator'] } },
+      { scope: 'openid memory', federatedClaims: { cardoRoles: ['operator'] } },
     ];
     for (const attempt of escalations) {
       const escRes = await api('/api/v1/oidc/authorize/decision', {
@@ -465,7 +457,7 @@ describe('Wave 5A PR-5.7: OIDC federated claim projection golden contract', () =
         clientId: client.clientId,
         redirectUri,
         responseType: 'code',
-        scope: 'openid norma',
+        scope: 'openid memory',
         codeChallenge: pkceBad.challenge,
         codeChallengeMethod: 'S256',
       },
@@ -514,19 +506,19 @@ describe('Wave 5A PR-5.7: Agent Gateway /invoke, /lease, 202 HITL & negative fai
 
   it('verifies /invoke blind proxy edge injection, response/header scrubbing, and upstream network outage fail-closed scrubbing', async () => {
     const { cookie } = await seedOwner();
-    const dynamicSecret = makeDynamicTestSecret('norma_edge');
+    const dynamicSecret = makeDynamicTestSecret('memory_edge');
 
     const cred = await readJson<ServiceCredentialDTO>(
       await api('/api/v1/gateway/credentials', {
         method: 'POST',
         cookie,
         body: {
-          service: 'NormaUpstream',
-          label: 'Norma Blind Proxy Key',
+          service: 'MemoryUpstream',
+          label: 'Memory Blind Proxy Key',
           ownerMode: 'shared',
-          allowedDomains: ['norma.internal.example'],
+          allowedDomains: ['memory.internal.example'],
           allowedMethods: ['GET', 'POST'],
-          authInjection: { mode: 'bearer', envVarName: 'NORMA_API_TOKEN' },
+          authInjection: { mode: 'bearer', envVarName: 'MEMORY_API_TOKEN' },
           secretValue: dynamicSecret,
         },
       }),
@@ -550,10 +542,9 @@ describe('Wave 5A PR-5.7: Agent Gateway /invoke, /lease, 202 HITL & negative fai
       },
     });
 
-    // 1. Happy path blind proxy: edge injects real Bearer header and scrubs echoed secret from body & headers
     let observedAuthHeader = '';
     mockRoutes.push((url, init) => {
-      if (url === 'https://norma.internal.example/v1/status') {
+      if (url === 'https://memory.internal.example/v1/status') {
         observedAuthHeader = new Headers(init?.headers).get('authorization') ?? '';
         return new Response(JSON.stringify({ ok: true, echoed: dynamicSecret }), {
           status: 200,
@@ -571,9 +562,9 @@ describe('Wave 5A PR-5.7: Agent Gateway /invoke, /lease, 202 HITL & negative fai
       origin: null,
       bearer: agent.token,
       body: {
-        service: 'NormaUpstream',
+        service: 'MemoryUpstream',
         method: 'GET',
-        url: 'https://norma.internal.example/v1/status',
+        url: 'https://memory.internal.example/v1/status',
       },
     });
     expect(invokeRes.status).toBe(200);
@@ -585,10 +576,9 @@ describe('Wave 5A PR-5.7: Agent Gateway /invoke, /lease, 202 HITL & negative fai
     expect(JSON.stringify(invokeBody)).not.toContain(dynamicSecret);
     expect(invokeBody.body).toContain('[REDACTED_BY_CLAVIS]');
 
-    // 2. Network outage (断网): upstream fetch throws error containing secret -> 502 refused + scrubbed
     mockRoutes = [
       (url) => {
-        if (url === 'https://norma.internal.example/v1/outage') {
+        if (url === 'https://memory.internal.example/v1/outage') {
           throw new TypeError(`connect ETIMEDOUT carrying ${dynamicSecret}`);
         }
         return null;
@@ -599,9 +589,9 @@ describe('Wave 5A PR-5.7: Agent Gateway /invoke, /lease, 202 HITL & negative fai
       origin: null,
       bearer: agent.token,
       body: {
-        service: 'NormaUpstream',
+        service: 'MemoryUpstream',
         method: 'GET',
-        url: 'https://norma.internal.example/v1/outage',
+        url: 'https://memory.internal.example/v1/outage',
       },
     });
     expect(outageRes.status).toBe(502);

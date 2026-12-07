@@ -1,30 +1,24 @@
-import type { NormaSpacePermission, OidcFederatedClaimsDTO } from '@clavis/shared';
-
-/**
- * Fail-closed OIDC optional federated claim projection (`norma` / `cardo`).
- * Default clients never receive ecosystem federation scopes or claims unless
- * explicitly configured by the owner and explicitly requested via `scope`.
- */
+import type { MemorySpacePermission, OidcFederatedClaimsDTO } from '@clavis/shared';
 
 export const DEFAULT_OIDC_SCOPES = ['openid', 'email', 'profile'] as const;
-export const FEDERATED_OIDC_SCOPES = ['norma', 'cardo'] as const;
+export const FEDERATED_OIDC_SCOPES = ['memory', 'cardo'] as const;
 export const SUPPORTED_OIDC_SCOPES = [
   ...DEFAULT_OIDC_SCOPES,
   ...FEDERATED_OIDC_SCOPES,
 ] as const;
 
-export const NORMA_SPACE_PERMISSIONS: readonly NormaSpacePermission[] = [
+export const MEMORY_SPACE_PERMISSIONS: readonly MemorySpacePermission[] = [
   'read',
   'write',
   'transition',
   'admin',
 ] as const;
 
-const ALLOWED_CLAIM_KEYS = new Set(['normaSpaces', 'normaPerms', 'cardoRoles']);
-const NORMA_PERM_SET = new Set<string>(NORMA_SPACE_PERMISSIONS);
+const ALLOWED_CLAIM_KEYS = new Set(['memorySpaces', 'memoryPerms', 'cardoRoles']);
+const MEMORY_PERM_SET = new Set<string>(MEMORY_SPACE_PERMISSIONS);
 const SPACE_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const ROLE_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
-const MAX_NORMA_SPACES = 32;
+const MAX_MEMORY_SPACES = 32;
 const MAX_CARDO_ROLES = 16;
 
 export type ClaimsValidationResult =
@@ -57,22 +51,22 @@ function parseSlugArray(
   return { ok: true, values: deduped.length > 0 ? deduped : undefined };
 }
 
-function parseNormaPerms(
+function parseMemoryPerms(
   raw: unknown,
-): { ok: true; values?: NormaSpacePermission[] } | { ok: false; message: string } {
+): { ok: true; values?: MemorySpacePermission[] } | { ok: false; message: string } {
   if (raw === undefined) return { ok: true };
   if (!Array.isArray(raw)) {
-    return { ok: false, message: 'normaPerms must be an array of permissions' };
+    return { ok: false, message: 'memoryPerms must be an array of permissions' };
   }
-  const deduped: NormaSpacePermission[] = [];
+  const deduped: MemorySpacePermission[] = [];
   for (const item of raw) {
-    if (typeof item !== 'string' || !NORMA_PERM_SET.has(item)) {
+    if (typeof item !== 'string' || !MEMORY_PERM_SET.has(item)) {
       return {
         ok: false,
-        message: `Unsupported normaPerms value (allowed: ${NORMA_SPACE_PERMISSIONS.join(', ')})`,
+        message: `Unsupported memoryPerms value (allowed: ${MEMORY_SPACE_PERMISSIONS.join(', ')})`,
       };
     }
-    const perm = item as NormaSpacePermission;
+    const perm = item as MemorySpacePermission;
     if (!deduped.includes(perm)) deduped.push(perm);
   }
   return { ok: true, values: deduped.length > 0 ? deduped : undefined };
@@ -93,10 +87,10 @@ function parseClaimsObject(raw: unknown): ClaimsValidationResult {
       };
     }
   }
-  const spaces = parseSlugArray(obj.normaSpaces, 'normaSpaces', SPACE_SLUG_RE, MAX_NORMA_SPACES);
+  const spaces = parseSlugArray(obj.memorySpaces, 'memorySpaces', SPACE_SLUG_RE, MAX_MEMORY_SPACES);
   if (!spaces.ok) return { ok: false, code: 'invalid_federated_claims', message: spaces.message };
 
-  const perms = parseNormaPerms(obj.normaPerms);
+  const perms = parseMemoryPerms(obj.memoryPerms);
   if (!perms.ok) return { ok: false, code: 'invalid_federated_claims', message: perms.message };
 
   const roles = parseSlugArray(obj.cardoRoles, 'cardoRoles', ROLE_SLUG_RE, MAX_CARDO_ROLES);
@@ -106,13 +100,13 @@ function parseClaimsObject(raw: unknown): ClaimsValidationResult {
     return {
       ok: false,
       code: 'invalid_federated_claims',
-      message: 'normaPerms requires at least one explicit normaSpaces entry',
+      message: 'memoryPerms requires at least one explicit memorySpaces entry',
     };
   }
 
   const normalized: OidcFederatedClaimsDTO = {};
-  if (spaces.values) normalized.normaSpaces = spaces.values;
-  if (perms.values) normalized.normaPerms = perms.values;
+  if (spaces.values) normalized.memorySpaces = spaces.values;
+  if (perms.values) normalized.memoryPerms = perms.values;
   if (roles.values) normalized.cardoRoles = roles.values;
 
   return {
@@ -128,11 +122,11 @@ export function validateClientFederatedClaims(
   const parsed = parseClaimsObject(raw);
   if (!parsed.ok || !parsed.claims) return parsed;
 
-  if ((parsed.claims.normaSpaces || parsed.claims.normaPerms) && !allowedScopes.includes('norma')) {
+  if ((parsed.claims.memorySpaces || parsed.claims.memoryPerms) && !allowedScopes.includes('memory')) {
     return {
       ok: false,
       code: 'invalid_scope',
-      message: 'norma scope must be explicitly enabled in allowedScopes to configure Norma claims',
+      message: 'memory scope must be explicitly enabled in allowedScopes to configure memory space claims',
     };
   }
   if (parsed.claims.cardoRoles && !allowedScopes.includes('cardo')) {
@@ -157,11 +151,6 @@ export function parseStoredFederatedClaims(
   }
 }
 
-/**
- * Computes fail-closed scope-pruned federated claims for an authorization/token.
- * If an optional owner narrowing override is provided, any claim value outside
- * the client's scope-permitted set is rejected with `claim_escalation_denied`.
- */
 export function projectFederatedClaims(
   scopes: readonly string[],
   clientClaims: OidcFederatedClaimsDTO | null,
@@ -170,10 +159,10 @@ export function projectFederatedClaims(
   const scopeSet = new Set(scopes);
   const permitted: OidcFederatedClaimsDTO = {};
 
-  if (scopeSet.has('norma') && clientClaims?.normaSpaces?.length) {
-    permitted.normaSpaces = [...clientClaims.normaSpaces];
-    if (clientClaims.normaPerms?.length) {
-      permitted.normaPerms = [...clientClaims.normaPerms];
+  if (scopeSet.has('memory') && clientClaims?.memorySpaces?.length) {
+    permitted.memorySpaces = [...clientClaims.memorySpaces];
+    if (clientClaims.memoryPerms?.length) {
+      permitted.memoryPerms = [...clientClaims.memoryPerms];
     }
   }
   if (scopeSet.has('cardo') && clientClaims?.cardoRoles?.length) {
@@ -194,28 +183,28 @@ export function projectFederatedClaims(
   const narrowed: OidcFederatedClaimsDTO = {};
   const override = parsedOverride.claims;
 
-  if (override.normaSpaces) {
-    const allowed = new Set(permitted.normaSpaces ?? []);
-    if (!scopeSet.has('norma') || override.normaSpaces.some((s) => !allowed.has(s))) {
+  if (override.memorySpaces) {
+    const allowed = new Set(permitted.memorySpaces ?? []);
+    if (!scopeSet.has('memory') || override.memorySpaces.some((s) => !allowed.has(s))) {
       return {
         ok: false,
         code: 'claim_escalation_denied',
-        message: 'Requested normaSpaces exceed client-authorized scope or spaces',
+        message: 'Requested memorySpaces exceed client-authorized scope or spaces',
       };
     }
-    narrowed.normaSpaces = override.normaSpaces;
+    narrowed.memorySpaces = override.memorySpaces;
   }
 
-  if (override.normaPerms) {
-    const allowed = new Set(permitted.normaPerms ?? []);
-    if (!scopeSet.has('norma') || override.normaPerms.some((p) => !allowed.has(p))) {
+  if (override.memoryPerms) {
+    const allowed = new Set(permitted.memoryPerms ?? []);
+    if (!scopeSet.has('memory') || override.memoryPerms.some((p) => !allowed.has(p))) {
       return {
         ok: false,
         code: 'claim_escalation_denied',
-        message: 'Requested normaPerms exceed client-authorized permissions',
+        message: 'Requested memoryPerms exceed client-authorized permissions',
       };
     }
-    narrowed.normaPerms = override.normaPerms;
+    narrowed.memoryPerms = override.memoryPerms;
   }
 
   if (override.cardoRoles) {
@@ -236,9 +225,6 @@ export function projectFederatedClaims(
   };
 }
 
-/**
- * Defense-in-depth projection onto JWT (`id_token`) and `/oauth/userinfo` payloads.
- */
 export function applyFederatedClaimsToPayload(
   target: Record<string, unknown>,
   scopes: readonly string[],
@@ -246,10 +232,10 @@ export function applyFederatedClaimsToPayload(
 ): void {
   if (!projected) return;
   const scopeSet = new Set(scopes);
-  if (scopeSet.has('norma') && projected.normaSpaces?.length) {
-    target.norma_spaces = projected.normaSpaces;
-    if (projected.normaPerms?.length) {
-      target.norma_perms = projected.normaPerms;
+  if (scopeSet.has('memory') && projected.memorySpaces?.length) {
+    target.memory_spaces = projected.memorySpaces;
+    if (projected.memoryPerms?.length) {
+      target.memory_perms = projected.memoryPerms;
     }
   }
   if (scopeSet.has('cardo') && projected.cardoRoles?.length) {
