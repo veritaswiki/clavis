@@ -18,18 +18,25 @@ import {
   buttonClass,
 } from '../components/ui';
 
-export function OidcConsentPage() {
+export function OidcConsentPage({
+  initialContext,
+}: {
+  initialContext?: OidcAuthorizeContextDTO;
+}) {
   const { t } = useI18n();
   const { searchParams } = useRouter();
-  const [context, setContext] = useState<OidcAuthorizeContextDTO | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [context, setContext] = useState<OidcAuthorizeContextDTO | null>(initialContext ?? null);
+  const [loading, setLoading] = useState(!initialContext);
   const [error, setError] = useState<string | null>(null);
-  const [identityId, setIdentityId] = useState<string>('');
+  const [identityId, setIdentityId] = useState<string>(
+    initialContext?.client.defaultIdentityId ?? '',
+  );
   const [submitting, setSubmitting] = useState<'approve' | 'deny' | null>(null);
 
   const searchKey = searchParams.toString();
 
   useEffect(() => {
+    if (initialContext) return;
     let active = true;
     setLoading(true);
     setError(null);
@@ -50,10 +57,10 @@ export function OidcConsentPage() {
     return () => {
       active = false;
     };
-  }, [searchKey]);
+  }, [initialContext, searchKey]);
 
   const decide = async (action: 'approve' | 'deny') => {
-    if (!context) return;
+    if (!context || submitting !== null) return;
     setSubmitting(action);
     setError(null);
     try {
@@ -136,6 +143,57 @@ export function OidcConsentPage() {
                   </div>
                 }
               />
+              {context.federatedClaims?.memorySpaces &&
+              context.federatedClaims.memorySpaces.length > 0 ? (
+                <KeyValueRow
+                  label="memory_spaces"
+                  wrap
+                  valueClassName="overflow-visible"
+                  value={
+                    <div className="flex flex-wrap gap-1.5">
+                      {context.federatedClaims.memorySpaces.map((space) => (
+                        <Badge key={space} tone="blue">
+                          {space}
+                        </Badge>
+                      ))}
+                    </div>
+                  }
+                />
+              ) : null}
+              {context.federatedClaims?.memoryPerms &&
+              context.federatedClaims.memoryPerms.length > 0 ? (
+                <KeyValueRow
+                  label="memory_perms"
+                  wrap
+                  valueClassName="overflow-visible"
+                  value={
+                    <div className="flex flex-wrap gap-1.5">
+                      {context.federatedClaims.memoryPerms.map((perm) => (
+                        <Badge key={perm} tone="amber">
+                          {perm}
+                        </Badge>
+                      ))}
+                    </div>
+                  }
+                />
+              ) : null}
+              {context.federatedClaims?.cardoRoles &&
+              context.federatedClaims.cardoRoles.length > 0 ? (
+                <KeyValueRow
+                  label="cardo_roles"
+                  wrap
+                  valueClassName="overflow-visible"
+                  value={
+                    <div className="flex flex-wrap gap-1.5">
+                      {context.federatedClaims.cardoRoles.map((role) => (
+                        <Badge key={role} tone="violet">
+                          {role}
+                        </Badge>
+                      ))}
+                    </div>
+                  }
+                />
+              ) : null}
             </div>
 
             <Field

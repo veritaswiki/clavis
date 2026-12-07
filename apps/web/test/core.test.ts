@@ -1,10 +1,15 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveSafeNextPath } from '@clavis/shared';
-import { ApiError, query, requestJson } from '../src/lib/api';
+import type { OidcAuthorizeContextDTO } from '@clavis/shared/types';
+import { ApiError, DEFAULT_REQUEST_TIMEOUT_MS, query, requestJson } from '../src/lib/api';
 import { gatewayApi } from '../src/lib/gateway-api';
-import { parseRouteUrl, resolveLegacyRouteRedirect } from '../src/lib/router';
-import { resolveThemeMode } from '../src/lib/theme';
+import { createLocalStore, createMemoryBackend } from '../src/lib/local-store';
+import { parseRouteUrl, resolveLegacyRouteRedirect, RouterProvider } from '../src/lib/router';
+import { resolveThemeMode, ThemeProvider } from '../src/lib/theme';
 import { registerBiometricPasskey } from '../src/lib/webauthn';
+import { OidcConsentPage } from '../src/pages/oidc-consent';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -259,5 +264,219 @@ describe('WebAuthn roaming passkey options & gateway credential API transport', 
         keyEncoding: 'hex',
       },
     });
+  });
+});
+
+describe('requestJson timeout, network error, and malformed JSON resilience', () => {
+  it('aborts with ApiError(408, request_timeout) when fetch stalls past timeoutMs', async () => {
+    expect(DEFAULT_REQUEST_TIMEOUT_MS).toBe(15_000);
+    const fetchMock = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const abortErr = new Error('The operation was aborted.');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+          });
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(requestJson('/slow', { timeoutMs: 25 })).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 408,
+      code: 'request_timeout',
+    });
+  });
+
+  it('rethrows caller abort errors without reclassifying as timeout or network_error', async () => {
+    const caller = new AbortController();
+    const callerAbortErr = new Error('Caller aborted');
+    callerAbortErr.name = 'AbortError';
+    const fetchMock = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(callerAbortErr));
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const pending = requestJson('/abortable', { signal: caller.signal, timeoutMs: 5_000 });
+    caller.abort(callerAbortErr);
+    await expect(pending).rejects.toBe(callerAbortErr);
+  });
+
+  it('normalizes network rejections into ApiError(0, network_error)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    }));
+
+    await expect(requestJson('/offline')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 0,
+      code: 'network_error',
+      message: 'Failed to fetch',
+    });
+  });
+
+  it('throws ApiError(status, invalid_json) when a 200 response body is non-JSON HTML', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response('<html><body>502 Proxy Error</body></html>', {
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+          }),
+      ),
+    );
+
+    await expect(requestJson('/html-200')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 200,
+      code: 'invalid_json',
+    });
+  });
+});
+
+describe('localStore IndexedDB fallback and single-flight replayQueue', () => {
+  it('falls back seamlessly to memory when IndexedDB throws SecurityError', async () => {
+    const openMock = vi.fn(() => {
+      const err = new Error('The operation is insecure.');
+      err.name = 'SecurityError';
+      throw err;
+    });
+    vi.stubGlobal('indexedDB', { open: openMock });
+
+    const store = createLocalStore({ dbName: 'clavis-private-test' });
+    await store.cachePut('profile', { ok: true }, 2);
+    const cached = await store.cacheGet<{ ok: boolean }>('profile');
+    expect(cached?.value).toEqual({ ok: true });
+    expect(cached?.revision).toBe(2);
+
+    await store.enqueueMutation({
+      id: 'mut-fallback-1',
+      entityType: 'vault',
+      entityId: 'item-1',
+      operation: 'update',
+      payload: { label: 'test' },
+    });
+    expect(await store.getQueueCount()).toBe(1);
+    expect(openMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('executes each queued mutation strictly once across concurrent replayQueue calls', async () => {
+    const store = createLocalStore({ backend: createMemoryBackend() });
+    await store.enqueueMutation({
+      id: 'mut-1',
+      entityType: 'vault',
+      entityId: 'v-1',
+      operation: 'create',
+      payload: { n: 1 },
+    });
+    await store.enqueueMutation({
+      id: 'mut-2',
+      entityType: 'vault',
+      entityId: 'v-2',
+      operation: 'update',
+      payload: { n: 2 },
+    });
+
+    const executedIds: string[] = [];
+    const executor = vi.fn(async (mutation: { id: string }) => {
+      executedIds.push(mutation.id);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return { status: 'ok' as const };
+    });
+
+    const [first, second] = await Promise.all([
+      store.replayQueue(executor),
+      store.replayQueue(executor),
+    ]);
+
+    expect(executor).toHaveBeenCalledTimes(2);
+    expect(executedIds).toEqual(['mut-1', 'mut-2']);
+    expect(first).toEqual({ replayed: 2, conflicts: 0, failed: 0, remaining: 0 });
+    expect(second).toEqual(first);
+    expect(await store.getQueueCount()).toBe(0);
+  });
+});
+
+describe('OidcConsentPage federated claims disclosure', () => {
+  const baseContext: OidcAuthorizeContextDTO = {
+    client: {
+      clientId: 'cli_demo',
+      name: 'Cardo Console',
+      confidential: true,
+      defaultIdentityId: null,
+    },
+    redirectUri: 'https://cardo.example.com/callback',
+    redirectHost: 'cardo.example.com',
+    scopes: ['openid', 'profile', 'email'],
+    state: 'st_1',
+    nonce: 'nc_1',
+    codeChallenge: 'ch_1',
+    codeChallengeMethod: 'S256',
+    ownerEmail: 'owner@example.com',
+    identities: [],
+  };
+
+  it('renders memory_spaces, memory_perms, and cardo_roles badges when federatedClaims is populated', () => {
+    vi.stubGlobal('window', {
+      location: { pathname: '/oauth/consent', search: '?client_id=cli_demo' },
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(
+        ThemeProvider,
+        null,
+        createElement(
+          RouterProvider,
+          null,
+          createElement(OidcConsentPage, {
+            initialContext: {
+              ...baseContext,
+              federatedClaims: {
+                memorySpaces: ['workspace:alpha', 'team:core'],
+                memoryPerms: ['read', 'write'],
+                cardoRoles: ['operator', 'auditor'],
+              },
+            },
+          }),
+        ),
+      ),
+    );
+
+    expect(html).toContain('memory_spaces');
+    expect(html).toContain('workspace:alpha');
+    expect(html).toContain('team:core');
+    expect(html).toContain('memory_perms');
+    expect(html).toContain('read');
+    expect(html).toContain('write');
+    expect(html).toContain('cardo_roles');
+    expect(html).toContain('operator');
+    expect(html).toContain('auditor');
+  });
+
+  it('omits federated claim rows when federatedClaims is absent', () => {
+    vi.stubGlobal('window', {
+      location: { pathname: '/oauth/consent', search: '?client_id=cli_demo' },
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(
+        ThemeProvider,
+        null,
+        createElement(
+          RouterProvider,
+          null,
+          createElement(OidcConsentPage, { initialContext: baseContext }),
+        ),
+      ),
+    );
+
+    expect(html).not.toContain('memory_spaces');
+    expect(html).not.toContain('memory_perms');
+    expect(html).not.toContain('cardo_roles');
   });
 });
