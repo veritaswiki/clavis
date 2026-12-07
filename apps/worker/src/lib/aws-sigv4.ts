@@ -30,19 +30,38 @@ export const AWS_SIGV4_STRIPPED_HEADERS = [
   'x-amz-algorithm',
 ] as const;
 
-/** Hop-by-hop or Cloudflare proxy headers that may be mutated during fetch() and must not be signed. */
-const UNSIGNED_HOP_BY_HOP_HEADERS = new Set([
+export const CALLER_FORBIDDEN_HEADERS = new Set([
+  'x-forwarded-for',
+  'x-forwarded-host',
+  'x-forwarded-proto',
+  'forwarded',
+  'cf-connecting-ip',
+  'true-client-ip',
   'connection',
   'keep-alive',
   'proxy-connection',
   'transfer-encoding',
   'upgrade',
+  'te',
+]);
+
+const HTTP_HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const UNSAFE_HEADER_VALUE_RE = /[\r\n\u0000]/;
+const AWS_ACCESS_KEY_ID_RE = /^[^\s,/\u0000-\u001f\u007f]+$/;
+const AWS_SCOPE_TOKEN_RE = /^[A-Za-z0-9-]+$/;
+
+export function isValidHttpHeaderName(name: string): boolean {
+  return HTTP_HEADER_NAME_RE.test(name);
+}
+
+export function hasUnsafeHeaderValue(value: string): boolean {
+  return UNSAFE_HEADER_VALUE_RE.test(value);
+}
+
+const UNSIGNED_HOP_BY_HOP_HEADERS = new Set([
+  ...CALLER_FORBIDDEN_HEADERS,
   'accept-encoding',
   'user-agent',
-  'x-forwarded-for',
-  'x-forwarded-proto',
-  'x-forwarded-host',
-  'cf-connecting-ip',
   'cf-ray',
 ]);
 
@@ -68,7 +87,17 @@ export interface SignedRequestMetadata {
 }
 
 export function assertSecureSigningTransport(url: URL, allowLocalhostHttp?: boolean): void {
-  const hostname = url.hostname.toLowerCase().replace(/\.$/, '');
+  if (url.username || url.password) {
+    throw new Error('Edge request signing refuses URLs with embedded credentials');
+  }
+  const rawHostname = url.hostname.toLowerCase();
+  if (!rawHostname || rawHostname.endsWith('..')) {
+    throw new Error('Edge request signing refuses invalid target hostname');
+  }
+  const hostname = rawHostname.endsWith('.') ? rawHostname.slice(0, -1) : rawHostname;
+  if (!hostname) {
+    throw new Error('Edge request signing refuses invalid target hostname');
+  }
   const localAllowed = Boolean(allowLocalhostHttp && isLocalhost(hostname));
   if (url.protocol !== 'https:' && !(localAllowed && url.protocol === 'http:')) {
     throw new Error('Edge request signing refuses cleartext http:// targets (HTTPS required)');
@@ -100,25 +129,61 @@ function awsUriEncode(value: string, encodeSlash = true): string {
 }
 
 function safeDecodePercent(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
+  return value.replace(/(?:%[0-9A-Fa-f]{2})+/g, (match) => {
+    try {
+      return decodeURIComponent(match);
+    } catch {
+      return match.replace(/%[0-7][0-9A-Fa-f]/g, (asciiPct) => decodeURIComponent(asciiPct));
+    }
+  });
+}
+
+function normalizeNonS3PathSegments(pathname: string): {
+  segments: string[];
+  trailingSlash: boolean;
+} {
+  const rawSegments = pathname.split('/');
+  const resolved: string[] = [];
+  let lastDecoded = '';
+  for (const raw of rawSegments) {
+    if (raw === '') {
+      lastDecoded = '';
+      continue;
+    }
+    const decoded = safeDecodePercent(raw);
+    lastDecoded = decoded;
+    if (decoded === '.') {
+      continue;
+    }
+    if (decoded === '..') {
+      resolved.pop();
+      continue;
+    }
+    resolved.push(decoded);
   }
+  const trailingSlash =
+    resolved.length > 0 &&
+    (pathname.endsWith('/') || lastDecoded === '.' || lastDecoded === '..');
+  return { segments: resolved, trailingSlash };
 }
 
 function buildAwsCanonicalUri(pathname: string, service: string): string {
   if (!pathname || pathname === '/') return '/';
-  const isS3 = service.toLowerCase() === 's3';
-  return pathname
-    .split('/')
-    .map((segment) => {
-      if (segment === '') return '';
-      const decoded = safeDecodePercent(segment);
-      const once = awsUriEncode(decoded, true);
-      return isS3 ? once : awsUriEncode(once, true);
-    })
+  if (service.toLowerCase() === 's3') {
+    return pathname
+      .split('/')
+      .map((segment) => {
+        if (segment === '') return '';
+        return awsUriEncode(safeDecodePercent(segment), true);
+      })
+      .join('/');
+  }
+  const { segments, trailingSlash } = normalizeNonS3PathSegments(pathname);
+  if (segments.length === 0) return '/';
+  const encoded = segments
+    .map((segment) => awsUriEncode(awsUriEncode(segment, true), true))
     .join('/');
+  return trailingSlash ? `/${encoded}/` : `/${encoded}`;
 }
 
 function buildAwsCanonicalQueryString(search: string): string {
@@ -160,11 +225,20 @@ export async function signAwsSigV4Request(ctx: SigningContext): Promise<SignedRe
   }
   assertSecureSigningTransport(url, ctx.allowLocalhostHttp);
 
-  const accessKeyId = config.accessKeyId?.trim();
-  const region = config.awsRegion?.trim();
-  const service = config.awsService?.trim();
+  const accessKeyId = config.accessKeyId;
+  const region = config.awsRegion;
+  const service = config.awsService;
   if (!accessKeyId || !region || !service) {
     throw new Error('AWS SigV4 requires accessKeyId, awsRegion, and awsService');
+  }
+  if (!AWS_ACCESS_KEY_ID_RE.test(accessKeyId)) {
+    throw new Error('Invalid AWS SigV4 accessKeyId');
+  }
+  if (!AWS_SCOPE_TOKEN_RE.test(region)) {
+    throw new Error('Invalid AWS SigV4 awsRegion');
+  }
+  if (!AWS_SCOPE_TOKEN_RE.test(service)) {
+    throw new Error('Invalid AWS SigV4 awsService');
   }
 
   for (const key of ALWAYS_STRIPPED_HEADERS) headers.delete(key);
@@ -187,6 +261,9 @@ export async function signAwsSigV4Request(ctx: SigningContext): Promise<SignedRe
     const lower = key.toLowerCase();
     if (lower === 'host' || lower === 'authorization' || UNSIGNED_HOP_BY_HOP_HEADERS.has(lower)) {
       return;
+    }
+    if (hasUnsafeHeaderValue(value)) {
+      throw new Error(`Invalid header value for "${key}"`);
     }
     headerMap.set(lower, value.trim().replace(/[ \t]+/g, ' '));
   });
