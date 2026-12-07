@@ -6,12 +6,19 @@ import {
   type MxCheck,
   type SendingDkimCheck,
 } from '@clavis/shared';
-import { fetchWithTimeout, isAbortOrTimeoutError } from '../lib/fetch';
+import {
+  cancelResponseBody,
+  fetchWithTimeout,
+  isAbortOrTimeoutError,
+  readBoundedResponseText,
+} from '../lib/fetch';
 
 export type { MxCheck, SendingDkimCheck };
 
 export const CLOUDFLARE_SENDING_DKIM_SELECTOR = 'cf-bounce._domainkey';
 const DNS_TIMEOUT_MS = 5_000;
+const MAX_DOH_RESPONSE_BYTES = 64 * 1024;
+const MAX_HEALTHZ_RESPONSE_BYTES = 16 * 1024;
 
 interface DohResponse {
   Status?: number;
@@ -37,6 +44,7 @@ async function queryDohRecords(
       },
     );
     if (!response.ok) {
+      await cancelResponseBody(response);
       return {
         ok: false,
         statusCode: response.status,
@@ -44,7 +52,15 @@ async function queryDohRecords(
         error: `DNS lookup failed (${response.status})`,
       };
     }
-    const data = (await response.json()) as DohResponse;
+    const { text, truncated } = await readBoundedResponseText(response, MAX_DOH_RESPONSE_BYTES);
+    if (truncated) {
+      return {
+        ok: false,
+        timedOut: false,
+        error: 'DNS response exceeded size limit',
+      };
+    }
+    const data = JSON.parse(text) as DohResponse;
     const status = typeof data.Status === 'number' ? data.Status : null;
     const answers = (data.Answer ?? [])
       .map((answer) => ({
@@ -63,18 +79,6 @@ async function queryDohRecords(
   }
 }
 
-/**
- * SSRF-guarded DNS-over-HTTPS + optional `/healthz` reachability verification
- * for a Clavis custom app domain.
- *
- * Security invariants:
- * - Only strictly validated public hostnames (`parseCustomDomain`) are accepted.
- * - Resolved A/AAAA records are checked against `isPrivateOrReservedHost`; any
- *   private/loopback/link-local/reserved IP aborts before any outbound HTTPS probe.
- * - Outbound `/healthz` uses `redirect: 'manual'`, a 5s timeout, and sends no cookies.
- * - When `currentHost === domain`, skips self-loopback fetch because this Worker
- *   is already actively serving that custom domain.
- */
 export async function checkCustomDomainReachability(
   inputDomain: string,
   options: { currentHost?: string | null; fetchImpl?: typeof fetch } = {},
@@ -122,7 +126,6 @@ export async function checkCustomDomainReachability(
   for (const answer of combinedAnswers) {
     const value = answer.data.replace(/\.$/, '').toLowerCase();
     if (!value) continue;
-    // DNS type 1 = A, type 28 = AAAA, type 5 = CNAME
     if (answer.type === 1 || answer.type === 28 || answer.type === 0) {
       if (isPrivateOrReservedHost(value)) {
         return {
@@ -156,7 +159,6 @@ export async function checkCustomDomainReachability(
     };
   }
 
-  // Already serving this request on the target custom domain — avoid loopback self-fetch.
   if (currentHost === domain) {
     return {
       checked: true,
@@ -169,7 +171,6 @@ export async function checkCustomDomainReachability(
     };
   }
 
-  // Probe HTTPS /healthz safely (no redirects, no cookies, bounded timeout).
   try {
     const response = await fetchWithTimeout(`https://${domain}/healthz`, {
       method: 'GET',
@@ -179,6 +180,7 @@ export async function checkCustomDomainReachability(
       fetchImpl,
     });
     if (response.status >= 300 && response.status < 400) {
+      await cancelResponseBody(response);
       return {
         checked: true,
         resolves: true,
@@ -190,6 +192,7 @@ export async function checkCustomDomainReachability(
       };
     }
     if (!response.ok) {
+      await cancelResponseBody(response);
       return {
         checked: true,
         resolves: true,
@@ -201,11 +204,17 @@ export async function checkCustomDomainReachability(
       };
     }
     let clavisDetected = false;
-    try {
-      const payload = (await response.json()) as { ok?: unknown; version?: unknown };
-      clavisDetected = payload?.ok === true && typeof payload?.version === 'string';
-    } catch {
-      clavisDetected = false;
+    const { text, truncated } = await readBoundedResponseText(
+      response,
+      MAX_HEALTHZ_RESPONSE_BYTES,
+    );
+    if (!truncated) {
+      try {
+        const payload = JSON.parse(text) as { ok?: unknown; version?: unknown };
+        clavisDetected = payload?.ok === true && typeof payload?.version === 'string';
+      } catch {
+        clavisDetected = false;
+      }
     }
     return {
       checked: true,
@@ -240,15 +249,9 @@ function normalizeTxtRecordData(raw: string): string {
 }
 
 function isDkimTxtValue(value: string): boolean {
-  // RFC 6376: an empty `p=` tag explicitly denotes a revoked DKIM key (e.g. `v=DKIM1; p=`).
   return /\bp=[a-z0-9+/=]{16,}/i.test(value);
 }
 
-/**
- * Non-blocking check for Cloudflare Email Sending's DKIM record
- * (`cf-bounce._domainkey.<domain>`). Supports both TXT (`v=DKIM1; ...`) and
- * delegated CNAME records. Never throws.
- */
 export async function checkCloudflareEmailSendingDkim(
   domain: string,
   fetchImpl: typeof fetch = fetch,
@@ -315,12 +318,6 @@ export async function checkCloudflareEmailSendingDkim(
   };
 }
 
-/**
- * Verify that a domain's MX records point at Cloudflare Email Routing, and
- * run a non-blocking check for Cloudflare Email Sending DKIM (`cf-bounce._domainkey.<domain>`).
- * This cannot prove a catch-all rule exists, but it catches the most common
- * onboarding mistake (Email Routing not enabled or DNS not propagated).
- */
 export async function checkCloudflareEmailRouting(
   domain: string,
   fetchImpl: typeof fetch = fetch,

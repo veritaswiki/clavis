@@ -7,16 +7,10 @@ import type { AgentPrincipal } from '../durable/gateway';
 import type { Env } from '../env';
 import { getGatewayStub } from './account';
 import { DOError, doRpc } from './do';
-import { fetchWithTimeout } from './fetch';
+import { cancelResponseBody, fetchWithTimeout } from './fetch';
 import { futureIso } from './ids';
 import { collectDerivedSecretsToScrub, prepareOutboundRequestAuth } from './request-signing';
 import { isNonProdEnv } from './secret-env';
-
-/**
- * Plaintext-free live connectivity probes (`credential.probe`) for both AI agents
- * and the Owner Console (M1: probes Human-Only & agent-assigned keys without
- * consuming AI quotas).
- */
 
 async function runUpstreamProbe(
   targetUrl: string,
@@ -26,9 +20,10 @@ async function runUpstreamProbe(
 ): Promise<{ httpStatus: number | null; reachable: boolean; error: string | null }> {
   const reqUrl = new URL(targetUrl);
   const outHeaders = new Headers();
-  const extraSecrets = collectDerivedSecretsToScrub(authInjection, secretValue);
+  const fallbackExtraSecrets = collectDerivedSecretsToScrub(authInjection, secretValue);
+  let extraSecrets = fallbackExtraSecrets;
   try {
-    await prepareOutboundRequestAuth({
+    extraSecrets = await prepareOutboundRequestAuth({
       method: 'GET',
       url: reqUrl,
       headers: outHeaders,
@@ -41,6 +36,7 @@ async function runUpstreamProbe(
       headers: outHeaders,
       redirect: 'manual',
     });
+    await cancelResponseBody(resp);
     return {
       httpStatus: resp.status,
       reachable: resp.status >= 200 && resp.status < 400,
@@ -56,9 +52,6 @@ async function runUpstreamProbe(
   }
 }
 
-/**
- * Plaintext-free live connectivity probe (`proxy_only`, Section 7.3) for agents.
- */
 export async function executeCustodyProbe(
   env: Env,
   principal: AgentPrincipal,
@@ -66,7 +59,6 @@ export async function executeCustodyProbe(
 ): Promise<{ status: number; probe?: GatewayProbeResultDTO; error?: string; auditId?: string }> {
   const startedAt = Date.now();
   const allowLocalhostHttp = isNonProdEnv(env);
-  // M3: Pass targetUrl into /authorize so SSRF/whitelist validation runs (and audits refusals) before unwrapping
   const authz = await doRpc('gateway.authorizeAndUnwrap', () =>
     getGatewayStub(env).authorizeAndUnwrapRpc({
       principal,
@@ -139,10 +131,6 @@ export async function executeCustodyProbe(
   };
 }
 
-/**
- * Owner plaintext-free probe directly from Console (M1: works on Human Only &
- * agent-assigned keys without burning AI quotas).
- */
 export async function executeOwnerProbe(
   env: Env,
   credentialId: string,
