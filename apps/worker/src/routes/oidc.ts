@@ -16,8 +16,8 @@ import { requireAuth, requireWeb, resolveAuth } from '../middleware';
 
 const federatedClaimsSchema = z
   .object({
-    normaSpaces: z.array(z.string().min(1).max(64)).max(32).optional(),
-    normaPerms: z.array(z.string().min(1).max(32)).max(8).optional(),
+    memorySpaces: z.array(z.string().min(1).max(64)).max(32).optional(),
+    memoryPerms: z.array(z.string().min(1).max(32)).max(8).optional(),
     cardoRoles: z.array(z.string().min(1).max(32)).max(16).optional(),
   })
   .strict();
@@ -121,8 +121,8 @@ oidcPublicRoutes.get('/.well-known/openid-configuration', (c) => {
         'iat',
         'nonce',
         'auth_time',
-        'norma_spaces',
-        'norma_perms',
+        'memory_spaces',
+        'memory_perms',
         'cardo_roles',
       ],
       'clavis:idp_status': 'active',

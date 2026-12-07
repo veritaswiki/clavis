@@ -127,7 +127,7 @@
   <text x="860" y="198" class="sans" font-size="12" fill="#B4B6AA">Mandatory PKCE S256 · ES256 JWKS</text>
   <text x="860" y="218" class="sans" font-size="12" fill="#B4B6AA">Fail-closed federated claim projection:</text>
   <rect x="860" y="230" width="286" height="36" rx="6" fill="#171C19" stroke="#262D29" stroke-width="1" />
-  <text x="872" y="253" class="mono" font-size="12" font-weight="600" fill="#F0F2F1">norma_spaces &amp; cardo_roles</text>
+  <text x="872" y="253" class="mono" font-size="12" font-weight="600" fill="#F0F2F1">memory_spaces &amp; cardo_roles</text>
 
   <!-- 3B: Agent Key-Custody Gateway & Remote MCP -->
   <g filter="url(#card-shadow)">

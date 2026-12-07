@@ -319,7 +319,7 @@ describe('P2-1 Dimension 2 (Crypto): OIDC ES256 & EdDSA JWT Claim Tamper, Expiry
       const kid = `ephemeral-${alg.toLowerCase()}-${bytesToBase64Url(randomBytes(6))}`;
       const policy: VerifyPolicy = {
         expectedIss: 'https://clavis.example.test',
-        expectedAud: 'client-norma-cardo',
+        expectedAud: 'client-memory-cardo',
         nowSec,
         seenJtis: new Set<string>(),
         revokedKids: new Set<string>(),
@@ -332,7 +332,7 @@ describe('P2-1 Dimension 2 (Crypto): OIDC ES256 & EdDSA JWT Claim Tamper, Expiry
         iat: nowSec,
         exp: nowSec + 300,
         jti: `jti-${bytesToBase64Url(randomBytes(12))}`,
-        norma_spaces: ['workspace-a'],
+        memory_spaces: ['workspace-a'],
         cardo_roles: ['viewer'],
       };
 
@@ -346,14 +346,13 @@ describe('P2-1 Dimension 2 (Crypto): OIDC ES256 & EdDSA JWT Claim Tamper, Expiry
       const replay = await verifyJwtFailClosed(validJwt, alg, pair.publicKey, policy);
       expect(replay).toEqual({ ok: false, reason: 'token_replay' });
 
-      // 3. Tampering norma_spaces / cardo_roles in payload without re-signing fails closed
       const [h, , s] = validJwt.split('.');
       const escalatedPayload = bytesToBase64Url(
         utf8(
           JSON.stringify({
             ...baseClaims,
             jti: `jti-${bytesToBase64Url(randomBytes(12))}`,
-            norma_spaces: ['workspace-a', 'root-admin'],
+            memory_spaces: ['workspace-a', 'root-admin'],
             cardo_roles: ['superadmin'],
           }),
         ),

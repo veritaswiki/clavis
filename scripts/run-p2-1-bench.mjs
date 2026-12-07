@@ -154,11 +154,11 @@ async function benchDimension2OidcJwt() {
     const payloadObj = {
       iss: 'https://clavis.example.test',
       sub: 'owner:bench',
-      aud: 'client-norma-cardo',
+      aud: 'client-memory-cardo',
       iat: nowSec,
       exp: nowSec + 300,
       jti: `jti-${i}`,
-      norma_spaces: ['alpha'],
+      memory_spaces: ['alpha'],
       cardo_roles: ['operator'],
     };
     const payloadB64 = toBase64Url(encoder.encode(JSON.stringify(payloadObj)));
@@ -172,7 +172,7 @@ async function benchDimension2OidcJwt() {
 
     if (i < tamperChecks) {
       const escalated = toBase64Url(
-        encoder.encode(JSON.stringify({ ...payloadObj, norma_spaces: ['alpha', 'root'], cardo_roles: ['admin'] })),
+        encoder.encode(JSON.stringify({ ...payloadObj, memory_spaces: ['alpha', 'root'], cardo_roles: ['admin'] })),
       );
       const tamperedOk = await cryptoImpl.subtle.verify(
         { name: 'ECDSA', hash: 'SHA-256' },
