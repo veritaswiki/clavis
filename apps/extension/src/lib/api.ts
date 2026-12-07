@@ -22,6 +22,8 @@ import type { ClavisConfig } from './storage';
 
 const INVALID_TOKEN_CHAR_RE = /[\s\u0000-\u001F\u007F]/;
 
+export const DEFAULT_EXTENSION_REQUEST_TIMEOUT_MS = 15_000;
+
 export class ExtensionApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -36,29 +38,82 @@ export class ExtensionApiError extends Error {
 
 export const normalizeApiBase = normalizeServiceOrigin;
 
+function scrubMessage(rawMessage: string, secretsToScrub?: readonly string[]): string {
+  const nonEmptySecrets = (secretsToScrub ?? []).filter((secret) => secret.length > 0);
+  return nonEmptySecrets.length > 0
+    ? scrubSecretFromText(rawMessage, nonEmptySecrets[0]!, nonEmptySecrets.slice(1)).scrubbed
+    : rawMessage;
+}
+
 async function fetchJson<T>(
   url: string,
   init: RequestInit,
   fallbackCode: string,
   fallbackMessage?: string,
   secretsToScrub?: readonly string[],
+  timeoutMs = DEFAULT_EXTENSION_REQUEST_TIMEOUT_MS,
 ): Promise<T> {
-  const response = await fetch(url, {
-    ...init,
-    credentials: 'omit',
-    cache: 'no-store',
-  });
+  const callerSignal = init.signal ?? undefined;
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onCallerAbort = () => {
+    controller.abort(callerSignal?.reason);
+  };
+
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+  }
+
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...init,
+      signal: controller.signal,
+      credentials: 'omit',
+      cache: 'no-store',
+    });
+  } catch (error) {
+    if (callerSignal?.aborted) {
+      throw error;
+    }
+    if (timedOut) {
+      throw new ExtensionApiError(
+        408,
+        'request_timeout',
+        'Request timed out. Check your connection and try again.',
+      );
+    }
+    const rawMessage = error instanceof Error ? error.message : 'Network request failed';
+    throw new ExtensionApiError(0, 'network_error', scrubMessage(rawMessage, secretsToScrub));
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+    if (callerSignal) {
+      callerSignal.removeEventListener('abort', onCallerAbort);
+    }
+  }
+
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as
       | { error?: { code?: string; message?: string } }
       | null;
     const rawMessage =
       body?.error?.message ?? fallbackMessage ?? `Request failed (${response.status})`;
-    const nonEmptySecrets = (secretsToScrub ?? []).filter((secret) => secret.length > 0);
-    const safeMessage =
-      nonEmptySecrets.length > 0
-        ? scrubSecretFromText(rawMessage, nonEmptySecrets[0]!, nonEmptySecrets.slice(1)).scrubbed
-        : rawMessage;
+    const safeMessage = scrubMessage(rawMessage, secretsToScrub);
     throw new ExtensionApiError(response.status, body?.error?.code ?? fallbackCode, safeMessage);
   }
   if (response.status === 204) return undefined as T;
@@ -99,6 +154,7 @@ async function request<T>(
   config: ClavisConfig,
   path: string,
   init: RequestInit = {},
+  extraSecretsToScrub?: readonly string[],
 ): Promise<T> {
   let apiBaseUrl: string;
   try {
@@ -122,12 +178,15 @@ async function request<T>(
   if (init.body !== undefined && !headers.has('content-type')) {
     headers.set('content-type', 'application/json');
   }
+  const secretsToScrub = extraSecretsToScrub
+    ? [config.token, ...extraSecretsToScrub]
+    : [config.token];
   return fetchJson<T>(
     `${apiBaseUrl}${API_PREFIX}${path}`,
     { ...init, headers },
     'request_failed',
     undefined,
-    [config.token],
+    secretsToScrub,
   );
 }
 
@@ -199,24 +258,29 @@ export const extensionApi = {
   listGatewayAgents: (config: ClavisConfig) =>
     request<{ items: AgentConnectionDTO[] }>(config, '/gateway/agents'),
   captureGatewayCredential: (config: ClavisConfig, payload: CaptureKeyPayload) =>
-    request<ServiceCredentialDTO>(config, '/gateway/credentials', {
-      method: 'POST',
-      body: JSON.stringify({
-        service: payload.service,
-        groupName: payload.groupName ?? 'general',
-        label: payload.label,
-        ownerMode: payload.ownerMode,
-        assignedAgentId: payload.assignedAgentId ?? null,
-        allowedDomains: payload.allowedDomains,
-        authInjection: {
-          mode: payload.authInjectionMode ?? 'bearer',
-          ...(payload.authHeaderName ? { headerName: payload.authHeaderName } : {}),
-          ...(payload.envVarName ? { envVarName: payload.envVarName } : {}),
-        },
-        secretValue: payload.secretValue,
-        source: 'extension_capture',
-      }),
-    }),
+    request<ServiceCredentialDTO>(
+      config,
+      '/gateway/credentials',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          service: payload.service,
+          groupName: payload.groupName ?? 'general',
+          label: payload.label,
+          ownerMode: payload.ownerMode,
+          assignedAgentId: payload.assignedAgentId ?? null,
+          allowedDomains: payload.allowedDomains,
+          authInjection: {
+            mode: payload.authInjectionMode ?? 'bearer',
+            ...(payload.authHeaderName ? { headerName: payload.authHeaderName } : {}),
+            ...(payload.envVarName ? { envVarName: payload.envVarName } : {}),
+          },
+          secretValue: payload.secretValue,
+          source: 'extension_capture',
+        }),
+      },
+      [payload.secretValue],
+    ),
   listGatewayApprovals: (config: ClavisConfig) =>
     request<{ items: ApprovalRequestDTO[] }>(config, '/gateway/approvals?status=pending'),
 };

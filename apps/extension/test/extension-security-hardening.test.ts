@@ -2,11 +2,42 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  API_PREFIX,
+  BW_KDF_ARGON2ID,
+  createBwInitialKeyMaterial,
+  createVaultCheck,
+  createVaultKdf,
+  deriveVaultKey,
+  encryptBwLoginCipherPayload,
+  encryptVaultItem,
+  vaultBridgeAad,
+  vaultItemAadV2,
+  wrapRawSecret,
+  type VaultItemDTO,
+  type VaultItemPlaintext,
+} from '@clavis/shared';
 import chromeManifest from '../public/manifest.json';
+import {
+  broadcastStatus,
+  handleMessage,
+  resetBackgroundStateForTest,
+} from '../src/background';
 import { ensureActiveTabContentScript, isInjectableHttpUrl } from '../src/lib/content-injector';
-import { ExtensionApiError, extensionApi, pairExtension } from '../src/lib/api';
-import { isTrustedExtensionUiSender } from '../src/lib/sender-trust';
-import type { ClavisConfig } from '../src/lib/storage';
+import {
+  DEFAULT_EXTENSION_REQUEST_TIMEOUT_MS,
+  ExtensionApiError,
+  extensionApi,
+  pairExtension,
+} from '../src/lib/api';
+import {
+  assertSameExtensionSender,
+  isTrustedExtensionUiSender,
+  requireKeyCaptureOrigin,
+  requireTopFrameOriginMatch,
+} from '../src/lib/sender-trust';
+import { getVaultCache, setConfig, type ClavisConfig } from '../src/lib/storage';
+import { findCredential, lockVault, unlockVault } from '../src/lib/vault';
 
 const EXT_ID = 'clavisexttestid1234567890abcdef';
 const EXT_ORIGIN = `chrome-extension://${EXT_ID}`;
@@ -330,5 +361,480 @@ describe('MV3 least-privilege manifest, on-demand scripting, CSS & a11y hardenin
       expect(src, `${name} missing role="status"`).toContain('role="status"');
       expect(src, `${name} missing role="alert"`).toContain('role="alert"');
     }
+  });
+});
+
+function installFullChromeMock() {
+  const localStore = new Map<string, unknown>();
+  const sessionStore = new Map<string, unknown>();
+  const tabsList: Array<{ id: number; url?: string }> = [];
+
+  const makeArea = (store: Map<string, unknown>) => ({
+    get: vi.fn(async (keys?: string | string[] | null) => {
+      if (keys === null || keys === undefined) {
+        return Object.fromEntries(store.entries());
+      }
+      const list = Array.isArray(keys) ? keys : [keys];
+      const out: Record<string, unknown> = {};
+      for (const k of list) {
+        if (store.has(k)) out[k] = store.get(k);
+      }
+      return out;
+    }),
+    set: vi.fn(async (entries: Record<string, unknown>) => {
+      for (const [k, v] of Object.entries(entries)) store.set(k, v);
+    }),
+    remove: vi.fn(async (keys: string | string[]) => {
+      const list = Array.isArray(keys) ? keys : [keys];
+      for (const k of list) store.delete(k);
+    }),
+  });
+
+  const runtimeSendMessage = vi.fn(async () => undefined);
+  const tabsQuery = vi.fn(async () => tabsList);
+  const tabsSendMessage = vi.fn(async () => undefined);
+
+  (globalThis as unknown as { chrome: unknown }).chrome = {
+    runtime: {
+      id: EXT_ID,
+      getURL: (path = '') => `${EXT_ORIGIN}/${path.replace(/^\/+/, '')}`,
+      sendMessage: runtimeSendMessage,
+      onMessage: { addListener: vi.fn() },
+      onInstalled: { addListener: vi.fn() },
+      onStartup: { addListener: vi.fn() },
+    },
+    action: {
+      setBadgeText: vi.fn(async () => undefined),
+      setBadgeBackgroundColor: vi.fn(async () => undefined),
+    },
+    storage: {
+      local: makeArea(localStore),
+      session: makeArea(sessionStore),
+    },
+    alarms: {
+      create: vi.fn(async () => undefined),
+      clear: vi.fn(async () => true),
+      onAlarm: { addListener: vi.fn() },
+    },
+    tabs: {
+      query: tabsQuery,
+      sendMessage: tabsSendMessage,
+      create: vi.fn(async () => undefined),
+      onUpdated: { addListener: vi.fn() },
+      onRemoved: { addListener: vi.fn() },
+    },
+  };
+
+  return { localStore, sessionStore, tabsList, runtimeSendMessage, tabsQuery, tabsSendMessage };
+}
+
+describe('MV3 sender-origin, API timeout/redaction, and vault-sync concurrency hardening', () => {
+  let mock: ReturnType<typeof installFullChromeMock>;
+
+  beforeEach(() => {
+    mock = installFullChromeMock();
+    resetBackgroundStateForTest();
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await lockVault().catch(() => undefined);
+    resetBackgroundStateForTest();
+  });
+
+  it('rejects foreign extension senders in handleMessage and enforces top-frame origin binding on FILL_CREDENTIAL and GENERATE_PASSWORD', async () => {
+    await setConfig({
+      apiBaseUrl: 'https://clavis.example',
+      token: makeSyntheticToken(crypto.randomUUID()),
+      ownerEmail: 'owner@example.com',
+      label: 'Chrome Hardening',
+      pairedAt: '2026-12-01T00:00:00.000Z',
+    });
+
+    const foreignSender: chrome.runtime.MessageSender = {
+      id: 'foreign-extension-id',
+      url: 'https://github.com/login',
+      frameId: 0,
+      tab: { id: 1, url: 'https://github.com/login' } as chrome.tabs.Tab,
+    };
+
+    expect(() => assertSameExtensionSender(foreignSender)).toThrowError(ExtensionApiError);
+    await expect(handleMessage({ type: 'GET_STATUS' }, foreignSender)).rejects.toMatchObject({
+      status: 403,
+      code: 'forbidden_sender',
+    });
+
+    const crossOriginTabSender: chrome.runtime.MessageSender = {
+      id: EXT_ID,
+      url: 'https://evil.example/phish',
+      frameId: 0,
+      tab: { id: 2, url: 'https://evil.example/phish' } as chrome.tabs.Tab,
+    };
+
+    await expect(
+      handleMessage(
+        { type: 'FILL_CREDENTIAL', identityId: 'id-1', origin: 'https://github.com' },
+        crossOriginTabSender,
+      ),
+    ).rejects.toMatchObject({
+      status: 403,
+      code: 'origin_mismatch',
+    });
+
+    await expect(
+      handleMessage(
+        { type: 'GENERATE_PASSWORD', identityId: 'id-1', origin: 'https://github.com' },
+        crossOriginTabSender,
+      ),
+    ).rejects.toMatchObject({
+      status: 403,
+      code: 'origin_mismatch',
+    });
+
+    const subframeSender: chrome.runtime.MessageSender = {
+      id: EXT_ID,
+      url: 'https://github.com/embed',
+      frameId: 4,
+      tab: { id: 3, url: 'https://github.com/login' } as chrome.tabs.Tab,
+    };
+
+    await expect(
+      handleMessage(
+        { type: 'FILL_CREDENTIAL', identityId: 'id-1', origin: 'https://github.com' },
+        subframeSender,
+      ),
+    ).rejects.toMatchObject({
+      status: 403,
+      code: 'subframe_not_allowed',
+    });
+
+    await expect(
+      handleMessage(
+        { type: 'GENERATE_PASSWORD', identityId: 'id-1', origin: 'https://github.com' },
+        subframeSender,
+      ),
+    ).rejects.toMatchObject({
+      status: 403,
+      code: 'subframe_not_allowed',
+    });
+
+    const popupSender: chrome.runtime.MessageSender = {
+      id: EXT_ID,
+      url: `${EXT_ORIGIN}/popup.html`,
+    };
+    expect(requireTopFrameOriginMatch(popupSender, 'https://github.com/login')).toBe(
+      'https://github.com',
+    );
+    expect(() => requireTopFrameOriginMatch(popupSender, 'javascript:alert(1)')).toThrowError(
+      expect.objectContaining({ status: 400, code: 'invalid_origin' }),
+    );
+  });
+
+  it('continues broadcastStatus delivery to remaining tabs when one tabs.sendMessage throws synchronously', async () => {
+    await setConfig({
+      apiBaseUrl: 'https://clavis.example',
+      token: makeSyntheticToken(crypto.randomUUID()),
+      ownerEmail: 'owner@example.com',
+      label: 'Chrome Hardening',
+      pairedAt: '2026-12-01T00:00:00.000Z',
+    });
+    mock.tabsList.push(
+      { id: 101, url: 'https://github.com' },
+      { id: 102, url: 'https://example.com' },
+    );
+    mock.tabsSendMessage.mockImplementationOnce(() => {
+      throw new Error('sync tab failure');
+    });
+
+    const status = await broadcastStatus();
+    expect(status.paired).toBe(true);
+    expect(mock.tabsSendMessage).toHaveBeenCalledTimes(2);
+    expect(mock.tabsSendMessage).toHaveBeenNthCalledWith(1, 101, {
+      type: 'CLAVIS_STATUS',
+      status,
+    });
+    expect(mock.tabsSendMessage).toHaveBeenNthCalledWith(2, 102, {
+      type: 'CLAVIS_STATUS',
+      status,
+    });
+  });
+
+  it('hardens requireKeyCaptureOrigin against cross-origin iframes, foreign extensions, and untrusted non-tab callers', () => {
+    const trustedTabTopFrame: chrome.runtime.MessageSender = {
+      id: EXT_ID,
+      frameId: 0,
+      url: 'https://platform.openai.com/api-keys',
+      tab: { id: 10, url: 'https://platform.openai.com/api-keys' } as chrome.tabs.Tab,
+    };
+    expect(() => requireKeyCaptureOrigin(trustedTabTopFrame, { allowNonTab: false })).not.toThrow();
+
+    const crossOriginIframeInTrustedTab: chrome.runtime.MessageSender = {
+      id: EXT_ID,
+      frameId: 0,
+      url: 'https://evil.example/iframe',
+      tab: { id: 10, url: 'https://platform.openai.com/api-keys' } as chrome.tabs.Tab,
+    };
+    expect(() =>
+      requireKeyCaptureOrigin(crossOriginIframeInTrustedTab, { allowNonTab: false }),
+    ).toThrowError(expect.objectContaining({ status: 403, code: 'origin_not_allowed' }));
+
+    const subframeInTrustedTab: chrome.runtime.MessageSender = {
+      id: EXT_ID,
+      frameId: 2,
+      url: 'https://platform.openai.com/api-keys',
+      tab: { id: 10, url: 'https://platform.openai.com/api-keys' } as chrome.tabs.Tab,
+    };
+    expect(() =>
+      requireKeyCaptureOrigin(subframeInTrustedTab, { allowNonTab: true }),
+    ).toThrowError(expect.objectContaining({ status: 403, code: 'origin_not_allowed' }));
+
+    const foreignExtSender: chrome.runtime.MessageSender = {
+      id: 'evil-ext',
+      url: 'chrome-extension://evil-ext/popup.html',
+    };
+    expect(() => requireKeyCaptureOrigin(foreignExtSender, { allowNonTab: true })).toThrowError(
+      expect.objectContaining({ status: 403, code: 'forbidden_sender' }),
+    );
+
+    const untrustedNonTabSender: chrome.runtime.MessageSender = {
+      url: 'https://evil.example/worker.js',
+    };
+    expect(() =>
+      requireKeyCaptureOrigin(untrustedNonTabSender, { allowNonTab: true }),
+    ).toThrowError(expect.objectContaining({ status: 403, code: 'forbidden_sender' }));
+
+    const trustedPopupSender: chrome.runtime.MessageSender = {
+      id: EXT_ID,
+      url: `${EXT_ORIGIN}/popup.html`,
+    };
+    expect(() => requireKeyCaptureOrigin(trustedPopupSender, { allowNonTab: true })).not.toThrow();
+    expect(() => requireKeyCaptureOrigin(trustedPopupSender, { allowNonTab: false })).toThrowError(
+      expect.objectContaining({ status: 403, code: 'origin_not_allowed' }),
+    );
+  });
+
+  it('times out stalled fetch calls into ExtensionApiError(408, request_timeout) and scrubs echoed secretValue on captureGatewayCredential errors', async () => {
+    const config: ClavisConfig = {
+      apiBaseUrl: 'https://clavis.example',
+      token: makeSyntheticToken(crypto.randomUUID()),
+      ownerEmail: 'owner@example.com',
+      label: 'Chrome Hardening',
+      pairedAt: '2026-12-01T00:00:00.000Z',
+    };
+
+    vi.useFakeTimers();
+    let fetchAborted = false;
+    globalThis.fetch = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          fetchAborted = true;
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      });
+    }) as unknown as typeof fetch;
+
+    const pending = extensionApi.listGatewayAgents(config);
+    const assertion = expect(pending).rejects.toMatchObject({
+      status: 408,
+      code: 'request_timeout',
+    });
+    await vi.advanceTimersByTimeAsync(DEFAULT_EXTENSION_REQUEST_TIMEOUT_MS + 50);
+    await assertion;
+    expect(fetchAborted).toBe(true);
+
+    vi.useRealTimers();
+    const syntheticCapturedSecret = ['sk', 'synth', crypto.randomUUID().replace(/-/g, '')].join(
+      '_',
+    );
+    globalThis.fetch = vi.fn(async () =>
+      Response.json(
+        {
+          error: {
+            code: 'validation_failed',
+            message: `Rejected credential ${syntheticCapturedSecret} for token ${config.token}`,
+          },
+        },
+        { status: 422 },
+      ),
+    ) as unknown as typeof fetch;
+
+    let caught: unknown;
+    try {
+      await extensionApi.captureGatewayCredential(config, {
+        service: 'openai',
+        label: 'Test Key',
+        ownerMode: 'human',
+        allowedDomains: ['api.openai.com'],
+        secretValue: syntheticCapturedSecret,
+      });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(ExtensionApiError);
+    const apiErr = caught as ExtensionApiError;
+    expect(apiErr.status).toBe(422);
+    expect(apiErr.code).toBe('validation_failed');
+    expect(apiErr.message).not.toContain(syntheticCapturedSecret);
+    expect(apiErr.message).not.toContain(config.token);
+  });
+
+  it('prevents reconcile-only PATCH in findCredential from repopulating cache after lockVault or advancing contiguous delta cursor', async () => {
+    const config: ClavisConfig = {
+      apiBaseUrl: 'https://clavis.example',
+      token: makeSyntheticToken(crypto.randomUUID()),
+      ownerEmail: 'owner@example.com',
+      label: 'Chrome Hardening',
+      pairedAt: '2026-12-01T00:00:00.000Z',
+    };
+    const accountId = crypto.randomUUID();
+    const identityId = crypto.randomUUID();
+    const masterPass = ['master', 'pass', crypto.randomUUID()].join('-');
+    const mobilePass = ['mobile', 'pass', crypto.randomUUID()].join('-');
+    const oldCred = ['old', 'cred', crypto.randomUUID()].join('-');
+    const newCred = ['new', 'cred', crypto.randomUUID()].join('-');
+
+    const kdf = createVaultKdf(100_000);
+    const key = await deriveVaultKey(masterPass, kdf);
+    const check = await createVaultCheck(key);
+    const bwMat = await createBwInitialKeyMaterial('owner@example.com', mobilePass, {
+      kdf: BW_KDF_ARGON2ID,
+      kdfIterations: 1,
+      kdfMemory: 16,
+      kdfParallelism: 1,
+    });
+    const bridgeKey = await wrapRawSecret(key, bwMat.symmetricKey, vaultBridgeAad(accountId));
+
+    const itemId = crypto.randomUUID();
+    const oldPlain: VaultItemPlaintext = {
+      label: 'Example',
+      username: 'alice@example.com',
+      password: oldCred,
+      url: 'https://app.example',
+    };
+    const mobilePlain: VaultItemPlaintext = {
+      ...oldPlain,
+      password: newCred,
+    };
+    const oldBlob = await encryptVaultItem(
+      key,
+      oldPlain,
+      vaultItemAadV2({ accountId, identityId, origin: 'https://app.example', itemId }),
+      { aadVersion: 2 },
+    );
+    const mobilePayload = await encryptBwLoginCipherPayload(mobilePlain, bwMat.symmetricKey, {
+      id: itemId,
+      origin: 'https://app.example',
+    });
+
+    let resolvePatch!: () => void;
+    let patchRevisionToReturn = 7;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString());
+      if (url.pathname === `${API_PREFIX}/vault/key`) {
+        return Response.json({
+          accountId,
+          kdf,
+          check,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          bridgeKey,
+        });
+      }
+      if (url.pathname === `${API_PREFIX}/vault/delta`) {
+        return Response.json({
+          revision: 3,
+          items: [
+            {
+              id: itemId,
+              identityId,
+              kind: 'password',
+              blob: oldBlob,
+              revision: 3,
+              nativeStale: true,
+              bwSynced: true,
+              syncCipher: {
+                object: 'cipher',
+                id: itemId,
+                organizationId: null,
+                folderId: null,
+                type: mobilePayload.type,
+                name: mobilePayload.name,
+                notes: mobilePayload.notes ?? null,
+                favorite: false,
+                reprompt: 0,
+                key: null,
+                login: mobilePayload.login ?? null,
+                secureNote: null,
+                card: null,
+                identity: null,
+                sshKey: null,
+                fields: null,
+                passwordHistory: null,
+                attachments: null,
+                organizationUseTotp: false,
+                edit: true,
+                viewPassword: true,
+                collectionIds: [],
+                revisionDate: '2026-12-01T00:02:00.000Z',
+                creationDate: '2026-12-01T00:00:00.000Z',
+                deletedDate: null,
+              },
+              createdAt: '2026-12-01T00:00:00.000Z',
+              updatedAt: '2026-12-01T00:02:00.000Z',
+            } satisfies VaultItemDTO,
+          ],
+          deletedIds: [],
+        });
+      }
+      if (url.pathname === `${API_PREFIX}/vault/${itemId}` && init?.method === 'PATCH') {
+        const parsed = JSON.parse(String(init.body)) as { blob: VaultItemDTO['blob'] };
+        return new Promise<Response>((resolve) => {
+          resolvePatch = () =>
+            resolve(
+              Response.json({
+                item: {
+                  id: itemId,
+                  identityId,
+                  kind: 'password',
+                  blob: parsed.blob,
+                  revision: patchRevisionToReturn,
+                  bwSynced: true,
+                  createdAt: '2026-12-01T00:00:00.000Z',
+                  updatedAt: '2026-12-01T00:02:05.000Z',
+                } satisfies VaultItemDTO,
+                count: 1,
+              }),
+            );
+        });
+      }
+      return new Response('not found', { status: 404 });
+    }) as unknown as typeof fetch;
+
+    await unlockVault(config, masterPass);
+    const found = await findCredential(config, identityId, 'https://app.example');
+    expect(found).toEqual({ username: 'alice@example.com', password: newCred });
+
+    resolvePatch();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const cacheAfterReconcile = await getVaultCache(identityId);
+    expect(cacheAfterReconcile?.revision).toBe(3);
+    expect(cacheAfterReconcile?.items[0]?.nativeStale).toBeUndefined();
+    expect(cacheAfterReconcile?.items[0]?.revision).toBe(7);
+
+    await lockVault();
+    expect(await getVaultCache(identityId)).toBeNull();
+
+    patchRevisionToReturn = 9;
+    await unlockVault(config, masterPass);
+    const foundAgain = await findCredential(config, identityId, 'https://app.example');
+    expect(foundAgain).toEqual({ username: 'alice@example.com', password: newCred });
+
+    await lockVault();
+    resolvePatch();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(await getVaultCache(identityId)).toBeNull();
   });
 });

@@ -109,12 +109,6 @@ export async function touchVault(): Promise<void> {
 
 const enqueueVaultSync = createKeyedAsyncQueue<string>();
 
-/**
- * Serialized per-identity delta catch-up (F6):
- * - Always fetches from the last contiguous applied cursor (`existing?.revision ?? 0`).
- * - Overlapping sync calls are queued per identity so stale responses can never overwrite
- *   newer cursor/cache state.
- */
 export function syncVaultDelta(
   config: ClavisConfig,
   identityId: string,
@@ -165,7 +159,6 @@ export async function findCredential(
     try {
       let plaintext: VaultItemPlaintext;
       if (item.nativeStale) {
-        // N2: Fail-closed — never silently decrypt or autofill a stale pre-phone-edit native blob.
         const reconciled = await reconcileStaleVaultItem({
           key,
           item,
@@ -190,28 +183,30 @@ export async function findCredential(
             baseRevision: item.revision,
             reconcileOnly: true,
           })
-          .then(async (res) => {
-            // N3b: Clear nativeStale locally so subsequent autofills avoid repeat reconcile PATCHes.
-            const currentCache = await getVaultCache(identityId);
-            if (!currentCache) return;
-            const reconciledItem: VaultItemDTO = {
-              ...item,
-              ...res.item,
-              blob: res.item?.blob ?? reconciled.blob,
-              nativeStale: undefined,
-              syncCipher: undefined,
-            };
-            const updatedItems = currentCache.items.map((cached) =>
-              cached.id === item.id && cached.revision <= reconciledItem.revision
-                ? reconciledItem
-                : cached,
-            );
-            await setVaultCache(identityId, {
-              revision: Math.max(currentCache.revision, reconciledItem.revision),
-              items: updatedItems,
-              updatedAt: Date.now(),
-            });
-          })
+          .then((res) =>
+            enqueueVaultSync(identityId, async () => {
+              if (!(await isVaultUnlocked())) return;
+              const currentCache = await getVaultCache(identityId);
+              if (!currentCache) return;
+              const reconciledItem: VaultItemDTO = {
+                ...item,
+                ...res.item,
+                blob: res.item?.blob ?? reconciled.blob,
+                nativeStale: undefined,
+                syncCipher: undefined,
+              };
+              const updatedItems = currentCache.items.map((cached) =>
+                cached.id === item.id && cached.revision <= reconciledItem.revision
+                  ? reconciledItem
+                  : cached,
+              );
+              await setVaultCache(identityId, {
+                revision: currentCache.revision,
+                items: updatedItems,
+                updatedAt: Date.now(),
+              });
+            }),
+          )
           .catch(() => undefined);
       } else {
         plaintext = await decryptVaultItemWithFallback(key, item, {
@@ -231,10 +226,10 @@ export async function findCredential(
           return { username: plaintext.username, password: plaintext.password };
         }
       } catch {
-        // Ignore malformed stored URLs.
+        continue;
       }
     } catch {
-      // A single corrupt item must not block the rest of the vault.
+      continue;
     }
   }
   if (sawStaleWithoutBridge) {
@@ -273,16 +268,19 @@ export async function generateAndSavePassword(
     blob,
     syncCipher,
   });
-  // F6: Never advance the delta cursor from an individual POST response; keep the prior
-  // cursor and immediately run a serialized contiguous delta catch-up.
-  const existing = await getVaultCache(identityId);
-  const priorRevision = existing?.revision ?? 0;
-  const priorItems = (existing?.items ?? []).filter((item) => item.id !== created.item.id);
-  await setVaultCache(identityId, {
-    revision: priorRevision,
-    items: [created.item, ...priorItems],
-    updatedAt: Date.now(),
+  await enqueueVaultSync(identityId, async () => {
+    if (!(await isVaultUnlocked())) return;
+    const existing = await getVaultCache(identityId);
+    const priorRevision = existing?.revision ?? 0;
+    const priorItems = (existing?.items ?? []).filter((item) => item.id !== created.item.id);
+    await setVaultCache(identityId, {
+      revision: priorRevision,
+      items: [created.item, ...priorItems],
+      updatedAt: Date.now(),
+    });
   });
-  await syncVaultDelta(config, identityId).catch(() => undefined);
+  if (await isVaultUnlocked()) {
+    await syncVaultDelta(config, identityId).catch(() => undefined);
+  }
   return password;
 }

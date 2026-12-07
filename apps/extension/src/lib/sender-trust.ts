@@ -9,6 +9,28 @@ export function isHttpUrl(rawUrl: string): boolean {
   return HTTP_URL_RE.test(rawUrl);
 }
 
+function parseHttpOrigin(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.origin === 'null') {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function assertSameExtensionSender(sender: chrome.runtime.MessageSender): void {
+  if (sender.id && chrome.runtime?.id && sender.id !== chrome.runtime.id) {
+    throw new ExtensionApiError(
+      403,
+      'forbidden_sender',
+      'Messages from foreign extensions are not allowed',
+    );
+  }
+}
+
 export function parseExtensionOriginKey(
   rawUrl: string,
 ): { key: string; pathname: string } | null {
@@ -43,8 +65,6 @@ export function isTrustedExtensionUiSender(sender: chrome.runtime.MessageSender)
     }
     return Boolean(sender.id && chrome.runtime?.id && sender.id === chrome.runtime.id);
   }
-  // Chrome `options_page` and Firefox `options_ui.open_in_tab` host options.html inside a tab,
-  // so `sender.tab` is populated while `sender.url` points to this extension's own UI document.
   if (!sender.url || !ext) {
     return false;
   }
@@ -66,25 +86,74 @@ export function requireExtensionUiSender(sender: chrome.runtime.MessageSender): 
   }
 }
 
+export function requireTopFrameOriginMatch(
+  sender: chrome.runtime.MessageSender,
+  claimedOrigin: string,
+): string {
+  assertSameExtensionSender(sender);
+  if (!sender.tab) {
+    if (!isTrustedExtensionUiSender(sender)) {
+      throw new ExtensionApiError(
+        403,
+        'forbidden_sender',
+        'This action is only available from the Clavis popup or options page',
+      );
+    }
+    const claimed = parseHttpOrigin(claimedOrigin);
+    if (!claimed) {
+      throw new ExtensionApiError(400, 'invalid_origin', 'Invalid credential origin');
+    }
+    return claimed;
+  }
+  if (typeof sender.frameId === 'number' && sender.frameId !== 0) {
+    throw new ExtensionApiError(
+      403,
+      'subframe_not_allowed',
+      'Credential autofill is only allowed in top-level frames',
+    );
+  }
+  const senderUrl = sender.url ?? sender.tab.url;
+  const senderOrigin = typeof senderUrl === 'string' ? parseHttpOrigin(senderUrl) : null;
+  const claimed = parseHttpOrigin(claimedOrigin);
+  if (!senderOrigin || !claimed || senderOrigin !== claimed) {
+    throw new ExtensionApiError(
+      403,
+      'origin_mismatch',
+      'Sender origin does not match requested credential origin',
+    );
+  }
+  return senderOrigin;
+}
+
 export function requireKeyCaptureOrigin(
   sender: chrome.runtime.MessageSender,
   options: { allowNonTab: boolean },
 ): void {
-  if (options.allowNonTab) {
-    if (sender.tab && !isAllowedKeyCaptureOrigin(sender.tab.url)) {
-      throw new ExtensionApiError(
-        403,
-        'origin_not_allowed',
-        'API key capture is only available on trusted HTTPS developer portals',
-      );
-    }
+  assertSameExtensionSender(sender);
+  if (options.allowNonTab && !sender.tab) {
+    requireExtensionUiSender(sender);
     return;
   }
-  if (!sender.tab?.url || !isAllowedKeyCaptureOrigin(sender.tab.url)) {
+  if (typeof sender.frameId === 'number' && sender.frameId !== 0) {
     throw new ExtensionApiError(
       403,
       'origin_not_allowed',
-      'API key capture is only allowed from trusted HTTPS developer portals',
+      'API key capture is only allowed from top-level trusted HTTPS developer portals',
+    );
+  }
+  const senderUrl = sender.url ?? sender.tab?.url;
+  if (
+    !sender.tab ||
+    !senderUrl ||
+    !isAllowedKeyCaptureOrigin(senderUrl) ||
+    (sender.tab.url !== undefined && !isAllowedKeyCaptureOrigin(sender.tab.url))
+  ) {
+    throw new ExtensionApiError(
+      403,
+      'origin_not_allowed',
+      options.allowNonTab
+        ? 'API key capture is only available on trusted HTTPS developer portals'
+        : 'API key capture is only allowed from trusted HTTPS developer portals',
     );
   }
 }
