@@ -3,7 +3,7 @@ import {
   base64ToBytes,
   bytesToBase64,
   randomBytes,
-  timingSafeEqualBytes,
+  timingSafeEqualAsync,
   utf8,
 } from '@clavis/shared';
 
@@ -47,7 +47,7 @@ export async function verifyPassword(secret: string, stored: string): Promise<bo
   }
   if (salt.length < 16 || expected.length !== 32) return false;
   const actual = await derive(secret, salt, iterations);
-  return timingSafeEqualBytes(actual, expected);
+  return await timingSafeEqualAsync(actual, expected);
 }
 
 /** Burn equivalent CPU time for unknown accounts to reduce timing/user enumeration. */

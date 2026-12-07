@@ -1,4 +1,4 @@
-import { bytesToBase64Url, timingSafeEqual, utf8 } from '@clavis/shared';
+import { bytesToBase64Url, timingSafeEqualAsync, utf8 } from '@clavis/shared';
 import { internalError, internalJson } from '../../lib/do';
 import { futureIso, nowIso, randomToken, sha256Hex } from '../../lib/ids';
 import type { OidcFederatedClaimsDTO } from '@clavis/shared';
@@ -314,7 +314,8 @@ export async function redeemOidcToken(
   if (client.client_secret_hash !== null) {
     const provided = typeof body.clientSecret === 'string' ? body.clientSecret : '';
     const providedHash = provided ? await sha256Hex(provided) : '';
-    if (!providedHash || !timingSafeEqual(providedHash, client.client_secret_hash)) {
+    const secretMatches = await timingSafeEqualAsync(providedHash, client.client_secret_hash);
+    if (!providedHash || !secretMatches) {
       return internalError(401, 'invalid_client', 'Client authentication failed');
     }
   }
@@ -322,6 +323,14 @@ export async function redeemOidcToken(
   const codeHash = await sha256Hex(code);
   const digest = await crypto.subtle.digest('SHA-256', utf8(codeVerifier));
   const computedChallenge = bytesToBase64Url(new Uint8Array(digest));
+  const candidateRow = store.db.one<Pick<OAuthCodeRow, 'code_challenge'>>(
+    'SELECT code_challenge FROM oauth_codes WHERE code_hash = ?',
+    codeHash,
+  );
+  const expectedChallenge = candidateRow?.code_challenge ?? null;
+  const pkceMatches = expectedChallenge
+    ? await timingSafeEqualAsync(computedChallenge, expectedChallenge)
+    : false;
   const now = nowIso();
   const nowMs = Date.now();
 
@@ -330,22 +339,22 @@ export async function redeemOidcToken(
     | { ok: false; status: number; code: string; message: string };
 
   const attempt: RedeemAttempt = store.storage.transactionSync(() => {
-    const row = store.db.one<OAuthCodeRow>('SELECT * FROM oauth_codes WHERE code_hash = ?', codeHash);
-    if (!row) {
+    const freshRow = store.db.one<OAuthCodeRow>('SELECT * FROM oauth_codes WHERE code_hash = ?', codeHash);
+    if (!freshRow) {
       return { ok: false, status: 400, code: 'invalid_grant', message: 'Authorization code is invalid or expired' };
     }
-    if (row.used_at !== null) {
-      store.db.exec('DELETE FROM oauth_access_tokens WHERE client_id = ? AND sub = ?', row.client_id, row.sub);
+    if (freshRow.used_at !== null) {
+      store.db.exec('DELETE FROM oauth_access_tokens WHERE client_id = ? AND sub = ?', freshRow.client_id, freshRow.sub);
       return { ok: false, status: 400, code: 'invalid_grant', message: 'Authorization code has already been redeemed' };
     }
-    if (nowMs > Date.parse(row.expires_at)) {
+    if (nowMs > Date.parse(freshRow.expires_at)) {
       store.db.exec('DELETE FROM oauth_codes WHERE code_hash = ?', codeHash);
       return { ok: false, status: 400, code: 'invalid_grant', message: 'Authorization code has expired' };
     }
-    if (row.client_id !== client.client_id || row.redirect_uri !== redirectUri) {
+    if (freshRow.client_id !== client.client_id || freshRow.redirect_uri !== redirectUri) {
       return { ok: false, status: 400, code: 'invalid_grant', message: 'Authorization code binding mismatch' };
     }
-    if (!timingSafeEqual(computedChallenge, row.code_challenge)) {
+    if (!pkceMatches || freshRow.code_challenge !== expectedChallenge) {
       return { ok: false, status: 400, code: 'invalid_grant', message: 'PKCE code_verifier mismatch' };
     }
     const updated = store.db.all<{ code_hash: string }>(
@@ -354,10 +363,10 @@ export async function redeemOidcToken(
       codeHash,
     );
     if (updated.length !== 1) {
-      store.db.exec('DELETE FROM oauth_access_tokens WHERE client_id = ? AND sub = ?', row.client_id, row.sub);
+      store.db.exec('DELETE FROM oauth_access_tokens WHERE client_id = ? AND sub = ?', freshRow.client_id, freshRow.sub);
       return { ok: false, status: 400, code: 'invalid_grant', message: 'Authorization code has already been redeemed' };
     }
-    return { ok: true, row };
+    return { ok: true, row: freshRow };
   });
 
   if (!attempt.ok) {

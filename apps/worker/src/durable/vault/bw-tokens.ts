@@ -2,7 +2,7 @@ import {
   BW_KDF_PBKDF2,
   base64UrlToBytes,
   bytesToBase64Url,
-  timingSafeEqual,
+  timingSafeEqualAsync,
   utf8,
   type BwPreloginResponse,
   type BwTokenResponse,
@@ -40,7 +40,7 @@ async function verifyJwt(token: string, secret: string): Promise<BwJwtClaims | n
   if (!header || !payload || !signature) return null;
   try {
     const expectedB64 = await hmacSha256Base64Url(secret, `${header}.${payload}`);
-    if (!timingSafeEqual(signature, expectedB64)) return null;
+    if (!(await timingSafeEqualAsync(signature, expectedB64))) return null;
     const decoded = JSON.parse(new TextDecoder().decode(base64UrlToBytes(payload))) as Partial<BwJwtClaims>;
     if (
       typeof decoded.sub !== 'string' ||
@@ -141,7 +141,8 @@ export class BwTokenService {
       const email = normalizeEmail(body.username);
       const hash = typeof body.password === 'string' ? body.password : '';
       const computed = await hmacSha256Hex(acc.master_hash_salt, hash);
-      const ok = Boolean(email && email === acc.email && timingSafeEqual(computed, acc.master_hash_verifier));
+      const hashMatches = await timingSafeEqualAsync(computed, acc.master_hash_verifier);
+      const ok = Boolean(email && email === acc.email && hashMatches);
       if (!ok) {
         this.db.rateLimiter.recordFailure(rateKey, MAX_LOGIN_FAILURES);
         return internalError(400, 'invalid_grant', 'Invalid username or master password hash');
