@@ -55,16 +55,22 @@ export class ApiError extends Error {
   }
 }
 
+export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+
 export interface RequestOptions extends Omit<RequestInit, 'body'> {
   json?: unknown;
+  timeoutMs?: number;
 }
 
-/**
- * Canonical same-origin JSON transport for all Web Console API calls (including AI Gateway).
- * Always uses `cache: 'no-store'` and dispatches `clavis:unauthorized` on 401 responses.
- */
+function resolveTimeoutMs(timeoutMs: number | undefined, fallback: number): number {
+  if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    return timeoutMs;
+  }
+  return fallback;
+}
+
 export async function requestJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { json, ...init } = options;
+  const { json, timeoutMs, signal: callerSignal, ...init } = options;
   const headers = new Headers(init.headers);
   let body: BodyInit | undefined;
   if (json !== undefined) {
@@ -73,13 +79,57 @@ export async function requestJson<T>(path: string, options: RequestOptions = {})
   }
   const url =
     path === API_PREFIX || path.startsWith(`${API_PREFIX}/`) ? path : `${API_PREFIX}${path}`;
-  const response = await fetch(url, {
-    ...init,
-    headers,
-    body,
-    credentials: 'same-origin',
-    cache: 'no-store',
-  });
+  const controller = new AbortController();
+  const effectiveTimeoutMs = resolveTimeoutMs(timeoutMs, DEFAULT_REQUEST_TIMEOUT_MS);
+  let timedOut = false;
+  const onCallerAbort = () => {
+    controller.abort(callerSignal?.reason);
+  };
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, effectiveTimeoutMs);
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...init,
+      headers,
+      body,
+      signal: controller.signal,
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+  } catch (error) {
+    if (callerSignal?.aborted) {
+      throw error;
+    }
+    if (timedOut) {
+      throw new ApiError(
+        408,
+        'request_timeout',
+        'Request timed out. Check your connection and try again.',
+      );
+    }
+    throw new ApiError(
+      0,
+      'network_error',
+      error instanceof Error && error.message ? error.message : 'Network error',
+    );
+  } finally {
+    clearTimeout(timer);
+    if (callerSignal) {
+      callerSignal.removeEventListener('abort', onCallerAbort);
+    }
+  }
+
   if (!response.ok) {
     const parsed = (await response.json().catch(() => null)) as ApiErrorBody | null;
     if (
@@ -97,7 +147,11 @@ export async function requestJson<T>(path: string, options: RequestOptions = {})
     );
   }
   if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new ApiError(response.status, 'invalid_json', 'Server returned malformed JSON response');
+  }
 }
 
 export function query(params: Record<string, string | number | undefined>): string {

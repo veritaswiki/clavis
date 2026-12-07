@@ -142,21 +142,29 @@ function createIndexedDbBackend(dbName: string): LocalStoreBackend {
 
   const openDb = (): Promise<IDBDatabase> => {
     if (dbPromise) return dbPromise;
-    dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open(dbName, 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(CACHE_STORE)) {
-          db.createObjectStore(CACHE_STORE, { keyPath: 'key' });
-        }
-        if (!db.objectStoreNames.contains(MUTATIONS_STORE)) {
-          db.createObjectStore(MUTATIONS_STORE, { keyPath: 'id' });
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error ?? new Error('Failed to open IndexedDB'));
+    const pending = new Promise<IDBDatabase>((resolve, reject) => {
+      try {
+        const req = indexedDB.open(dbName, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(CACHE_STORE)) {
+            db.createObjectStore(CACHE_STORE, { keyPath: 'key' });
+          }
+          if (!db.objectStoreNames.contains(MUTATIONS_STORE)) {
+            db.createObjectStore(MUTATIONS_STORE, { keyPath: 'id' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error ?? new Error('Failed to open IndexedDB'));
+      } catch (err) {
+        reject(err);
+      }
+    }).catch((err) => {
+      dbPromise = null;
+      throw err;
     });
-    return dbPromise;
+    dbPromise = pending;
+    return pending;
   };
 
   const runTx = async <T>(
@@ -166,10 +174,14 @@ function createIndexedDbBackend(dbName: string): LocalStoreBackend {
   ): Promise<T> => {
     const db = await openDb();
     return new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(storeName, mode);
-      const req = fn(tx.objectStore(storeName));
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error ?? new Error('IndexedDB transaction failed'));
+      try {
+        const tx = db.transaction(storeName, mode);
+        const req = fn(tx.objectStore(storeName));
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error ?? new Error('IndexedDB transaction failed'));
+      } catch (err) {
+        reject(err);
+      }
     });
   };
 
@@ -250,11 +262,34 @@ export function createLocalStore(options?: {
   dbName?: string;
   backend?: LocalStoreBackend;
 }): LocalStore {
-  const backend: LocalStoreBackend =
+  const initialBackend: LocalStoreBackend =
     options?.backend ??
     (typeof indexedDB !== 'undefined'
       ? createIndexedDbBackend(options?.dbName ?? 'clavis-local-v1')
       : createMemoryBackend());
+  let activeBackend: LocalStoreBackend = initialBackend;
+  let fallbackBackend: LocalStoreBackend | null = null;
+  let inFlightReplay: Promise<ReplayQueueSummary> | null = null;
+
+  const getFallback = (): LocalStoreBackend => {
+    if (!fallbackBackend) {
+      fallbackBackend = createMemoryBackend();
+    }
+    activeBackend = fallbackBackend;
+    return fallbackBackend;
+  };
+
+  const withBackend = async <T>(fn: (store: LocalStoreBackend) => Promise<T>): Promise<T> => {
+    const current = activeBackend;
+    try {
+      return await fn(current);
+    } catch (err) {
+      if (fallbackBackend && current === fallbackBackend) {
+        throw err;
+      }
+      return fn(getFallback());
+    }
+  };
 
   const listeners = new Set<() => void>();
   const notify = () => {
@@ -262,26 +297,25 @@ export function createLocalStore(options?: {
       try {
         listener();
       } catch {
-        // Keep subscribers isolated.
       }
     }
   };
 
   return {
-    cacheGet: (key) => backend.cacheGet(key),
+    cacheGet: (key) => withBackend((store) => store.cacheGet(key)),
     async cachePut<T>(key: string, value: T, revision = 0): Promise<CachedRecord<T>> {
-      const existing = await backend.cacheGet<T>(key);
+      const existing = await withBackend((store) => store.cacheGet<T>(key));
       const next: CachedRecord<T> = {
         key,
         value,
         revision: Math.max(revision, existing?.revision ?? 0),
         updatedAt: Date.now(),
       };
-      await backend.cachePut(next);
+      await withBackend((store) => store.cachePut(next));
       return next;
     },
-    cacheDelete: (key) => backend.cacheDelete(key),
-    cacheClear: () => backend.cacheClear(),
+    cacheDelete: (key) => withBackend((store) => store.cacheDelete(key)),
+    cacheClear: () => withBackend((store) => store.cacheClear()),
 
     async enqueueMutation<TPayload>(
       input: EnqueueMutationInput<TPayload>,
@@ -296,86 +330,101 @@ export function createLocalStore(options?: {
         createdAt: Date.now(),
         attempts: 0,
       };
-      await backend.mutationPut(mutation);
+      await withBackend((store) => store.mutationPut(mutation));
       notify();
       return mutation;
     },
 
-    listQueuedMutations: () => backend.mutationList(),
+    listQueuedMutations: () => withBackend((store) => store.mutationList()),
 
     async getQueueCount(): Promise<number> {
-      const items = await backend.mutationList();
+      const items = await withBackend((store) => store.mutationList());
       return items.length;
     },
 
     async removeMutation(id: string): Promise<void> {
-      await backend.mutationDelete(id);
+      await withBackend((store) => store.mutationDelete(id));
       notify();
     },
 
     async clearQueue(): Promise<void> {
-      await backend.mutationClear();
+      await withBackend((store) => store.mutationClear());
       notify();
     },
 
-    async replayQueue(executor, opts): Promise<ReplayQueueSummary> {
-      const maxAttempts = opts?.maxAttempts ?? 5;
-      const queued = await backend.mutationList();
-      let replayed = 0;
-      let conflicts = 0;
-      let failed = 0;
+    replayQueue(executor, opts): Promise<ReplayQueueSummary> {
+      if (inFlightReplay) return inFlightReplay;
+      const run = (async (): Promise<ReplayQueueSummary> => {
+        const maxAttempts = opts?.maxAttempts ?? 5;
+        const queued = await withBackend((store) => store.mutationList());
+        let replayed = 0;
+        let conflicts = 0;
+        let failed = 0;
 
-      for (const item of queued) {
-        try {
-          const outcome = (await executor(item)) ?? { status: 'ok' as const };
-          if (outcome.status === 'ok') {
-            await backend.mutationDelete(item.id);
-            replayed += 1;
-          } else if (outcome.status === 'conflict') {
-            const resolution = resolveConflict(
-              { revision: item.baseRevision, updatedAt: item.createdAt },
-              { revision: outcome.remoteRevision ?? item.baseRevision + 1, updatedAt: Date.now() },
-              'revision-lww',
-            );
-            conflicts += 1;
-            if (resolution.winner === 'remote') {
-              await backend.mutationDelete(item.id);
+        for (const item of queued) {
+          try {
+            const outcome = (await executor(item)) ?? { status: 'ok' as const };
+            if (outcome.status === 'ok') {
+              await withBackend((store) => store.mutationDelete(item.id));
+              replayed += 1;
+            } else if (outcome.status === 'conflict') {
+              const resolution = resolveConflict(
+                { revision: item.baseRevision, updatedAt: item.createdAt },
+                { revision: outcome.remoteRevision ?? item.baseRevision + 1, updatedAt: Date.now() },
+                'revision-lww',
+              );
+              conflicts += 1;
+              if (resolution.winner === 'remote') {
+                await withBackend((store) => store.mutationDelete(item.id));
+              } else {
+                await withBackend((store) =>
+                  store.mutationPut({
+                    ...item,
+                    attempts: item.attempts + 1,
+                    lastError: outcome.error ?? 'Revision conflict',
+                  }),
+                );
+              }
+            } else if (outcome.status === 'fatal-error' || item.attempts + 1 >= maxAttempts) {
+              await withBackend((store) => store.mutationDelete(item.id));
+              failed += 1;
             } else {
-              await backend.mutationPut({
-                ...item,
-                attempts: item.attempts + 1,
-                lastError: outcome.error ?? 'Revision conflict',
-              });
+              await withBackend((store) =>
+                store.mutationPut({
+                  ...item,
+                  attempts: item.attempts + 1,
+                  lastError: outcome.error ?? 'Retryable replay error',
+                }),
+              );
+              failed += 1;
             }
-          } else if (outcome.status === 'fatal-error' || item.attempts + 1 >= maxAttempts) {
-            await backend.mutationDelete(item.id);
-            failed += 1;
-          } else {
-            await backend.mutationPut({
-              ...item,
-              attempts: item.attempts + 1,
-              lastError: outcome.error ?? 'Retryable replay error',
-            });
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            if (item.attempts + 1 >= maxAttempts) {
+              await withBackend((store) => store.mutationDelete(item.id));
+            } else {
+              await withBackend((store) =>
+                store.mutationPut({
+                  ...item,
+                  attempts: item.attempts + 1,
+                  lastError: message,
+                }),
+              );
+            }
             failed += 1;
           }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          if (item.attempts + 1 >= maxAttempts) {
-            await backend.mutationDelete(item.id);
-          } else {
-            await backend.mutationPut({
-              ...item,
-              attempts: item.attempts + 1,
-              lastError: message,
-            });
-          }
-          failed += 1;
         }
-      }
 
-      const remaining = (await backend.mutationList()).length;
-      notify();
-      return { replayed, conflicts, failed, remaining };
+        const remaining = (await withBackend((store) => store.mutationList())).length;
+        notify();
+        return { replayed, conflicts, failed, remaining };
+      })().finally(() => {
+        if (inFlightReplay === run) {
+          inFlightReplay = null;
+        }
+      });
+      inFlightReplay = run;
+      return run;
     },
 
     subscribe(listener) {
