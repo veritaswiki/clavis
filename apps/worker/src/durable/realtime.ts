@@ -9,6 +9,7 @@ import type {
 } from './rpc-contracts';
 
 const SIGNALR_RS = '\x1e';
+const MAX_SIGNALR_FRAMES_PER_MESSAGE = 32;
 
 interface SocketAttachment {
   scope: 'clavis' | 'bitwarden';
@@ -126,7 +127,7 @@ export class RealtimeDO extends DurableObject<Env> implements RealtimeDORpc {
         if (controllerRef) this.streams.delete(controllerRef);
       },
     });
-    await this.ctx.storage.setAlarm(Date.now() + 20_000);
+    await this.scheduleNextAlarm(Date.now() + 20_000);
     return new Response(stream, {
       headers: {
         'Content-Type': 'text/event-stream; charset=utf-8',
@@ -247,7 +248,7 @@ export class RealtimeDO extends DurableObject<Env> implements RealtimeDORpc {
     }
     if (typeof message !== 'string') return;
     if (meta.scope === 'bitwarden' && message.includes(SIGNALR_RS)) {
-      const frames = message.split(SIGNALR_RS).filter(Boolean);
+      const frames = message.split(SIGNALR_RS).filter(Boolean).slice(0, MAX_SIGNALR_FRAMES_PER_MESSAGE);
       for (const frame of frames) {
         try {
           const parsed = JSON.parse(frame) as { protocol?: string; version?: number; type?: number };
@@ -292,7 +293,7 @@ export class RealtimeDO extends DurableObject<Env> implements RealtimeDORpc {
   override async alarm(): Promise<void> {
     const now = Date.now();
     let earliestExp: number | null = null;
-    for (const socket of this.ctx.getWebSockets('scope:bitwarden')) {
+    for (const socket of this.ctx.getWebSockets()) {
       const meta = this.readAttachment(socket);
       if (this.isExpired(meta, now)) {
         try {

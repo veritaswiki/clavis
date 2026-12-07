@@ -95,17 +95,21 @@ export class BwStoreService {
     if (!isValidCipherString(body.name)) {
       return internalError(400, 'invalid_cipherstring', 'Folder name must be a valid CipherString');
     }
+    const name = body.name;
     const id = crypto.randomUUID();
     const now = nowIso();
-    const rev = this.db.bumpCanonicalRevision(now);
-    this.db.sql.exec(
-      'INSERT INTO bw_folders (id, name, revision, revision_date, created_at) VALUES (?, ?, ?, ?, ?)',
-      id,
-      body.name,
-      rev,
-      now,
-      now,
-    );
+    let rev = 0;
+    this.db.transaction(() => {
+      rev = this.db.bumpCanonicalRevision(now);
+      this.db.sql.exec(
+        'INSERT INTO bw_folders (id, name, revision, revision_date, created_at) VALUES (?, ?, ?, ?, ?)',
+        id,
+        name,
+        rev,
+        now,
+        now,
+      );
+    });
     const row = this.db.sql.one<FolderRow>('SELECT * FROM bw_folders WHERE id = ?', id);
     return internalJson({ folder: toFolderDto(row ?? undefined), revision: rev }, 201);
   }
@@ -116,15 +120,19 @@ export class BwStoreService {
     if (!isValidCipherString(body.name)) {
       return internalError(400, 'invalid_cipherstring', 'Folder name must be a valid CipherString');
     }
+    const name = body.name;
     const now = nowIso();
-    const rev = this.db.bumpCanonicalRevision(now);
-    this.db.sql.exec(
-      'UPDATE bw_folders SET name = ?, revision = ?, revision_date = ? WHERE id = ?',
-      body.name,
-      rev,
-      now,
-      id,
-    );
+    let rev = 0;
+    this.db.transaction(() => {
+      rev = this.db.bumpCanonicalRevision(now);
+      this.db.sql.exec(
+        'UPDATE bw_folders SET name = ?, revision = ?, revision_date = ? WHERE id = ?',
+        name,
+        rev,
+        now,
+        id,
+      );
+    });
     const updated = this.db.sql.one<FolderRow>('SELECT * FROM bw_folders WHERE id = ?', id);
     return internalJson({ folder: toFolderDto(updated ?? undefined), revision: rev });
   }
