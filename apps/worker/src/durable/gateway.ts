@@ -71,7 +71,7 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
     this.quotas = new QuotasAuditStore(this.sql);
     this.credentials = new GatewayCredentialStore(this.sql, this.secrets);
     this.access = new GatewayAccessStore(this.sql);
-    this.authorizer = new CustodyAuthorizer(this.sql, this.secrets, this.quotas);
+    this.authorizer = new CustodyAuthorizer(this.sql, this.secrets, this.quotas, ctx.storage);
     this.approvals = new ApprovalService(this.sql, env, ctx.storage);
     this.shares = new SecretShareStore(this.sql);
     this.drafts = new MailDraftStore(this.sql);

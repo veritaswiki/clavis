@@ -15,7 +15,12 @@ import {
   type SecretSharePublicDTO,
   type ServiceCredentialDTO,
 } from '@clavis/shared';
+import { ApprovalService } from '../src/durable/gateway/approvals';
+import { CustodyAuthorizer } from '../src/durable/gateway/authorizer';
+import { QuotasAuditStore } from '../src/durable/gateway/quotas-audit';
+import type { SecretBox } from '../src/durable/gateway/secret-box';
 import { executeCustodyMail } from '../src/lib/custody-tools';
+import { DoSql } from '../src/lib/do-sql';
 import {
   TEST_ORIGIN,
   TEST_SECRET,
@@ -591,5 +596,271 @@ describe('v0.1.2 AI Key-Custody Gateway Hardening (B1-B2, H1-H7)', () => {
     expect(auditAfterDel.items.filter((e) => e.event === 'auth.login')).toHaveLength(loginCountBefore);
   });
 
+  it('does not burn daily quota or consume approval when decryptSecret fails, and commits atomically inside transactionSync on success', async () => {
+    const { cookie } = await seedOwner();
 
+    const cred = await readJson<ServiceCredentialDTO>(
+      await api('/api/v1/gateway/credentials', {
+        method: 'POST',
+        cookie,
+        body: {
+          service: 'AtomicApi',
+          label: 'Atomic Key',
+          ownerMode: 'shared',
+          allowedDomains: ['api.atomic.test'],
+          allowedMethods: ['POST'],
+          secretValue: 'atomic-demo-secret-123456',
+        },
+      }),
+    );
+
+    const agent = await readJson<AgentConnectionCreatedDTO>(
+      await api('/api/v1/gateway/agents', {
+        method: 'POST',
+        cookie,
+        body: { name: 'AtomicAgent', clientType: 'mcp', defaultTier: 'confirm' },
+      }),
+    );
+
+    const pendingRes = await api('/api/v1/gateway/invoke', {
+      method: 'POST',
+      bearer: agent.token,
+      origin: null,
+      body: {
+        credentialId: cred.id,
+        method: 'POST',
+        url: 'https://api.atomic.test/v1/jobs',
+        body: '{"job":"run"}',
+      },
+    });
+    expect(pendingRes.status).toBe(202);
+    const pending = await readJson<GatewayInvokeResultDTO>(pendingRes);
+    const approvalId = pending.approval!.id;
+    const approvalToolName = pending.approval!.toolName;
+
+    const quotaRes = await api('/api/v1/gateway/quotas', {
+      method: 'PUT',
+      cookie,
+      body: { credentialId: cred.id, toolName: approvalToolName, dailyCallLimit: 1 },
+    });
+    expect(quotaRes.status).toBe(200);
+
+    const approveRes = await api(`/api/v1/gateway/approvals/${approvalId}/resolve`, {
+      method: 'POST',
+      cookie,
+      body: { decision: 'approve' },
+    });
+    expect(approveRes.status).toBe(200);
+
+    const gwStub = env.GATEWAY.get(env.GATEWAY.idFromName('owner'));
+    const outcome = await runInDurableObject(gwStub, async (_inst, state) => {
+      const sql = new DoSql(state.storage.sql);
+      const quotas = new QuotasAuditStore(sql);
+      let txCount = 0;
+      const spiedStorage = {
+        transactionSync: <T>(fn: () => T): T => {
+          txCount += 1;
+          return state.storage.transactionSync(fn);
+        },
+      };
+
+      let failDecrypt = true;
+      const mockSecrets = {
+        decryptSecret: async () => {
+          if (failDecrypt) {
+            throw new Error('missing GATEWAY_KEK');
+          }
+          return 'atomic-demo-secret-123456';
+        },
+      } as unknown as SecretBox;
+
+      const authorizer = new CustodyAuthorizer(sql, mockSecrets, quotas, spiedStorage);
+      const approvalRow = sql.one<{ scope_summary: string; scope_digest: string | null }>(
+        'SELECT scope_summary, scope_digest FROM approval_requests WHERE id = ?',
+        approvalId,
+      )!;
+
+      const authorizeInput = {
+        principal: {
+          kind: 'agent' as const,
+          id: agent.id,
+          name: agent.name,
+          status: 'active' as const,
+          defaultTier: 'confirm' as const,
+        },
+        credentialId: cred.id,
+        service: 'AtomicApi',
+        toolName: approvalToolName,
+        httpMethod: 'POST',
+        targetUrl: 'https://api.atomic.test/v1/jobs',
+        actionSummary: approvalRow.scope_summary,
+        scopeDigest: approvalRow.scope_digest,
+        approvalId,
+      };
+
+      let decryptError = '';
+      let firstCallResult: unknown = null;
+      try {
+        firstCallResult = await authorizer.authorizeAndUnwrapResult(authorizeInput);
+      } catch (err) {
+        decryptError = err instanceof Error ? err.message : String(err);
+      }
+
+      const usageAfterFail =
+        sql.one<{ calls_used: number }>(
+          'SELECT calls_used FROM tool_usage WHERE credential_id = ? AND tool_name = ?',
+          cred.id,
+          approvalToolName,
+        )?.calls_used ?? 0;
+      const consumedAfterFail =
+        sql.one<{ consumed_at: string | null }>(
+          'SELECT consumed_at FROM approval_requests WHERE id = ?',
+          approvalId,
+        )?.consumed_at ?? null;
+      const lastUsedAfterFail =
+        sql.one<{ last_used_at: string | null }>(
+          'SELECT last_used_at FROM service_credentials WHERE id = ?',
+          cred.id,
+        )?.last_used_at ?? null;
+      const txCountAfterFail = txCount;
+
+      failDecrypt = false;
+      const successResult = await authorizer.authorizeAndUnwrapResult(authorizeInput);
+
+      const usageAfterOk =
+        sql.one<{ calls_used: number }>(
+          'SELECT calls_used FROM tool_usage WHERE credential_id = ? AND tool_name = ?',
+          cred.id,
+          approvalToolName,
+        )?.calls_used ?? 0;
+      const consumedAfterOk =
+        sql.one<{ consumed_at: string | null }>(
+          'SELECT consumed_at FROM approval_requests WHERE id = ?',
+          approvalId,
+        )?.consumed_at ?? null;
+      const lastUsedAfterOk =
+        sql.one<{ last_used_at: string | null }>(
+          'SELECT last_used_at FROM service_credentials WHERE id = ?',
+          cred.id,
+        )?.last_used_at ?? null;
+
+      return {
+        firstCallResult,
+        decryptError,
+        txCountAfterFail,
+        usageAfterFail,
+        consumedAfterFail,
+        lastUsedAfterFail,
+        successAuthorized: successResult.authorized,
+        successSecret: successResult.authorized ? successResult.secretValue : null,
+        txCountAfterOk: txCount,
+        usageAfterOk,
+        consumedAfterOk,
+        lastUsedAfterOk,
+      };
+    });
+
+    expect(outcome.decryptError).toContain('missing GATEWAY_KEK');
+    expect(outcome.txCountAfterFail).toBe(0);
+    expect(outcome.usageAfterFail).toBe(0);
+    expect(outcome.consumedAfterFail).toBeNull();
+    expect(outcome.lastUsedAfterFail).toBeNull();
+    expect(outcome.successAuthorized).toBe(true);
+    expect(outcome.successSecret).toBe('atomic-demo-secret-123456');
+    expect(outcome.txCountAfterOk).toBe(1);
+    expect(outcome.usageAfterOk).toBe(1);
+    expect(outcome.consumedAfterOk).not.toBeNull();
+    expect(outcome.lastUsedAfterOk).not.toBeNull();
+  });
+
+  it('commits ApprovalService.resolveApproval status and trust window atomically inside transactionSync', async () => {
+    const { cookie } = await seedOwner();
+
+    const cred = await readJson<ServiceCredentialDTO>(
+      await api('/api/v1/gateway/credentials', {
+        method: 'POST',
+        cookie,
+        body: {
+          service: 'TrustApi',
+          label: 'Trust Key',
+          ownerMode: 'shared',
+          allowedDomains: ['api.trust.test'],
+          allowedMethods: ['POST'],
+          secretValue: 'trust-demo-secret-123456',
+        },
+      }),
+    );
+
+    const agent = await readJson<AgentConnectionCreatedDTO>(
+      await api('/api/v1/gateway/agents', {
+        method: 'POST',
+        cookie,
+        body: { name: 'TrustAgent', clientType: 'mcp', defaultTier: 'confirm' },
+      }),
+    );
+
+    const pendingRes = await api('/api/v1/gateway/invoke', {
+      method: 'POST',
+      bearer: agent.token,
+      origin: null,
+      body: {
+        credentialId: cred.id,
+        method: 'POST',
+        url: 'https://api.trust.test/v1/actions',
+        body: '{"action":"go"}',
+      },
+    });
+    expect(pendingRes.status).toBe(202);
+    const pending = await readJson<GatewayInvokeResultDTO>(pendingRes);
+    const approvalId = pending.approval!.id;
+
+    const gwStub = env.GATEWAY.get(env.GATEWAY.idFromName('owner'));
+    const outcome = await runInDurableObject(gwStub, async (_inst, state) => {
+      const sql = new DoSql(state.storage.sql);
+      let txCount = 0;
+      const spiedStorage = {
+        transactionSync: <T>(fn: () => T): T => {
+          txCount += 1;
+          return state.storage.transactionSync(fn);
+        },
+      };
+
+      const approvals = new ApprovalService(sql, env, spiedStorage);
+      const res = await approvals.resolveApproval(approvalId, {
+        decision: 'approve',
+        trustWindowMinutes: 20,
+        trustWindowScope: 'read_only',
+      });
+      const body = (await res.json()) as {
+        approval: ApprovalRequestDTO;
+        trustWindow: { id: string; scope: string } | null;
+      };
+      const dbApproval = sql.one<{ status: string; trust_window_minutes: number | null }>(
+        'SELECT status, trust_window_minutes FROM approval_requests WHERE id = ?',
+        approvalId,
+      );
+      const dbTrustWindows = sql.all<{ id: string; scope: string }>(
+        'SELECT id, scope FROM trust_windows WHERE agent_id = ? AND credential_id = ?',
+        agent.id,
+        cred.id,
+      );
+
+      return {
+        status: res.status,
+        txCount,
+        bodyApprovalStatus: body.approval.status,
+        bodyTrustWindowScope: body.trustWindow?.scope ?? null,
+        dbApproval,
+        dbTrustWindows,
+      };
+    });
+
+    expect(outcome.status).toBe(200);
+    expect(outcome.txCount).toBe(1);
+    expect(outcome.bodyApprovalStatus).toBe('approved');
+    expect(outcome.bodyTrustWindowScope).toBe('read_only');
+    expect(outcome.dbApproval).toEqual({ status: 'approved', trust_window_minutes: 20 });
+    expect(outcome.dbTrustWindows).toHaveLength(1);
+    expect(outcome.dbTrustWindows[0].scope).toBe('read_only');
+  });
 });

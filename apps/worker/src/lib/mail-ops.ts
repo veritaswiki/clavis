@@ -15,17 +15,30 @@ import { nowIso } from './ids';
 
 export const R2_DELETE_BATCH_SIZE = 1000;
 export const MAIL_STATS_SYNC_BATCH_SIZE = 500;
+export const PURGE_DO_CONCURRENCY = 6;
 
 export async function deleteR2KeysBatch(
   bucket: R2Bucket,
   keys: readonly string[],
 ): Promise<number> {
   if (keys.length === 0) return 0;
+  let deletedCount = 0;
   for (let i = 0; i < keys.length; i += R2_DELETE_BATCH_SIZE) {
     const chunk = keys.slice(i, i + R2_DELETE_BATCH_SIZE);
-    await bucket.delete(chunk).catch(() => undefined);
+    try {
+      await bucket.delete(chunk);
+      deletedCount += chunk.length;
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: 'mail.r2_batch_delete_failed',
+          chunkSize: chunk.length,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
   }
-  return keys.length;
+  return deletedCount;
 }
 
 export async function setIdentityMailArchived(
@@ -141,30 +154,53 @@ export async function runMailRetentionPurge(
     lastReceivedAt: string | null;
   }> = [];
 
-  for (const identity of identities) {
-    if (identity.messageCount <= 0) continue;
-    const purged = await doRpcJson<{
-      deletedCount: number;
-      deletedIds: string[];
-      r2Keys: string[];
-      messageCount: number;
-      lastReceivedAt: string | null;
-    }>('identity.purgeMailBefore', () =>
-      getIdentityStub(env, identity.id).purgeMailBeforeRpc(cutoffIso),
-    );
+  const activeIdentities = identities.filter((identity) => identity.messageCount > 0);
+  const allR2Keys: string[] = [];
+  let nextIndex = 0;
+  const workerCount = Math.min(PURGE_DO_CONCURRENCY, activeIdentities.length);
 
-    if (purged.deletedCount === 0) continue;
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (nextIndex < activeIdentities.length) {
+      const identity = activeIdentities[nextIndex++];
+      try {
+        const purged = await doRpcJson<{
+          deletedCount: number;
+          deletedIds: string[];
+          r2Keys: string[];
+          messageCount: number;
+          lastReceivedAt: string | null;
+        }>('identity.purgeMailBefore', () =>
+          getIdentityStub(env, identity.id).purgeMailBeforeRpc(cutoffIso),
+        );
 
-    if (bucket && purged.r2Keys.length > 0) {
-      r2ObjectsDeleted += await deleteR2KeysBatch(bucket, purged.r2Keys);
+        if (purged.deletedCount === 0) continue;
+
+        for (const key of purged.r2Keys) {
+          allR2Keys.push(key);
+        }
+
+        messagesDeleted += purged.deletedCount;
+        mailStatsUpdates.push({
+          id: identity.id,
+          messageCount: purged.messageCount,
+          lastReceivedAt: purged.lastReceivedAt,
+        });
+      } catch (error) {
+        console.error(
+          JSON.stringify({
+            event: 'mail.retention_identity_purge_failed',
+            identityId: identity.id,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      }
     }
+  });
 
-    messagesDeleted += purged.deletedCount;
-    mailStatsUpdates.push({
-      id: identity.id,
-      messageCount: purged.messageCount,
-      lastReceivedAt: purged.lastReceivedAt,
-    });
+  await Promise.allSettled(workers);
+
+  if (bucket && allR2Keys.length > 0) {
+    r2ObjectsDeleted = await deleteR2KeysBatch(bucket, allR2Keys);
   }
 
   for (let i = 0; i < mailStatsUpdates.length; i += MAIL_STATS_SYNC_BATCH_SIZE) {

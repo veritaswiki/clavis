@@ -51,6 +51,33 @@ export class ApprovalService {
     private readonly storage?: TransactionStorage,
   ) {}
 
+  private runSyncTx<T>(fn: () => T): T {
+    return this.storage ? this.storage.transactionSync(fn) : fn();
+  }
+
+  private consumeChallenge(
+    challengeId: string,
+    purpose: 'login' | 'register' | 'delete',
+    now: string,
+    targetId?: string,
+  ): WebAuthnChallengeRow | null {
+    return this.runSyncTx(() => {
+      this.sql.exec('DELETE FROM webauthn_challenges WHERE expires_at <= ?', now);
+      const found = this.sql.one<WebAuthnChallengeRow>(
+        'SELECT * FROM webauthn_challenges WHERE id = ? AND purpose = ? AND expires_at > ?',
+        challengeId,
+        purpose,
+        now,
+      );
+      if (!found) return null;
+      if (targetId !== undefined && found.target_id && found.target_id !== targetId) {
+        return null;
+      }
+      this.sql.exec('DELETE FROM webauthn_challenges WHERE id = ?', found.id);
+      return found;
+    });
+  }
+
   private async verifyAndAdvancePasskey(input: {
     assertion: PasskeyAssertionInput;
     expectedChallenge: string;
@@ -175,12 +202,7 @@ export class ApprovalService {
       return internalError(400, 'invalid_request', 'challengeId and assertion are required');
     }
     const now = nowIso();
-    this.sql.exec('DELETE FROM webauthn_challenges WHERE expires_at <= ?', now);
-    const ch = this.sql.one<WebAuthnChallengeRow>(
-      "SELECT * FROM webauthn_challenges WHERE id = ? AND purpose = 'login' AND expires_at > ?",
-      input.challengeId,
-      now,
-    );
+    const ch = this.consumeChallenge(input.challengeId, 'login', now);
     if (!ch) {
       return internalError(
         401,
@@ -188,8 +210,6 @@ export class ApprovalService {
         'Passkey sign-in challenge is missing, expired, or already used',
       );
     }
-    // Single-use: consume challenge before signature verification
-    this.sql.exec('DELETE FROM webauthn_challenges WHERE id = ?', ch.id);
 
     const verified = await this.verifyAndAdvancePasskey({
       assertion: input.assertion,
@@ -230,12 +250,7 @@ export class ApprovalService {
       expectedOrigin: string;
     };
     const now = nowIso();
-    this.sql.exec('DELETE FROM webauthn_challenges WHERE expires_at <= ?', now);
-    const ch = this.sql.one<WebAuthnChallengeRow>(
-      "SELECT * FROM webauthn_challenges WHERE id = ? AND purpose = 'register' AND expires_at > ?",
-      input.challengeId,
-      now,
-    );
+    const ch = this.consumeChallenge(input.challengeId, 'register', now);
     if (!ch) {
       return internalError(
         400,
@@ -243,8 +258,6 @@ export class ApprovalService {
         'Passkey registration challenge is missing, expired, or already used',
       );
     }
-    // Consume challenge single-use before verification
-    this.sql.exec('DELETE FROM webauthn_challenges WHERE id = ?', ch.id);
 
     const verified = await verifyWebAuthnRegistrationClientData({
       publicKeySpkiBase64: input.publicKeySpki,
@@ -311,20 +324,14 @@ export class ApprovalService {
       });
     }
     if (!authorized && input.assertion && input.challengeId) {
-      this.sql.exec('DELETE FROM webauthn_challenges WHERE expires_at <= ?', now);
-      const ch = this.sql.one<WebAuthnChallengeRow>(
-        "SELECT * FROM webauthn_challenges WHERE id = ? AND purpose = 'delete' AND expires_at > ?",
-        input.challengeId,
-        now,
-      );
-      if (!ch || (ch.target_id && ch.target_id !== id)) {
+      const ch = this.consumeChallenge(input.challengeId, 'delete', now, id);
+      if (!ch) {
         return internalError(
           403,
           'invalid_delete_challenge',
           'Passkey deletion challenge is missing, expired, or bound to a different passkey',
         );
       }
-      this.sql.exec('DELETE FROM webauthn_challenges WHERE id = ?', ch.id);
 
       const verified = await this.verifyAndAdvancePasskey({
         assertion: input.assertion,
@@ -467,61 +474,80 @@ export class ApprovalService {
       );
     }
 
-    // LOW-1: Re-check status synchronously after await verifyWebAuthnAssertion via ApprovalMachine
-    expireStaleApprovals(this.sql);
-    const freshRow = this.sql.one<ApprovalRow>('SELECT * FROM approval_requests WHERE id = ?', id);
-    if (!freshRow) return internalError(404, 'approval_not_found', 'Approval request not found');
-    const freshState = freshRow.status === 'refused' ? 'denied' : freshRow.status;
-    const commitCheck = ApprovalMachine.transition(freshState, 'approve', {
-      actorAuthorized: true,
-      expired: freshRow.status === 'expired',
-    });
-    if (!commitCheck.ok) {
-      return internalError(
-        409,
-        'approval_already_resolved',
-        `Approval is already ${freshRow.status} (${commitCheck.detail})`,
-      );
-    }
-
     const windowMinutes =
       typeof input.trustWindowMinutes === 'number' && input.trustWindowMinutes > 0
         ? clampInt(input.trustWindowMinutes, 1, 240, 30)
         : null;
 
-    this.sql.exec(
-      `UPDATE approval_requests
-       SET status = 'approved', trust_window_minutes = ?, verified_with_biometric = ?, resolved_at = ?
-       WHERE id = ? AND status = 'pending'`,
-      windowMinutes,
-      verifiedWithBiometric ? 1 : 0,
-      now,
-      id,
+    const commitOutcome = this.runSyncTx(
+      ():
+        | { ok: true; approval: ApprovalRequestDTO; trustWindow: TrustWindowDTO | null }
+        | { ok: false; response: Response } => {
+        expireStaleApprovals(this.sql);
+        const freshRow = this.sql.one<ApprovalRow>('SELECT * FROM approval_requests WHERE id = ?', id);
+        if (!freshRow) {
+          return {
+            ok: false,
+            response: internalError(404, 'approval_not_found', 'Approval request not found'),
+          };
+        }
+        const freshState = freshRow.status === 'refused' ? 'denied' : freshRow.status;
+        const commitCheck = ApprovalMachine.transition(freshState, 'approve', {
+          actorAuthorized: true,
+          expired: freshRow.status === 'expired',
+        });
+        if (!commitCheck.ok) {
+          return {
+            ok: false,
+            response: internalError(
+              409,
+              'approval_already_resolved',
+              `Approval is already ${freshRow.status} (${commitCheck.detail})`,
+            ),
+          };
+        }
+
+        this.sql.exec(
+          `UPDATE approval_requests
+           SET status = 'approved', trust_window_minutes = ?, verified_with_biometric = ?, resolved_at = ?
+           WHERE id = ? AND status = 'pending'`,
+          windowMinutes,
+          verifiedWithBiometric ? 1 : 0,
+          now,
+          id,
+        );
+
+        let trustWindow: TrustWindowDTO | null = null;
+        if (windowMinutes !== null) {
+          const twId = crypto.randomUUID();
+          const twExpires = futureIso(windowMinutes * 60);
+          const scope = input.trustWindowScope ?? 'read_only';
+          const credKey = freshRow.credential_id ?? 'mail';
+          this.sql.exec(
+            `INSERT INTO trust_windows (id, agent_id, credential_id, scope, created_at, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+            twId,
+            freshRow.agent_id,
+            credKey,
+            scope,
+            now,
+            twExpires,
+          );
+          trustWindow = toTrustWindowDto(
+            this.sql.one<TrustWindowRow>('SELECT * FROM trust_windows WHERE id = ?', twId)!,
+          );
+        }
+
+        const updated = this.sql.one<ApprovalRow>('SELECT * FROM approval_requests WHERE id = ?', id)!;
+        return { ok: true, approval: toApprovalDto(updated), trustWindow };
+      },
     );
 
-    let trustWindow: TrustWindowDTO | null = null;
-    if (windowMinutes !== null) {
-      const twId = crypto.randomUUID();
-      const twExpires = futureIso(windowMinutes * 60);
-      const scope = input.trustWindowScope ?? 'read_only';
-      const credKey = row.credential_id ?? 'mail';
-      this.sql.exec(
-        `INSERT INTO trust_windows (id, agent_id, credential_id, scope, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        twId,
-        row.agent_id,
-        credKey,
-        scope,
-        now,
-        twExpires,
-      );
-      trustWindow = toTrustWindowDto(
-        this.sql.one<TrustWindowRow>('SELECT * FROM trust_windows WHERE id = ?', twId)!,
-      );
-    }
-
-    const updated = this.sql.one<ApprovalRow>('SELECT * FROM approval_requests WHERE id = ?', id)!;
-    return internalJson({ approval: toApprovalDto(updated), trustWindow });
+    if (!commitOutcome.ok) return commitOutcome.response;
+    return internalJson({
+      approval: commitOutcome.approval,
+      trustWindow: commitOutcome.trustWindow,
+    });
   }
 
   deleteTrustWindow(id: string): Response {

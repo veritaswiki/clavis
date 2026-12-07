@@ -2,7 +2,11 @@ import type { IdentityDTO } from '@clavis/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Env } from '../src/env';
 import { MAIL_STATS_SYNC_BATCH_LIMIT } from '../src/durable/account/identities';
-import { runMailRetentionPurge } from '../src/lib/mail-ops';
+import {
+  R2_DELETE_BATCH_SIZE,
+  deleteR2KeysBatch,
+  runMailRetentionPurge,
+} from '../src/lib/mail-ops';
 import {
   buildEmail,
   createIdentity,
@@ -382,5 +386,163 @@ describe('mail stats batch sync', () => {
     const after = await fetchIdentity(id1.id);
     expect(after.messageCount).toBe(4);
     expect(after.lastReceivedAt).toBe(ts);
+  });
+
+  it('returns exact count of succeeded chunks in deleteR2KeysBatch and logs structured error on failure', async () => {
+    const keys = Array.from(
+      { length: R2_DELETE_BATCH_SIZE * 2 },
+      (_, index) => `mail/key-${index}`,
+    );
+    let callNum = 0;
+    const deleteMock = vi.fn(async (chunk: string | string[]) => {
+      callNum += 1;
+      if (callNum === 2) {
+        throw new Error('r2 chunk failure');
+      }
+      return Array.isArray(chunk) ? undefined : undefined;
+    });
+    const mockBucket = { delete: deleteMock } as unknown as R2Bucket;
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const deleted = await deleteR2KeysBatch(mockBucket, keys);
+      expect(deleted).toBe(R2_DELETE_BATCH_SIZE);
+      expect(deleteMock).toHaveBeenCalledTimes(2);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      const logged = JSON.parse(String(errorSpy.mock.calls[0][0])) as {
+        event: string;
+        chunkSize: number;
+        error: string;
+      };
+      expect(logged).toEqual({
+        event: 'mail.r2_batch_delete_failed',
+        chunkSize: R2_DELETE_BATCH_SIZE,
+        error: 'r2 chunk failure',
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('consolidates R2 deletes into one batch call and isolates failing identities during runMailRetentionPurge', async () => {
+    const { cookie } = await seedOwner();
+    await setRetentionDays(1);
+
+    const id1 = await createIdentity(cookie, 'https://iso-one.example', 'Iso One');
+    const id2 = await createIdentity(cookie, 'https://iso-two.example', 'Iso Two');
+    const id3 = await createIdentity(cookie, 'https://iso-three.example', 'Iso Three');
+
+    await deliverEmail(buildEmail({ to: id1.alias, subject: 'Iso 1 expired' }));
+    await deliverEmail(buildEmail({ to: id2.alias, subject: 'Iso 2 failing' }));
+    await deliverEmail(buildEmail({ to: id3.alias, subject: 'Iso 3 expired' }));
+
+    const [before1, before2, before3] = await Promise.all([
+      fetchIdentity(id1.id),
+      fetchIdentity(id2.id),
+      fetchIdentity(id3.id),
+    ]);
+    const maxOldMs = Math.max(
+      Date.parse(before1.lastReceivedAt!),
+      Date.parse(before2.lastReceivedAt!),
+      Date.parse(before3.lastReceivedAt!),
+    );
+    await waitPast(maxOldMs + 30);
+    const nowMs = maxOldMs + 24 * 60 * 60 * 1000 + 60_000;
+
+    const { spiedEnv: baseSpiedEnv, accountCalls } = createSpiedEnv(env);
+    const failingDoIdStr = env.IDENTITY.idFromName(id2.id).toString();
+    const r2DeleteCalls: string[][] = [];
+    const realBucket = env.MAIL_BUCKET;
+
+    const wrappedIdentity = new Proxy(env.IDENTITY, {
+      get(target, prop) {
+        if (prop === 'get') {
+          return (id: DurableObjectId) => {
+            const realStub = target.get(id);
+            if (id.toString() !== failingDoIdStr) {
+              return realStub;
+            }
+            return new Proxy(realStub, {
+              get(stubTarget, stubProp) {
+                if (stubProp === 'purgeMailBeforeRpc') {
+                  return async () => {
+                    throw new Error('simulated identity DO failure');
+                  };
+                }
+                const value = Reflect.get(stubTarget, stubProp, stubTarget);
+                if (typeof value === 'function') {
+                  return (...args: unknown[]) => Reflect.apply(value, stubTarget, args);
+                }
+                return value;
+              },
+            });
+          };
+        }
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+
+    const wrappedBucket = {
+      delete: vi.fn(async (keys: string | string[]) => {
+        const keyList = Array.isArray(keys) ? keys : [keys];
+        r2DeleteCalls.push(keyList);
+        if (realBucket) {
+          await realBucket.delete(keyList);
+        }
+      }),
+    } as unknown as R2Bucket;
+
+    const faultEnv = new Proxy(baseSpiedEnv, {
+      get(target, prop) {
+        if (prop === 'IDENTITY') return wrappedIdentity;
+        if (prop === 'MAIL_BUCKET') return wrappedBucket;
+        return Reflect.get(target, prop, target);
+      },
+    });
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const result = await runMailRetentionPurge(faultEnv, {
+        actor: 'cron',
+        ip: null,
+        nowMs,
+      });
+
+      expect(result.messagesDeleted).toBe(2);
+      expect(result.identitiesScanned).toBe(3);
+      expect(r2DeleteCalls).toHaveLength(1);
+      expect(r2DeleteCalls[0].length).toBeGreaterThanOrEqual(2);
+      expect(result.r2ObjectsDeleted).toBe(r2DeleteCalls[0].length);
+
+      const batchCalls = accountCalls.filter(
+        (call) => call.method === 'POST' && call.path === '/identities/mail-stats/sync-batch',
+      );
+      expect(batchCalls).toHaveLength(1);
+      const batchBody = batchCalls[0].body as { entries: Array<{ id: string }> };
+      expect(batchBody.entries.map((entry) => entry.id).sort()).toEqual(
+        [id1.id, id3.id].sort(),
+      );
+
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      const logged = JSON.parse(String(errorSpy.mock.calls[0][0])) as {
+        event: string;
+        identityId: string;
+        error: string;
+      };
+      expect(logged.event).toBe('mail.retention_identity_purge_failed');
+      expect(logged.identityId).toBe(id2.id);
+
+      const [after1, after2, after3] = await Promise.all([
+        fetchIdentity(id1.id),
+        fetchIdentity(id2.id),
+        fetchIdentity(id3.id),
+      ]);
+      expect(after1.messageCount).toBe(0);
+      expect(after2.messageCount).toBe(1);
+      expect(after3.messageCount).toBe(0);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });
