@@ -12,6 +12,8 @@ import {
   SessionMachine,
   SyncMachine,
   WorkflowMachine,
+  bytesToBase64,
+  bytesToBase64Url,
   computeRolloutBucket,
   containsSensitiveData,
   detectApiKeyCandidates,
@@ -24,7 +26,10 @@ import {
   redactString,
   resumeWorkflow,
   runWorkflow,
+  scrubResponseHeaders,
+  scrubSecretFromText,
   tPlural,
+  utf8,
   type WorkflowState,
 } from '../src/index';
 
@@ -243,5 +248,119 @@ describe('feature flags (#5), Gemini preset (#6), and pluralization (#21)', () =
     expect(tPlural('zh-CN', 'entries', 4)).toBe('4 条审计记录');
     expect(tPlural('ja', 'approvals', 0)).toBe('承認待ちなし');
     expect(tPlural('ko', 'credentials', 2)).toBe('2개 자격 증명');
+  });
+});
+
+describe('secret scrubbing and redaction hardening (w5)', () => {
+  it('strips sensitive response headers while preserving safe headers and scrubbing Location', () => {
+    const dummySecret = 'dummy-secret-value-987654';
+    const headers = new Headers({
+      'WWW-Authenticate': 'Bearer realm="example"',
+      'Proxy-Authenticate': 'Basic realm="proxy"',
+      'X-Session-Id': 'sess-abc-123456',
+      'X-Signature': 'sig-abcdef-123456',
+      'X-Credential': 'cred-abcdef-123456',
+      'X-Amz-Credential': 'cred-example/20261207/us-east-1/s3/aws4_request',
+      'X-Csrf-Token': 'csrf-token-123456',
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+      ETag: '"v1-etag"',
+      'X-Request-Id': 'req-12345',
+      Location: `https://example.com/callback?state=${dummySecret}`,
+    });
+
+    const result = scrubResponseHeaders(headers, dummySecret);
+    expect(result.headers['www-authenticate']).toBeUndefined();
+    expect(result.headers['proxy-authenticate']).toBeUndefined();
+    expect(result.headers['x-session-id']).toBeUndefined();
+    expect(result.headers['x-signature']).toBeUndefined();
+    expect(result.headers['x-credential']).toBeUndefined();
+    expect(result.headers['x-amz-credential']).toBeUndefined();
+    expect(result.headers['x-csrf-token']).toBeUndefined();
+    expect(result.headers['content-type']).toBe('application/json');
+    expect(result.headers['cache-control']).toBe('no-store');
+    expect(result.headers.etag).toBe('"v1-etag"');
+    expect(result.headers['x-request-id']).toBe('req-12345');
+    expect(result.headers.location).toBe('https://example.com/callback?state=[REDACTED_BY_CLAVIS]');
+    expect(result.redactions).toBe(1);
+  });
+
+  it('scrubs Base64 and Base64URL encoded variants of both secret and extraSecrets', () => {
+    const primarySecret = 'primary/secret+val?==123';
+    const extraSecret = 'extra/secret+val?==456';
+    const primaryB64 = bytesToBase64(utf8(primarySecret));
+    const primaryB64Url = bytesToBase64Url(utf8(primarySecret));
+    const extraB64 = bytesToBase64(utf8(extraSecret));
+    const extraB64Url = bytesToBase64Url(utf8(extraSecret));
+
+    const payload = [
+      `p1=${primaryB64}`,
+      `p2=${primaryB64Url}`,
+      `e1=${extraB64}`,
+      `e2=${extraB64Url}`,
+    ].join(' ');
+
+    const { scrubbed, redactions } = scrubSecretFromText(payload, primarySecret, [extraSecret]);
+    expect(scrubbed).not.toContain(primaryB64);
+    expect(scrubbed).not.toContain(primaryB64Url);
+    expect(scrubbed).not.toContain(extraB64);
+    expect(scrubbed).not.toContain(extraB64Url);
+    expect(redactions).toBeGreaterThanOrEqual(4);
+  });
+
+  it('redacts embedded URL credentials and new token prefixes without breaking normal URLs or emails', () => {
+    const clvatTok = ['clvat', '0123456789abcdef1234'].join('_');
+    const clvsTok = ['clvs', '0123456789abcdef1234'].join('_');
+    const glpatTok = ['glpat', 'dummyTokenValue123456'].join('-');
+    const npmTok = ['npm', '0123456789abcdefghij1234'].join('_');
+    const pypiTok = ['pypi', '0123456789abcdefghij1234'].join('-');
+
+    const httpsUrl = redactString(['https://', 'alice', ':', 'dummyPass99', '@api.example.com/v1/items'].join(''));
+    expect(httpsUrl).toBe(`https://${REDACTED_MARKER}@api.example.com/v1/items`);
+
+    const pgUrl = redactString(['postgres://', 'dbuser', ':', 'dummySecret42', '@db.internal:5432/app'].join(''));
+    expect(pgUrl).toBe(`postgres://${REDACTED_MARKER}@db.internal:5432/app`);
+
+    const normalUrl = 'https://example.com:8443/users/@alice/profile?tab=overview';
+    expect(redactString(normalUrl)).toBe(normalUrl);
+
+    const plainEmail = 'contact@example.com';
+    expect(redactString(plainEmail, { redactEmails: false })).toBe(plainEmail);
+    expect(redactString(plainEmail, { redactEmails: true })).toBe(REDACTED_MARKER);
+
+    const tokensText = [clvatTok, clvsTok, glpatTok, npmTok, pypiTok].join(' ');
+    const redactedTokens = redactString(tokensText);
+    expect(redactedTokens).not.toContain(clvatTok);
+    expect(redactedTokens).not.toContain(clvsTok);
+    expect(redactedTokens).not.toContain(glpatTok);
+    expect(redactedTokens).not.toContain(npmTok);
+    expect(redactedTokens).not.toContain(pypiTok);
+    expect(redactedTokens).toBe(Array(5).fill(REDACTED_MARKER).join(' '));
+  });
+
+  it('redacts sensitive keys and string values inside Headers and URLSearchParams instances', () => {
+    const headers = new Headers({
+      Authorization: ['Bearer', 'dummy_auth_val_12345'].join(' '),
+      'X-Custom-Note': 'reach alice@example.com for help',
+      'Content-Type': 'application/json',
+    });
+    const params = new URLSearchParams();
+    params.append('api_key', 'dummy-key-value-999');
+    params.append('email_note', 'send to bob@example.com');
+    params.append('tag', 'alpha');
+    params.append('tag', 'beta');
+
+    const redacted = redactObject({ headers, params }) as unknown as {
+      headers: Record<string, string>;
+      params: Record<string, string | string[]>;
+    };
+
+    expect(redacted.headers.authorization).toBe(REDACTED_MARKER);
+    expect(redacted.headers['x-custom-note']).toBe(`reach ${REDACTED_MARKER} for help`);
+    expect(redacted.headers['content-type']).toBe('application/json');
+
+    expect(redacted.params.api_key).toBe(REDACTED_MARKER);
+    expect(redacted.params.email_note).toBe(`send to ${REDACTED_MARKER}`);
+    expect(redacted.params.tag).toEqual(['alpha', 'beta']);
   });
 });

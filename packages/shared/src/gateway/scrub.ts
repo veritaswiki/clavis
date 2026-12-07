@@ -1,4 +1,4 @@
-import { bytesToBase64, utf8 } from '../encoding';
+import { bytesToBase64, bytesToBase64Url, utf8 } from '../encoding.js';
 
 /** Produce a safe masked fingerprint (e.g. `sk-proj-...9f2a`) for UI display without exposing plaintext. */
 export function fingerprintSecret(secret: string): string {
@@ -13,14 +13,30 @@ export function fingerprintSecret(secret: string): string {
 const SENSITIVE_RESPONSE_HEADERS = /*#__PURE__*/ new Set([
   'authorization',
   'proxy-authorization',
+  'www-authenticate',
+  'proxy-authenticate',
   'x-api-key',
   'api-key',
   'x-auth-token',
+  'x-csrf-token',
   'set-cookie',
   'cookie',
   'x-amz-security-token',
   'x-amz-signature',
+  'x-amz-credential',
 ]);
+
+const SENSITIVE_HEADER_SUBSTRINGS = [
+  'token',
+  'secret',
+  'key',
+  'authorization',
+  'authenticate',
+  'credential',
+  'password',
+  'session',
+  'signature',
+] as const;
 
 export function scrubResponseHeaders(
   headers: Headers,
@@ -33,7 +49,7 @@ export function scrubResponseHeaders(
   headers.forEach((value, key) => {
     const lower = key.toLowerCase();
     if (SENSITIVE_RESPONSE_HEADERS.has(lower)) return;
-    if (lower.includes('token') || lower.includes('secret') || lower.includes('key')) return;
+    if (SENSITIVE_HEADER_SUBSTRINGS.some((part) => lower.includes(part))) return;
     if (hasAnySecret) {
       const scrubbed = scrubSecretFromText(value, secret ?? '', extraSecrets);
       safe[key] = scrubbed.scrubbed;
@@ -53,22 +69,28 @@ export function scrubSecretFromText(
 ): { scrubbed: string; redactions: number } {
   if (!text) return { scrubbed: text, redactions: 0 };
   const variants = new Set<string>();
+  const addVariant = (candidate: string) => {
+    if (candidate.length >= 6) {
+      variants.add(candidate);
+    }
+  };
   const addSecretVariants = (value: string) => {
     if (!value || value.length < 6) return;
-    variants.add(value);
-    variants.add(encodeURIComponent(value));
+    addVariant(value);
+    addVariant(encodeURIComponent(value));
     try {
-      variants.add(bytesToBase64(utf8(value)));
+      const encoded = utf8(value);
+      addVariant(bytesToBase64(encoded));
+      addVariant(bytesToBase64Url(encoded));
     } catch {
-      // ignore
+      return;
     }
   };
   addSecretVariants(secret);
   if (extraSecrets) {
     for (const extra of extraSecrets) {
-      if (extra && extra.length >= 6) {
-        variants.add(extra);
-        variants.add(encodeURIComponent(extra));
+      if (extra) {
+        addSecretVariants(extra);
       }
     }
   }
