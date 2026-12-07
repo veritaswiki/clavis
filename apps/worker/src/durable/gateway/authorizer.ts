@@ -6,6 +6,7 @@ import {
 import { internalError, internalJson } from '../../lib/do';
 import type { DoSql } from '../../lib/do-sql';
 import { futureIso, nowIso, randomToken } from '../../lib/ids';
+import type { TransactionStorage } from '../../lib/kek-wrap';
 import type { AuthorizeRpcResult, OwnerUnwrapRpcResult } from '../rpc-contracts';
 import { expireStaleApprovals } from './approvals';
 import {
@@ -43,7 +44,12 @@ export class CustodyAuthorizer {
     private readonly sql: DoSql,
     private readonly secrets: SecretBox,
     private readonly quotas: QuotasAuditStore,
+    private readonly storage?: TransactionStorage,
   ) {}
+
+  private runSyncTx<T>(fn: () => T): T {
+    return this.storage ? this.storage.transactionSync(fn) : fn();
+  }
 
   /**
    * Owner-initiated credential unwrap path (`credential.probe` or `mail.send`):
@@ -317,46 +323,68 @@ export class CustodyAuthorizer {
       });
     }
 
-    // 1e. Per-tool Daily Limits circuit breaker — ATOMIC check & slot reservation (H1)
-    const reservation = this.quotas.reserveQuotaSlot(today, quotaCredKey, toolName, costEst, now);
-    if (!reservation.allowed) {
-      return refuse(
-        `Daily limit reached for ${toolName} on ${serviceName} (${reservation.usedCalls}/${reservation.quota.dailyCallLimit} — Stopped for today)`,
-        429,
-        { stoppedForToday: true },
-      );
-    }
-
-    // Synchronous atomic consumption before any await (prevents TOCTOU race)
-    if (hasValidExplicitApproval && input.approvalId) {
-      this.sql.exec(
-        'UPDATE approval_requests SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL',
-        now,
-        input.approvalId,
-      );
-    }
-
-    if (principal.kind === 'capability') {
-      this.sql.exec(
-        `UPDATE capability_tokens
-         SET calls_today = CASE WHEN usage_date_utc = ? THEN calls_today + 1 ELSE 1 END,
-             usage_date_utc = ?,
-             last_used_at = ?
-         WHERE id = ?`,
-        today,
-        today,
-        now,
-        principal.id,
-      );
-    }
-    if (cred) {
-      this.sql.exec('UPDATE service_credentials SET last_used_at = ? WHERE id = ?', now, cred.id);
-    }
-
-    // Unwrap secret only for edge injection / authorized JIT lease
     let secretValue: string | null = null;
     if (cred && input.needSecret !== false) {
       secretValue = await this.secrets.decryptSecret(cred);
+    }
+
+    const commitOutcome = this.runSyncTx(() => {
+      if (hasValidExplicitApproval && input.approvalId) {
+        const stillValid = this.canConsumeExplicitApproval(
+          input.approvalId,
+          principal.id,
+          quotaCredKey,
+          toolName,
+          input.actionSummary,
+          scopeDigest,
+        );
+        if (!stillValid) {
+          return { ok: false as const, reason: 'approval_consumed' as const };
+        }
+      }
+
+      const reservation = this.quotas.reserveQuotaSlot(today, quotaCredKey, toolName, costEst, now);
+      if (!reservation.allowed) {
+        return { ok: false as const, reason: 'quota_exhausted' as const, reservation };
+      }
+
+      if (hasValidExplicitApproval && input.approvalId) {
+        this.sql.exec(
+          'UPDATE approval_requests SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL',
+          now,
+          input.approvalId,
+        );
+      }
+
+      if (principal.kind === 'capability') {
+        this.sql.exec(
+          `UPDATE capability_tokens
+           SET calls_today = CASE WHEN usage_date_utc = ? THEN calls_today + 1 ELSE 1 END,
+               usage_date_utc = ?,
+               last_used_at = ?
+           WHERE id = ?`,
+          today,
+          today,
+          now,
+          principal.id,
+        );
+      }
+      if (cred) {
+        this.sql.exec('UPDATE service_credentials SET last_used_at = ? WHERE id = ?', now, cred.id);
+      }
+
+      return { ok: true as const, reservation };
+    });
+
+    if (!commitOutcome.ok) {
+      if (commitOutcome.reason === 'approval_consumed') {
+        return refuse('Approval request is no longer valid or was already consumed', 409);
+      }
+      return refuse(
+        `Daily limit reached for ${toolName} on ${serviceName} (${commitOutcome.reservation.usedCalls}/${commitOutcome.reservation.quota.dailyCallLimit} — Stopped for today)`,
+        429,
+        { stoppedForToday: true },
+      );
     }
 
     return {
@@ -365,8 +393,8 @@ export class CustodyAuthorizer {
       secretValue,
       maxLeaseTtlSeconds: effective.maxLeaseTtlSeconds,
       quotaCredKey,
-      quota: reservation.quota,
-      stoppedForToday: reservation.hitLimitNow,
+      quota: commitOutcome.reservation.quota,
+      stoppedForToday: commitOutcome.reservation.hitLimitNow,
       targetUrl: validatedTargetUrl,
       targetHost: validatedTargetHost,
     };
