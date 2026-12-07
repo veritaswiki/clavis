@@ -1,8 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { normalizeBaseUrl, parseArgs, runCli } from '../src/index';
+import { callMcpTool, requestJitLease, waitForApproval } from '../src/client';
 
 describe('Clavis unified CLI (v0.1.2)', () => {
   let tempDir: string;
@@ -762,5 +763,378 @@ describe('Clavis unified CLI (v0.1.2)', () => {
     });
     expect(schemaCode).toBe(0);
     expect(schemaOut.join('')).toContain('STRIPE_SECRET_KEY=clavis("Stripe")');
+  });
+
+  it('removes saved config on logout, handles missing config, and warns if CLAVIS_TOKEN is set', async () => {
+    writeFileSync(configPath, '{not-valid-json', 'utf8');
+    const out1: string[] = [];
+    const err1: string[] = [];
+    const code1 = await runCli(['logout'], {
+      stdout: (s) => out1.push(s),
+      stderr: (s) => err1.push(s),
+      configPath,
+      env: {},
+    });
+    expect(code1).toBe(0);
+    expect(existsSync(configPath)).toBe(false);
+    expect(out1.join('')).toContain(configPath);
+    expect(err1.join('')).toBe('');
+
+    const out2: string[] = [];
+    const err2: string[] = [];
+    const code2 = await runCli(['logout'], {
+      stdout: (s) => out2.push(s),
+      stderr: (s) => err2.push(s),
+      configPath,
+      env: { CLAVIS_TOKEN: 'clv_ag_env_still_active' },
+    });
+    expect(code2).toBe(0);
+    expect(out2.join('')).toMatch(/No saved Clavis gateway credentials/i);
+    expect(err2.join('')).toContain('CLAVIS_TOKEN');
+  });
+
+  it('executes tool mail-manage and rejects missing --message or invalid actions with exit 2', async () => {
+    const env = { CLAVIS_URL: 'https://clavis.example.com', CLAVIS_TOKEN: 'clv_ag_mail_tok' };
+    const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const fakeFetch: typeof fetch = async (_input, init) => {
+      const payload = JSON.parse(String(init?.body)) as {
+        params: { name: string; arguments: Record<string, unknown> };
+      };
+      calls.push({ name: payload.params.name, args: payload.params.arguments });
+      return Response.json({
+        jsonrpc: '2.0',
+        id: 1,
+        result: {
+          content: [{ text: JSON.stringify({ ok: true, result: payload.params.arguments }) }],
+          isError: false,
+        },
+      });
+    };
+
+    const run = async (args: string[]) => {
+      const out: string[] = [];
+      const err: string[] = [];
+      const code = await runCli(args, {
+        stdout: (s) => out.push(s),
+        stderr: (s) => err.push(s),
+        configPath,
+        env,
+        fetchImpl: fakeFetch,
+      });
+      return { code, out: out.join(''), err: err.join('') };
+    };
+
+    const archiveRes = await run([
+      'tool',
+      'mail-manage',
+      'archive',
+      '--identity',
+      'id-1',
+      '--message',
+      'msg-42',
+    ]);
+    expect(archiveRes.code).toBe(0);
+    expect(calls[0]).toEqual({
+      name: 'clavis_mail_manage',
+      args: { action: 'archive', identityId: 'id-1', messageId: 'msg-42' },
+    });
+
+    const pauseRes = await run([
+      'tool',
+      'mail-manage',
+      '--action',
+      'pause_alias',
+      '--identity',
+      'id-1',
+    ]);
+    expect(pauseRes.code).toBe(0);
+    expect(calls[1]).toEqual({
+      name: 'clavis_mail_manage',
+      args: { action: 'pause_alias', identityId: 'id-1' },
+    });
+
+    for (const action of ['archive', 'delete']) {
+      const missingMsg = await run(['tool', 'mail-manage', action, '--identity', 'id-1']);
+      expect(missingMsg.code).toBe(2);
+      expect(missingMsg.err).toContain('--message');
+    }
+
+    const badAction = await run(['tool', 'mail-manage', 'nuke', '--identity', 'id-1']);
+    expect(badAction.code).toBe(2);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('handles status MCP isError and omitted services cleanly without crashing', async () => {
+    const token = 'clv_ag_status_secret_987654';
+    const env = { CLAVIS_URL: 'https://clavis.example.com', CLAVIS_TOKEN: token };
+
+    const err1: string[] = [];
+    const code1 = await runCli(['status'], {
+      stdout: () => {},
+      stderr: (s) => err1.push(s),
+      configPath,
+      env,
+      fetchImpl: async () =>
+        Response.json({
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            content: [{ text: JSON.stringify({ error: `Token ${token} revoked` }) }],
+            isError: true,
+          },
+        }),
+    });
+    expect(code1).toBe(1);
+    expect(err1.join('')).toContain('revoked');
+    expect(err1.join('')).not.toContain(token);
+
+    const err2: string[] = [];
+    const code2 = await runCli(['status'], {
+      stdout: () => {},
+      stderr: (s) => err2.push(s),
+      configPath,
+      env,
+      fetchImpl: async () =>
+        Response.json({
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            content: [{ text: JSON.stringify({ ok: true }) }],
+            isError: false,
+          },
+        }),
+    });
+    expect(code2).toBe(1);
+    expect(err2.join('')).toMatch(/Failed to retrieve Clavis Gateway status/i);
+  });
+
+  it('enforces strict fail-closed validation for --header, --cost, --limit, and run --ttl', async () => {
+    const env = { CLAVIS_URL: 'https://clavis.example.com', CLAVIS_TOKEN: 'clv_ag_flags_tok' };
+    let fetched = false;
+    const failIfFetched: typeof fetch = async () => {
+      fetched = true;
+      throw new Error('should not fetch');
+    };
+
+    const run = async (args: string[]) => {
+      const err: string[] = [];
+      const code = await runCli(args, {
+        stdout: () => {},
+        stderr: (s) => err.push(s),
+        configPath,
+        env,
+        fetchImpl: failIfFetched,
+      });
+      return { code, err: err.join('') };
+    };
+
+    expect((await run(['tool', 'http', 'GitHub', 'GET', 'https://api.github.com/user', '--header', 'BadHeader'])).code).toBe(2);
+    expect((await run(['tool', 'http', 'GitHub', 'GET', 'https://api.github.com/user', '--header', ':empty'])).code).toBe(2);
+    expect((await run(['tool', 'http', 'GitHub', 'GET', 'https://api.github.com/user', '--cost', 'NaN'])).code).toBe(2);
+    expect((await run(['tool', 'http', 'GitHub', 'GET', 'https://api.github.com/user', '--cost', '-1'])).code).toBe(2);
+    expect((await run(['tool', 'mail-read', '--limit', '0'])).code).toBe(2);
+    expect((await run(['tool', 'mail-read', '--limit', '25'])).code).toBe(2);
+    expect((await run(['run', '--service', 'Tailscale', '--ttl', '30', '--', 'echo', 'hi'])).code).toBe(2);
+    expect((await run(['run', '--service', 'Tailscale', '--ttl', '7200', '--', 'echo', 'hi'])).code).toBe(2);
+    expect((await run(['run', '--service', 'Tailscale', '--ttl', 'abc', '--', 'echo', 'hi'])).code).toBe(2);
+    expect(fetched).toBe(false);
+  });
+
+  it('supports repeatable --service on run with earliest deadline and rejects duplicate envVarName', async () => {
+    const env = {
+      CLAVIS_URL: 'https://clavis.example.com',
+      CLAVIS_TOKEN: 'clv_ag_multi_lease_tok',
+      PATH: '/usr/bin',
+    };
+    const now = Date.now();
+    const earlierIso = new Date(now + 120_000).toISOString();
+    const laterIso = new Date(now + 600_000).toISOString();
+    const requestedServices: string[] = [];
+    let capturedEnv: NodeJS.ProcessEnv = {};
+    let capturedDeadline: number | undefined;
+
+    const code = await runCli(
+      [
+        'run',
+        '--service',
+        'GitHub',
+        '--service',
+        'Stripe',
+        '--service',
+        'github',
+        '--ttl',
+        '300',
+        '--',
+        'node',
+        '-v',
+      ],
+      {
+        stdout: () => {},
+        stderr: () => {},
+        configPath,
+        env,
+        fetchImpl: async (_input, init) => {
+          const body = JSON.parse(String(init?.body)) as { service: string };
+          requestedServices.push(body.service);
+          if (body.service === 'GitHub') {
+            return Response.json({
+              outcome: 'worked',
+              lease: {
+                leaseId: 'l-gh',
+                service: 'GitHub',
+                envVarName: 'GITHUB_TOKEN',
+                secretValue: 'ghp_ephemeral_111',
+                expiresAt: laterIso,
+              },
+            });
+          }
+          return Response.json({
+            outcome: 'worked',
+            lease: {
+              leaseId: 'l-st',
+              service: 'Stripe',
+              envVarName: 'STRIPE_API_KEY',
+              secretValue: 'sk_ephemeral_222',
+              expiresAt: earlierIso,
+            },
+          });
+        },
+        spawnChild: async (_cmd, _args, childEnv, options) => {
+          capturedEnv = childEnv;
+          capturedDeadline = options?.deadlineMs;
+          return 0;
+        },
+      },
+    );
+    expect(code).toBe(0);
+    expect(requestedServices).toEqual(['GitHub', 'Stripe']);
+    expect(capturedEnv.GITHUB_TOKEN).toBe('ghp_ephemeral_111');
+    expect(capturedEnv.STRIPE_API_KEY).toBe('sk_ephemeral_222');
+    expect(capturedEnv.CLAVIS_TOKEN).toBeUndefined();
+    expect(capturedDeadline).toBe(Date.parse(earlierIso));
+
+    let spawnedOnCollision = false;
+    const errCol: string[] = [];
+    const colCode = await runCli(
+      ['run', '--service', 'ServiceA', '--service', 'ServiceB', '--', 'echo', 'hi'],
+      {
+        stdout: () => {},
+        stderr: (s) => errCol.push(s),
+        configPath,
+        env,
+        fetchImpl: async (_input, init) => {
+          const body = JSON.parse(String(init?.body)) as { service: string };
+          return Response.json({
+            outcome: 'worked',
+            lease: {
+              leaseId: `l-${body.service}`,
+              service: body.service,
+              envVarName: 'SHARED_API_KEY',
+              secretValue: `sec-${body.service}`,
+              expiresAt: laterIso,
+            },
+          });
+        },
+        spawnChild: async () => {
+          spawnedOnCollision = true;
+          return 0;
+        },
+      },
+    );
+    expect(colCode).toBe(1);
+    expect(spawnedOnCollision).toBe(false);
+    expect(errCol.join('')).toMatch(/duplicate environment variable/i);
+  });
+
+  it('aborts hung requests on timeout and retries transient errors in waitForApproval', async () => {
+    const config = { baseUrl: 'https://clavis.example.com', token: 'clv_ag_timeout_secret_123' };
+    const hangingFetch: typeof fetch = (_input, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const err = new Error('The operation was aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      });
+
+    await expect(
+      callMcpTool(config, 'clavis_list_services', {}, hangingFetch, 25),
+    ).rejects.toThrow(/Request timed out/i);
+
+    await expect(
+      requestJitLease(config, { service: 'GitHub', ttlSeconds: 60 }, hangingFetch, 25),
+    ).rejects.toThrow(/Request timed out/i);
+
+    const approval = {
+      id: 'app-retry-1',
+      agentId: 'ag-1',
+      agentName: 'cli',
+      credentialId: null,
+      service: 'Cloudflare',
+      toolName: 'http.get',
+      scopeSummary: 'GET api.cloudflare.com/zones',
+      challenge: 'ch-1',
+      status: 'pending' as const,
+      trustWindowMinutes: null,
+      verifiedWithBiometric: false,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      resolvedAt: null,
+    };
+
+    let transientAttempts = 0;
+    const flakyThenApprove: typeof fetch = async () => {
+      transientAttempts += 1;
+      if (transientAttempts <= 2) {
+        throw new Error('ECONNRESET transient blip');
+      }
+      return Response.json({
+        jsonrpc: '2.0',
+        id: 1,
+        result: {
+          content: [{ text: JSON.stringify({ approval: { ...approval, status: 'approved' } }) }],
+          isError: false,
+        },
+      });
+    };
+
+    const resolved = await waitForApproval(
+      config,
+      approval,
+      { stdout: () => {}, stderr: () => {}, sleep: async () => {} },
+      flakyThenApprove,
+    );
+    expect(resolved.status).toBe('approved');
+    expect(transientAttempts).toBe(3);
+
+    let alwaysFailAttempts = 0;
+    const alwaysFailFetch: typeof fetch = async () => {
+      alwaysFailAttempts += 1;
+      return Response.json({ error: { message: 'Upstream 503' } }, { status: 503 });
+    };
+    await expect(
+      waitForApproval(
+        config,
+        approval,
+        { stdout: () => {}, stderr: () => {}, sleep: async () => {} },
+        alwaysFailFetch,
+      ),
+    ).rejects.toThrow(/Upstream 503/i);
+    expect(alwaysFailAttempts).toBe(3);
+
+    let authFailAttempts = 0;
+    const unauthorizedFetch: typeof fetch = async () => {
+      authFailAttempts += 1;
+      return Response.json({ error: { message: 'Unauthorized' } }, { status: 401 });
+    };
+    await expect(
+      waitForApproval(
+        config,
+        approval,
+        { stdout: () => {}, stderr: () => {}, sleep: async () => {} },
+        unauthorizedFetch,
+      ),
+    ).rejects.toThrow(/Unauthorized/i);
+    expect(authFailAttempts).toBe(1);
   });
 });

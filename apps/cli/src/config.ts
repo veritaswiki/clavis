@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { normalizeServiceOrigin } from '@clavis/shared/host';
@@ -47,7 +47,6 @@ export function loadCliConfig(io: CliIO): ClavisCliConfig | null {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
     if (hasForbiddenProtoKey(parsed)) return null;
     const record = parsed as Record<string, unknown>;
-    // Fail closed if an unsupported security-critical override was injected in config.json
     for (const key of Object.keys(record)) {
       if (SECURITY_CRITICAL_ENVELOPE_KEYS.has(key)) return null;
     }
@@ -66,12 +65,10 @@ export function saveCliConfig(config: ClavisCliConfig, io: CliIO): string {
   const dir = dirname(path);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   try {
-    // M4: Always tighten permissions on existing parent config directory
     chmodSync(dir, 0o700);
   } catch {
-    // ignore on platforms without POSIX chmod
+    undefined;
   }
-  // Preserve unknown optional non-security fields written by newer CLI versions
   let existingRecord: Record<string, unknown> | null = null;
   if (existsSync(path)) {
     try {
@@ -90,7 +87,6 @@ export function saveCliConfig(config: ClavisCliConfig, io: CliIO): string {
       token: validatedToken,
     });
   } catch {
-    // If existing file had invalid/blocked extensions, fail closed by writing only validated core config
     merged = { baseUrl: normalizedBaseUrl, token: validatedToken };
   }
   const payload = JSON.stringify(merged, null, 2);
@@ -98,7 +94,16 @@ export function saveCliConfig(config: ClavisCliConfig, io: CliIO): string {
   try {
     chmodSync(path, 0o600);
   } catch {
-    // ignore on platforms without POSIX chmod
+    undefined;
   }
   return path;
+}
+
+export function removeCliConfig(io: CliIO): { removed: boolean; path: string } {
+  const path = io.configPath ?? defaultConfigPath(io.env ?? process.env);
+  if (!existsSync(path)) {
+    return { removed: false, path };
+  }
+  unlinkSync(path);
+  return { removed: true, path };
 }
