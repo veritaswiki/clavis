@@ -11,19 +11,13 @@ import type { Env } from '../env';
 import { getAccountStub, getGatewayStub } from './account';
 import { DOError, doRpc } from './do';
 import { extractEmailDomain, sanitizeHeaderValue } from './domain';
-import { fetchWithTimeout } from './fetch';
+import { fetchWithTimeout, readBoundedResponseText } from './fetch';
 import { applyAuthInjection } from './request-signing';
 import { isNonProdEnv } from './secret-env';
 
-/**
- * Zero-plaintext outbound email sending and RFC 5322 `.eml` export for
- * AI-generated or owner-authored Clavis mail drafts.
- *
- * Tier-1 default: Cloudflare native `env.SEND_EMAIL` binding (zero external API keys).
- * Tier-2 BYO fallback / explicit override: Resend, Postmark, or SendGrid stored in GatewayDO.
- */
-
 export const CLOUDFLARE_NATIVE_PROVIDER = 'Cloudflare Email Sending' as const;
+
+const MAX_BYO_ERROR_BYTES = 16 * 1024;
 
 export type CloudflareSendErrorCode =
   | 'E_RECIPIENT_PLAN_RESTRICTED'
@@ -183,7 +177,11 @@ export function buildDraftEml(fromAlias: string, draft: MailDraftDTO): string {
     'Content-Type: text/plain; charset=utf-8',
     `X-Clavis-Draft-Id: ${draft.id}`,
   ];
-  return `${headers.join('\r\n')}\r\n\r\n${draft.body}\r\n`;
+  const normalizedBody = draft.body
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/\n/g, '\r\n');
+  return `${headers.join('\r\n')}\r\n\r\n${normalizedBody}\r\n`;
 }
 
 async function sendViaByoProvider(
@@ -260,9 +258,13 @@ async function sendViaByoProvider(
     });
     httpStatus = res.status;
     if (res.status >= 200 && res.status < 300) {
+      await res.body?.cancel().catch(() => undefined);
       sendOk = true;
+    } else if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => undefined);
+      sendError = `${provider.name} redirect rejected (HTTP ${res.status})`;
     } else {
-      const rawErr = (await res.text().catch(() => '')).slice(0, 300);
+      const rawErr = (await readBoundedResponseText(res, MAX_BYO_ERROR_BYTES)).slice(0, 300);
       const safeErr = scrubSecretFromText(rawErr, unwrapped.secretValue).scrubbed;
       sendError = `${provider.name} returned HTTP ${res.status}${safeErr ? `: ${safeErr}` : ''}`;
     }
@@ -367,7 +369,6 @@ export async function sendMailDraft(
 
   const creds = await doRpc('gateway.listCredentials', () => gateway.listCredentialsRpc());
 
-  // Explicit BYO provider selection bypasses native SEND_EMAIL as requested by the user.
   if (input.credentialId) {
     const chosenCred = creds.items.find((c) => c.id === input.credentialId);
     if (!chosenCred) {
@@ -384,7 +385,6 @@ export async function sendMailDraft(
 
   const fallbackCred = creds.items.find((c) => detectOutboundMailProvider(c) !== null) ?? null;
 
-  // Tier-1 zero-config default: Cloudflare native SEND_EMAIL binding.
   if (env.SEND_EMAIL) {
     const startedAt = Date.now();
     const payload = buildNativeEmailPayload({
@@ -477,7 +477,6 @@ export async function sendMailDraft(
     }
   }
 
-  // Native SEND_EMAIL binding unavailable: fall back to configured BYO provider if present.
   if (fallbackCred) {
     return sendViaByoProvider(env, gateway, draft, identity, fallbackCred, {
       from: CLOUDFLARE_NATIVE_PROVIDER,

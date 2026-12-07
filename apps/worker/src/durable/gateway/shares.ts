@@ -5,11 +5,55 @@ import { clampInt, futureIso, nowIso } from '../../lib/ids';
 import type { ClaimShareRpcResult, CreateShareRpcResult } from '../rpc-contracts';
 import { toShareDto, type ShareRow } from './types';
 
-/**
- * Isolated store for end-to-end encrypted burn-after-reading human secret shares.
- * Ciphertext envelopes are opaque to the server; opening a burned share clears
- * its stored envelope in SQLite immediately.
- */
+const MAX_SHARE_LABEL_LENGTH = 120;
+const MAX_SHARE_ENVELOPE_LENGTH = 65_536;
+const MAX_SHARE_JWK_JSON_LENGTH = 8192;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function normalizeSenderPublicKeyJwkJson(
+  rawJson: unknown,
+  rawObj: unknown,
+): { ok: true; value: string | null } | { ok: false } {
+  if (rawJson !== undefined && rawJson !== null) {
+    if (typeof rawJson !== 'string' || rawJson.length > MAX_SHARE_JWK_JSON_LENGTH) {
+      return { ok: false };
+    }
+    try {
+      const parsed: unknown = JSON.parse(rawJson);
+      if (!isPlainObject(parsed)) return { ok: false };
+      return { ok: true, value: rawJson };
+    } catch {
+      return { ok: false };
+    }
+  }
+  if (rawObj !== undefined && rawObj !== null) {
+    if (!isPlainObject(rawObj)) return { ok: false };
+    try {
+      const serialized = JSON.stringify(rawObj);
+      if (!serialized || serialized.length > MAX_SHARE_JWK_JSON_LENGTH) {
+        return { ok: false };
+      }
+      return { ok: true, value: serialized };
+    } catch {
+      return { ok: false };
+    }
+  }
+  return { ok: true, value: null };
+}
+
+function parseStoredJwk(raw: string | null | undefined): JsonWebKey | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isPlainObject(parsed) ? (parsed as unknown as JsonWebKey) : null;
+  } catch {
+    return null;
+  }
+}
+
 export class SecretShareStore {
   constructor(private readonly sql: DoSql) {}
 
@@ -40,7 +84,20 @@ export class SecretShareStore {
       cryptoVersion === 'clv1:share-aes256gcm' ||
       cryptoVersion === 'clv1:ecdh-p256-aes256gcm' ||
       cryptoVersion === 'clv2:pq-hybrid-mlkem768';
-    if (!label || !envelope || !validVersion) {
+    if (
+      !label ||
+      label.length > MAX_SHARE_LABEL_LENGTH ||
+      !envelope ||
+      envelope.length > MAX_SHARE_ENVELOPE_LENGTH ||
+      !validVersion
+    ) {
+      return { ok: false, status: 400, code: 'invalid_share', error: 'Invalid secret share payload' };
+    }
+    const normalizedJwk = normalizeSenderPublicKeyJwkJson(
+      input?.senderPublicKeyJwkJson,
+      input?.senderPublicKeyJwk,
+    );
+    if (!normalizedJwk.ok) {
       return { ok: false, status: 400, code: 'invalid_share', error: 'Invalid secret share payload' };
     }
     const id = crypto.randomUUID();
@@ -49,12 +106,7 @@ export class SecretShareStore {
     const maxViews = burn ? 1 : clampInt(input?.maxViews as number | undefined, 1, 50, 3);
     const ttlHours = clampInt(input?.expiresInHours as number | undefined, 1, 168, 24);
     const expiresAt = futureIso(ttlHours * 3600);
-    const jwkJson =
-      typeof input?.senderPublicKeyJwkJson === 'string'
-        ? input.senderPublicKeyJwkJson
-        : input?.senderPublicKeyJwk
-          ? JSON.stringify(input.senderPublicKeyJwk)
-          : null;
+    const jwkJson = normalizedJwk.value;
 
     this.sql.exec(
       `INSERT INTO secret_shares (
@@ -90,7 +142,11 @@ export class SecretShareStore {
   revokeShareResult(rawId: unknown): { ok: boolean } {
     const id = typeof rawId === 'string' ? rawId.trim() : '';
     if (!id) return { ok: false };
-    this.sql.exec('UPDATE secret_shares SET revoked_at = ? WHERE id = ?', nowIso(), id);
+    this.sql.exec(
+      "UPDATE secret_shares SET revoked_at = COALESCE(revoked_at, ?), envelope = '' WHERE id = ?",
+      nowIso(),
+      id,
+    );
     return { ok: true };
   }
 
@@ -108,9 +164,12 @@ export class SecretShareStore {
       return { ok: false, status: 410, code: 'share_revoked', error: 'This share has been revoked' };
     }
     if (row.expires_at <= now) {
+      if (row.envelope) {
+        this.sql.exec("UPDATE secret_shares SET envelope = '' WHERE id = ?", id);
+      }
       return { ok: false, status: 410, code: 'share_expired', error: 'This share has expired' };
     }
-    if (row.views_used >= row.max_views) {
+    if (row.views_used >= row.max_views || !row.envelope) {
       return {
         ok: false,
         status: 410,
@@ -122,11 +181,12 @@ export class SecretShareStore {
     const nextViews = row.views_used + 1;
     const burnEnvelope = row.burn_after_reading === 1 || nextViews >= row.max_views;
     this.sql.exec(
-      'UPDATE secret_shares SET views_used = ?, envelope = CASE WHEN ? = 1 THEN ? ELSE envelope END WHERE id = ?',
+      'UPDATE secret_shares SET views_used = ?, envelope = CASE WHEN ? = 1 THEN ? ELSE envelope END WHERE id = ? AND views_used = ? AND revoked_at IS NULL',
       nextViews,
       burnEnvelope ? 1 : 0,
       '',
       id,
+      row.views_used,
     );
 
     return {
@@ -156,9 +216,7 @@ export class SecretShareStore {
       label: res.label!,
       cryptoVersion: res.cryptoVersion!,
       envelope: res.envelope!,
-      senderPublicKeyJwk: res.senderPublicKeyJwkJson
-        ? (JSON.parse(res.senderPublicKeyJwkJson) as JsonWebKey)
-        : null,
+      senderPublicKeyJwk: parseStoredJwk(res.senderPublicKeyJwkJson),
       burnAfterReading: Boolean(res.burnAfterReading),
       remainingViews: res.remainingViews ?? 0,
       expiresAt: res.expiresAt!,
