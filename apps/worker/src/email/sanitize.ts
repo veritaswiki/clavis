@@ -8,9 +8,12 @@
  * blocks remote images unless the user explicitly asks for them.
  */
 
+import { isIpAddress, isPrivateOrReservedHost } from '@clavis/shared';
+
 const REMOVE_TAGS = [
   'script',
   'style',
+  'noscript',
   'iframe',
   'frame',
   'frameset',
@@ -42,6 +45,10 @@ const DROP_ATTRIBUTES = new Set([
   'srcdoc',
   'action',
   'formaction',
+  'form',
+  'popover',
+  'popovertarget',
+  'autofocus',
   'ping',
   'nonce',
   'integrity',
@@ -49,6 +56,10 @@ const DROP_ATTRIBUTES = new Set([
   'target',
   'http-equiv',
 ]);
+
+const ASCII_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const UNSAFE_STYLE_RE =
+  /url\s*\(|expression\s*\(|@import|behavior\s*:|-moz-binding|image-set|src\s*\(|position\s*:\s*(?:fixed|sticky)/i;
 
 export interface SanitizeOptions {
   allowRemoteImages?: boolean;
@@ -70,8 +81,17 @@ export async function sanitizeEmailHtml(html: string, options: SanitizeOptions =
     element(element) {
       const tag = element.tagName.toLowerCase();
       const names = [...element.attributes].map(([name]) => name);
+
+      for (const name of names) {
+        if (name.toLowerCase().startsWith('data-clavis-')) {
+          element.removeAttribute(name);
+        }
+      }
+
       for (const name of names) {
         const lower = name.toLowerCase();
+        if (lower.startsWith('data-clavis-')) continue;
+
         const value = element.getAttribute(name) ?? '';
 
         if (lower.startsWith('on') || DROP_ATTRIBUTES.has(lower)) {
@@ -80,20 +100,22 @@ export async function sanitizeEmailHtml(html: string, options: SanitizeOptions =
         }
 
         if (URL_ATTRIBUTES.has(lower)) {
-          if (isSafeHttpUrl(value)) element.setAttribute('data-clavis-href', value);
+          const trimmed = value.trim();
+          if (isSafeHttpUrl(trimmed)) element.setAttribute('data-clavis-href', trimmed);
           element.removeAttribute(name);
           continue;
         }
 
         if (RESOURCE_ATTRIBUTES.has(lower)) {
-          const remote = /^https:\/\//i.test(value.trim());
-          if (tag === 'img' && lower === 'src' && allowRemoteImages && remote) {
-            element.setAttribute('src', value.trim());
+          const trimmed = value.trim();
+          const remote = tag === 'img' && lower === 'src' && isSafeRemoteImageUrl(trimmed);
+          if (remote && allowRemoteImages) {
+            element.setAttribute('src', trimmed);
             element.setAttribute('referrerpolicy', 'no-referrer');
             element.setAttribute('loading', 'lazy');
           } else {
-            if (tag === 'img' && lower === 'src' && remote) {
-              element.setAttribute('data-clavis-blocked-src', value.trim());
+            if (remote) {
+              element.setAttribute('data-clavis-blocked-src', trimmed);
             }
             element.removeAttribute(name);
           }
@@ -124,7 +146,10 @@ export async function sanitizeEmailHtml(html: string, options: SanitizeOptions =
 function sanitizeStyle(style: string): string {
   if (
     style.includes('\\') ||
-    /url\s*\(|expression\s*\(|@import|behavior\s*:|-moz-binding|image-set|src\s*\(/i.test(style)
+    style.includes('/*') ||
+    style.includes('*/') ||
+    ASCII_CONTROL_CHAR_RE.test(style) ||
+    UNSAFE_STYLE_RE.test(style)
   ) {
     return '';
   }
@@ -133,10 +158,34 @@ function sanitizeStyle(style: string): string {
 
 function isSafeHttpUrl(value: string): boolean {
   const trimmed = value.trim();
-  if (!/^https?:\/\//i.test(trimmed)) return false;
+  if (!trimmed || ASCII_CONTROL_CHAR_RE.test(trimmed) || !/^https?:\/\//i.test(trimmed)) {
+    return false;
+  }
   try {
     const url = new URL(trimmed);
-    return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username;
+    return (
+      (url.protocol === 'https:' || url.protocol === 'http:') &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isSafeRemoteImageUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || ASCII_CONTROL_CHAR_RE.test(trimmed) || !/^https:\/\//i.test(trimmed)) {
+    return false;
+  }
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== 'https:') return false;
+    if (url.username || url.password) return false;
+    const hostname = url.hostname.toLowerCase().replace(/\.$/, '');
+    if (!hostname) return false;
+    if (isIpAddress(hostname) || isPrivateOrReservedHost(hostname)) return false;
+    return true;
   } catch {
     return false;
   }
