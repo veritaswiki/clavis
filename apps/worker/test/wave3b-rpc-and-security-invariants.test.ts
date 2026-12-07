@@ -1,6 +1,9 @@
 import { runInDurableObject } from 'cloudflare:test';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  bytesToBase64,
+  bytesToBase64Url,
+  randomBytes,
   timingSafeEqual,
   timingSafeEqualAsync,
   timingSafeEqualBytes,
@@ -13,10 +16,16 @@ import {
 } from '@clavis/shared';
 import { SecretBox } from '../src/durable/gateway/secret-box';
 import type { InboundMailRecord } from '../src/email/types';
-import { getAccountStub, getGatewayStub, getIdentityStub } from '../src/lib/account';
+import { getAccountStub, getGatewayStub, getIdentityStub, getVaultStub } from '../src/lib/account';
+import { doRpcJson } from '../src/lib/do';
 import { DoSql } from '../src/lib/do-sql';
 import { WRAPPED_V2_PREFIX } from '../src/lib/kek-wrap';
 import { deleteR2KeysBatch } from '../src/lib/mail-ops';
+import { hashPassword, verifyPassword } from '../src/lib/owner-auth';
+import {
+  signPasskeyDeleteProofWithSecret,
+  verifyPasskeyDeleteProofWithSecret,
+} from '../src/lib/owner-auth-proof';
 import {
   resolveGatewayKekPreviousSecret,
   resolveGatewayKekSecret,
@@ -500,6 +509,262 @@ describe('Wave 3B security invariants & DO RPC coverage', () => {
         await stub.fetch(`https://do/mail/${encodeURIComponent(m3.id)}/read`, { method: 'POST' }),
       );
       expect(readRpc.message).toEqual(readFetch);
+    });
+  });
+
+  describe('Timing-safe Web Crypto auth & secret-verification regressions', () => {
+    it('verifyPassword and verifyPasskeyDeleteProofWithSecret accept valid inputs and reject empty, wrong-length, or tampered values', async () => {
+      const secret = `owner-pass-${crypto.randomUUID()}`;
+      const stored = await hashPassword(secret);
+      await expect(verifyPassword(secret, stored)).resolves.toBe(true);
+      await expect(verifyPassword('', stored)).resolves.toBe(false);
+      await expect(verifyPassword(`${secret}-extra`, stored)).resolves.toBe(false);
+      await expect(verifyPassword(secret.slice(0, -1), stored)).resolves.toBe(false);
+
+      const storedParts = stored.split('$');
+      const tamperedDigest = new Uint8Array(32).fill(0x42);
+      const tamperedStored = `${storedParts[0]}$${storedParts[1]}$${storedParts[2]}$${bytesToBase64(tamperedDigest)}`;
+      await expect(verifyPassword(secret, tamperedStored)).resolves.toBe(false);
+
+      const proofSecret = `${crypto.randomUUID()}-${crypto.randomUUID()}`;
+      const credentialId = `cred-${crypto.randomUUID()}`;
+      const proof = await signPasskeyDeleteProofWithSecret(proofSecret, credentialId);
+      await expect(verifyPasskeyDeleteProofWithSecret(proofSecret, credentialId, proof)).resolves.toBe(true);
+      await expect(
+        verifyPasskeyDeleteProofWithSecret(proofSecret, credentialId, { ...proof, sig: '' }),
+      ).resolves.toBe(false);
+      await expect(
+        verifyPasskeyDeleteProofWithSecret(proofSecret, credentialId, { ...proof, sig: `${proof.sig}A` }),
+      ).resolves.toBe(false);
+      const flippedChar = proof.sig[0] === 'A' ? 'B' : 'A';
+      await expect(
+        verifyPasskeyDeleteProofWithSecret(proofSecret, credentialId, {
+          ...proof,
+          sig: `${flippedChar}${proof.sig.slice(1)}`,
+        }),
+      ).resolves.toBe(false);
+      await expect(
+        verifyPasskeyDeleteProofWithSecret(`${proofSecret}-wrong`, credentialId, proof),
+      ).resolves.toBe(false);
+    });
+
+    it('OIDC redeemOidcToken rejects wrong client_secret, wrong code_verifier, mismatched redirect_uri, and revokes access tokens on replay', async () => {
+      await seedOwner();
+      const account = getAccountStub(env);
+      const redirectUri = 'https://rp.example/callback';
+      const created = await doRpcJson<{ clientId: string; clientSecret: string | null }>(
+        'account.createOidcClient',
+        () =>
+          account.createOidcClientRpc(
+            JSON.stringify({
+              name: 'Timing Safe OIDC Client',
+              redirectUris: [redirectUri],
+              confidential: true,
+              allowedScopes: ['openid', 'email'],
+            }),
+          ),
+      );
+      expect(created.clientSecret).toBeTruthy();
+
+      const codeVerifier = `pkce-${crypto.randomUUID()}-${crypto.randomUUID()}`;
+      const challengeDigest = await crypto.subtle.digest('SHA-256', utf8(codeVerifier));
+      const codeChallenge = bytesToBase64Url(new Uint8Array(challengeDigest));
+      const approved = await doRpcJson<{ code: string; redirectUri: string; state: string | null }>(
+        'account.approveOidcAuthorize',
+        () =>
+          account.approveOidcAuthorizeRpc(
+            JSON.stringify({
+              clientId: created.clientId,
+              redirectUri,
+              responseType: 'code',
+              scope: 'openid email',
+              codeChallenge,
+              codeChallengeMethod: 'S256',
+            }),
+          ),
+      );
+
+      const wrongSecretRes = await api('/oauth/token', {
+        method: 'POST',
+        body: {
+          grant_type: 'authorization_code',
+          code: approved.code,
+          redirect_uri: redirectUri,
+          client_id: created.clientId,
+          client_secret: `${created.clientSecret}-tampered`,
+          code_verifier: codeVerifier,
+        },
+      });
+      expect(wrongSecretRes.status).toBe(401);
+
+      const wrongVerifierRes = await api('/oauth/token', {
+        method: 'POST',
+        body: {
+          grant_type: 'authorization_code',
+          code: approved.code,
+          redirect_uri: redirectUri,
+          client_id: created.clientId,
+          client_secret: created.clientSecret,
+          code_verifier: `wrong-${crypto.randomUUID()}-${crypto.randomUUID()}`,
+        },
+      });
+      expect(wrongVerifierRes.status).toBe(400);
+
+      const wrongRedirectRes = await api('/oauth/token', {
+        method: 'POST',
+        body: {
+          grant_type: 'authorization_code',
+          code: approved.code,
+          redirect_uri: 'https://rp.example/other',
+          client_id: created.clientId,
+          client_secret: created.clientSecret,
+          code_verifier: codeVerifier,
+        },
+      });
+      expect(wrongRedirectRes.status).toBe(400);
+
+      const okRes = await api('/oauth/token', {
+        method: 'POST',
+        body: {
+          grant_type: 'authorization_code',
+          code: approved.code,
+          redirect_uri: redirectUri,
+          client_id: created.clientId,
+          client_secret: created.clientSecret,
+          code_verifier: codeVerifier,
+        },
+      });
+      expect(okRes.status).toBe(200);
+      const tokenBody = await readJson<{ access_token: string; id_token: string }>(okRes);
+      expect(tokenBody.access_token).toBeTruthy();
+
+      const userInfoBefore = await api('/oauth/userinfo', {
+        method: 'GET',
+        bearer: tokenBody.access_token,
+      });
+      expect(userInfoBefore.status).toBe(200);
+
+      const replayRes = await api('/oauth/token', {
+        method: 'POST',
+        body: {
+          grant_type: 'authorization_code',
+          code: approved.code,
+          redirect_uri: redirectUri,
+          client_id: created.clientId,
+          client_secret: created.clientSecret,
+          code_verifier: codeVerifier,
+        },
+      });
+      expect(replayRes.status).toBe(400);
+
+      const userInfoAfter = await api('/oauth/userinfo', {
+        method: 'GET',
+        bearer: tokenBody.access_token,
+      });
+      expect(userInfoAfter.status).toBe(401);
+    });
+
+    it('Bitwarden issueToken, verifyJwt, and rotateCredentials reject wrong hashes/tampered JWTs and succeed on valid credentials', async () => {
+      const vault = getVaultStub(env);
+      const makeCipherKey = () =>
+        `2.${bytesToBase64(randomBytes(16))}|${bytesToBase64(randomBytes(32))}|${bytesToBase64(randomBytes(32))}`;
+      const email = `bw-${crypto.randomUUID().slice(0, 8)}@example.com`;
+      const hash1 = bytesToBase64(randomBytes(32));
+      const hash2 = bytesToBase64(randomBytes(32));
+
+      const configured = await vault.configureBitwardenRpc(
+        JSON.stringify({
+          email,
+          masterPasswordHash: hash1,
+          key: makeCipherKey(),
+        }),
+      );
+      expect(configured.ok).toBe(true);
+
+      const wrongPass = await vault.bwIssueTokenRpc(
+        JSON.stringify({
+          grantType: 'password',
+          username: email,
+          password: `${hash1}X`,
+          ip: '198.51.100.11',
+        }),
+      );
+      expect(wrongPass.status).toBe(400);
+
+      const wrongEmail = await vault.bwIssueTokenRpc(
+        JSON.stringify({
+          grantType: 'password',
+          username: 'other@example.com',
+          password: hash1,
+          ip: '198.51.100.12',
+        }),
+      );
+      expect(wrongEmail.status).toBe(400);
+
+      const issued = await vault.bwIssueTokenRpc(
+        JSON.stringify({
+          grantType: 'password',
+          username: email,
+          password: hash1,
+          ip: '198.51.100.13',
+        }),
+      );
+      expect(issued.status).toBe(200);
+      const issuedBody = JSON.parse(issued.dataJson ?? '{}') as { access_token: string };
+      expect(issuedBody.access_token).toBeTruthy();
+
+      const verified = await vault.verifyTokenRpc(issuedBody.access_token);
+      expect(verified.valid).toBe(true);
+
+      const jwtParts = issuedBody.access_token.split('.');
+      const flippedSigChar = jwtParts[2]![0] === 'A' ? 'B' : 'A';
+      const tamperedJwt = `${jwtParts[0]}.${jwtParts[1]}.${flippedSigChar}${jwtParts[2]!.slice(1)}`;
+      const truncatedJwt = `${jwtParts[0]}.${jwtParts[1]}.${jwtParts[2]!.slice(0, -2)}`;
+      expect((await vault.verifyTokenRpc(tamperedJwt)).valid).toBe(false);
+      expect((await vault.verifyTokenRpc(truncatedJwt)).valid).toBe(false);
+
+      const badRotate = await vault.rotateBitwardenRpc(
+        JSON.stringify({
+          currentMasterPasswordHash: `${hash1}-bad`,
+          newMasterPasswordHash: hash2,
+          key: makeCipherKey(),
+        }),
+      );
+      expect(badRotate.ok).toBe(false);
+      expect(badRotate.status).toBe(401);
+
+      const okRotate = await vault.rotateBitwardenRpc(
+        JSON.stringify({
+          currentMasterPasswordHash: hash1,
+          newMasterPasswordHash: hash2,
+          key: makeCipherKey(),
+        }),
+      );
+      expect(okRotate.ok).toBe(true);
+
+      expect((await vault.verifyTokenRpc(issuedBody.access_token)).valid).toBe(false);
+
+      const oldHashLogin = await vault.bwIssueTokenRpc(
+        JSON.stringify({
+          grantType: 'password',
+          username: email,
+          password: hash1,
+          ip: '198.51.100.14',
+        }),
+      );
+      expect(oldHashLogin.status).toBe(400);
+
+      const newHashLogin = await vault.bwIssueTokenRpc(
+        JSON.stringify({
+          grantType: 'password',
+          username: email,
+          password: hash2,
+          ip: '198.51.100.15',
+        }),
+      );
+      expect(newHashLogin.status).toBe(200);
+      const newBody = JSON.parse(newHashLogin.dataJson ?? '{}') as { access_token: string };
+      expect((await vault.verifyTokenRpc(newBody.access_token)).valid).toBe(true);
     });
   });
 });

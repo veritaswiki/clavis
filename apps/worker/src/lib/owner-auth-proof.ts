@@ -1,4 +1,4 @@
-import { timingSafeEqual, utf8 } from '@clavis/shared';
+import { timingSafeEqualAsync, utf8 } from '@clavis/shared';
 import type { Env } from '../env';
 import { getAccountStub } from './account';
 import { hmacSha256Base64Url, sha256HexBytes } from './crypto';
@@ -102,7 +102,7 @@ export async function verifyPasskeyDeleteProofWithSecret(
     secret,
     canonicalPasskeyDeleteProofMessage(expectedCredentialId, proof.expiresAt, proof.jti),
   );
-  return timingSafeEqual(proof.sig, expectedSig);
+  return await timingSafeEqualAsync(proof.sig, expectedSig);
 }
 
 export async function deriveSharedProofSecret(

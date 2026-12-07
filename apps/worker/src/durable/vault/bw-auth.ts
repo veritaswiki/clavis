@@ -5,7 +5,7 @@ import {
   bytesToBase64Url,
   isValidCipherString,
   randomBytes,
-  timingSafeEqual,
+  timingSafeEqualAsync,
   type BitwardenKeyMaterialDTO,
   type BitwardenStatusDTO,
   type BwKdfType,
@@ -272,7 +272,7 @@ export class BwAuthService {
       );
     }
     const candidateCurrent = await hmacSha256Hex(acc.master_hash_salt, body.currentMasterPasswordHash);
-    if (!timingSafeEqual(candidateCurrent, acc.master_hash_verifier)) {
+    if (!(await timingSafeEqualAsync(candidateCurrent, acc.master_hash_verifier))) {
       return internalError(401, 'invalid_credentials', 'Current sync passphrase is incorrect');
     }
 
