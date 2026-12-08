@@ -56,6 +56,7 @@ export class ApiError extends Error {
 }
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+export const MAX_REQUEST_TIMEOUT_MS = 120_000;
 
 export interface RequestOptions extends Omit<RequestInit, 'body'> {
   json?: unknown;
@@ -64,9 +65,37 @@ export interface RequestOptions extends Omit<RequestInit, 'body'> {
 
 function resolveTimeoutMs(timeoutMs: number | undefined, fallback: number): number {
   if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) {
-    return timeoutMs;
+    return Math.min(MAX_REQUEST_TIMEOUT_MS, Math.max(1, Math.trunc(timeoutMs)));
   }
   return fallback;
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+function createTimeoutError(): ApiError {
+  return new ApiError(
+    408,
+    'request_timeout',
+    'Request timed out. Check your connection and try again.',
+  );
 }
 
 export async function requestJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -97,60 +126,86 @@ export async function requestJson<T>(path: string, options: RequestOptions = {})
     controller.abort();
   }, effectiveTimeoutMs);
 
-  let response: Response;
   try {
-    response = await fetch(url, {
-      ...init,
-      headers,
-      body,
-      signal: controller.signal,
-      credentials: 'same-origin',
-      cache: 'no-store',
-    });
-  } catch (error) {
-    if (callerSignal?.aborted) {
-      throw error;
-    }
-    if (timedOut) {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        ...init,
+        headers,
+        body,
+        signal: controller.signal,
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+    } catch (error) {
+      if (callerSignal?.aborted) {
+        throw error;
+      }
+      if (timedOut) {
+        throw createTimeoutError();
+      }
       throw new ApiError(
-        408,
-        'request_timeout',
-        'Request timed out. Check your connection and try again.',
+        0,
+        'network_error',
+        error instanceof Error && error.message ? error.message : 'Network error',
       );
     }
-    throw new ApiError(
-      0,
-      'network_error',
-      error instanceof Error && error.message ? error.message : 'Network error',
-    );
+
+    if (!response.ok) {
+      let parsed: ApiErrorBody | null = null;
+      try {
+        parsed = (await raceWithAbort(response.json(), controller.signal)) as ApiErrorBody | null;
+      } catch (error) {
+        if (callerSignal?.aborted) {
+          throw error;
+        }
+        if (timedOut) {
+          void response.body?.cancel().catch((cancelErr) => {
+            void cancelErr;
+          });
+          throw createTimeoutError();
+        }
+        parsed = null;
+      }
+      if (
+        response.status === 401 &&
+        (!parsed?.error?.code || parsed.error.code === 'unauthorized') &&
+        typeof window !== 'undefined'
+      ) {
+        window.dispatchEvent(new Event('clavis:unauthorized'));
+      }
+      throw new ApiError(
+        response.status,
+        parsed?.error?.code ?? 'request_failed',
+        parsed?.error?.message ?? `Request failed (${response.status})`,
+        parsed?.error?.details,
+      );
+    }
+    if (response.status === 204) {
+      await response.body?.cancel().catch((cancelErr) => {
+        void cancelErr;
+      });
+      return undefined as T;
+    }
+    try {
+      return (await raceWithAbort(response.json(), controller.signal)) as T;
+    } catch (error) {
+      if (callerSignal?.aborted) {
+        throw error;
+      }
+      if (timedOut) {
+        void response.body?.cancel().catch((cancelErr) => {
+          void cancelErr;
+        });
+        throw createTimeoutError();
+      }
+      throw new ApiError(response.status, 'invalid_json', 'Server returned malformed JSON response');
+    }
   } finally {
     clearTimeout(timer);
     if (callerSignal) {
       callerSignal.removeEventListener('abort', onCallerAbort);
     }
-  }
-
-  if (!response.ok) {
-    const parsed = (await response.json().catch(() => null)) as ApiErrorBody | null;
-    if (
-      response.status === 401 &&
-      (!parsed?.error?.code || parsed.error.code === 'unauthorized') &&
-      typeof window !== 'undefined'
-    ) {
-      window.dispatchEvent(new Event('clavis:unauthorized'));
-    }
-    throw new ApiError(
-      response.status,
-      parsed?.error?.code ?? 'request_failed',
-      parsed?.error?.message ?? `Request failed (${response.status})`,
-      parsed?.error?.details,
-    );
-  }
-  if (response.status === 204) return undefined as T;
-  try {
-    return (await response.json()) as T;
-  } catch {
-    throw new ApiError(response.status, 'invalid_json', 'Server returned malformed JSON response');
   }
 }
 
@@ -280,7 +335,6 @@ export const api = {
       { method: 'DELETE' },
     ),
 
-  // Bitwarden-compatible zero-knowledge sync
   getBitwardenStatus: () => requestJson<BitwardenStatusDTO>('/bitwarden/status'),
   getBitwardenKeyMaterial: () => requestJson<BitwardenKeyMaterialDTO>('/bitwarden/key-material'),
   configureBitwarden: (input: {
@@ -314,7 +368,6 @@ export const api = {
   revokeBitwardenSessions: () =>
     requestJson<{ ok: boolean }>('/bitwarden/revoke-sessions', { method: 'POST' }),
 
-  // SimpleLogin / Addy.io alias-generator keys (alias_gen scope only)
   listAliasKeys: () => requestJson<{ items: AliasKeyDTO[] }>('/alias-keys'),
   createAliasKey: (label: string, expiresInDays?: number | null) =>
     requestJson<AliasKeyCreatedDTO>('/alias-keys', {
@@ -324,7 +377,6 @@ export const api = {
   revokeAliasKey: (id: string) =>
     requestJson<{ ok: boolean }>(`/alias-keys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  // Custom app domain binding & verification
   getDomainSettings: () => requestJson<CustomDomainSettingsDTO>('/settings/domain'),
   updateCustomDomain: (customDomain: string | null) =>
     requestJson<CustomDomainSettingsDTO>('/settings/domain', {
@@ -341,7 +393,6 @@ export const api = {
       json: customDomain ? { customDomain } : {},
     }),
 
-  // Mobile OTP forwarding & Web Push subscriptions
   getOtpForwarding: () => requestJson<OtpForwardingSettingsDTO>('/settings/otp-forwarding'),
   updateOtpForwarding: (input: { enabled: boolean; destination: string | null }) =>
     requestJson<OtpForwardingSettingsDTO>('/settings/otp-forwarding', {
@@ -447,7 +498,6 @@ export const api = {
   listAudit: (limit = 50) =>
     requestJson<{ items: AuditEntryDTO[] }>(`/audit${query({ limit })}`),
 
-  // Bank-grade security posture, PQ-signed audit ledger verification & active sessions
   securityPosture: () => requestJson<SecurityPostureDTO>(API_PATHS.securityPosture),
   verifyAuditLedger: () => requestJson<AuditVerificationDTO>(API_PATHS.auditVerify),
   listActiveSessions: () => requestJson<{ items: ActiveSessionDTO[] }>(API_PATHS.authSessions),
