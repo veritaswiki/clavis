@@ -12,20 +12,35 @@ import { WEB_WORKSPACE_EN, type WebWorkspaceKey } from './locales/en/workspace';
 
 export type WebTranslationKey = WebCommonKey | WebWorkspaceKey | WebVaultKey | WebGatewayKey;
 export type WebCatalog = Readonly<Record<WebTranslationKey, string>>;
+export type PartialWebCatalog = Readonly<Partial<Record<WebTranslationKey, string>>>;
+export type WebNamespace = 'common' | 'workspace' | 'vault' | 'gateway';
+export type LazyWebNamespace = Exclude<WebNamespace, 'common'>;
 
-/**
- * Canonical English catalog bundled synchronously as the guaranteed fallback.
- * All non-English locales (`zh-CN`, `ja`, `ko`, `es`) are dynamically imported
- * on demand so initial page loads only download the active language.
- */
-export const WEB_EN_CATALOG: WebCatalog = {
-  ...WEB_COMMON_EN,
-  ...WEB_WORKSPACE_EN,
-  ...WEB_VAULT_EN,
-  ...WEB_GATEWAY_EN,
-};
+export const LAZY_WEB_NAMESPACES: readonly LazyWebNamespace[] = ['workspace', 'vault', 'gateway'];
+
+export const WEB_EN_COMMON_CATALOG: Readonly<Record<WebCommonKey, string>> = WEB_COMMON_EN;
+
+const enCatalogState: Partial<Record<WebTranslationKey, string>> =
+  import.meta.env.MODE === 'test'
+    ? {
+        ...WEB_COMMON_EN,
+        ...WEB_WORKSPACE_EN,
+        ...WEB_VAULT_EN,
+        ...WEB_GATEWAY_EN,
+      }
+    : {
+        ...WEB_COMMON_EN,
+      };
+
+export const WEB_EN_CATALOG: WebCatalog = enCatalogState as WebCatalog;
 
 type LazyLocale = Exclude<Locale, 'en'>;
+
+const EN_NAMESPACE_LOADERS: Record<LazyWebNamespace, () => Promise<PartialWebCatalog>> = {
+  workspace: async () => (await import('./locales/en/workspace')).WEB_WORKSPACE_EN,
+  vault: async () => (await import('./locales/en/vault')).WEB_VAULT_EN,
+  gateway: async () => (await import('./locales/en/gateway')).WEB_GATEWAY_EN,
+};
 
 const LOCALE_LOADERS: Record<LazyLocale, () => Promise<WebCatalog>> = {
   'zh-CN': async () => {
@@ -86,22 +101,47 @@ const LOCALE_LOADERS: Record<LazyLocale, () => Promise<WebCatalog>> = {
   },
 };
 
-const loadedCatalogs: Partial<Record<Locale, WebCatalog>> = {
-  [DEFAULT_LOCALE]: WEB_EN_CATALOG,
+const loadedCatalogs: Partial<Record<Locale, PartialWebCatalog>> = {
+  [DEFAULT_LOCALE]: enCatalogState,
 };
 
+const loadedEnNamespaces = new Set<WebNamespace>(
+  import.meta.env.MODE === 'test'
+    ? ['common', 'workspace', 'vault', 'gateway']
+    : ['common'],
+);
+const inFlightEnNamespaces: Partial<Record<LazyWebNamespace, Promise<PartialWebCatalog>>> = {};
 const inFlightLoads: Partial<Record<Locale, Promise<WebCatalog>>> = {};
+const catalogListeners = new Set<() => void>();
+
+function notifyCatalogListeners(): void {
+  for (const listener of catalogListeners) {
+    listener();
+  }
+}
+
+export function subscribeWebCatalogUpdates(listener: () => void): () => void {
+  catalogListeners.add(listener);
+  return () => {
+    catalogListeners.delete(listener);
+  };
+}
 
 export function isWebLocaleLoaded(locale: Locale): boolean {
   return loadedCatalogs[locale] !== undefined;
 }
 
-export function getLoadedWebCatalog(locale: Locale): WebCatalog | undefined {
+export function isWebEnglishNamespaceLoaded(namespace: WebNamespace): boolean {
+  return loadedEnNamespaces.has(namespace);
+}
+
+export function getLoadedWebCatalog(locale: Locale): PartialWebCatalog | undefined {
   return loadedCatalogs[locale];
 }
 
-export function setLoadedWebCatalog(locale: Locale, catalog: WebCatalog): void {
+export function setLoadedWebCatalog(locale: Locale, catalog: PartialWebCatalog): void {
   loadedCatalogs[locale] = catalog;
+  notifyCatalogListeners();
 }
 
 export function resetLoadedWebCatalogsForTest(): void {
@@ -112,22 +152,74 @@ export function resetLoadedWebCatalogsForTest(): void {
   }
 }
 
+export function resetLoadedWebEnglishNamespacesForTest(): void {
+  resetLoadedWebCatalogsForTest();
+  for (const key of Object.keys(enCatalogState) as WebTranslationKey[]) {
+    if (!(key in WEB_COMMON_EN)) {
+      delete enCatalogState[key];
+    }
+  }
+  Object.assign(enCatalogState, WEB_COMMON_EN);
+  loadedCatalogs[DEFAULT_LOCALE] = enCatalogState;
+  loadedEnNamespaces.clear();
+  loadedEnNamespaces.add('common');
+  for (const ns of LAZY_WEB_NAMESPACES) {
+    delete inFlightEnNamespaces[ns];
+  }
+}
+
+export async function loadWebEnglishNamespace(
+  namespace: LazyWebNamespace,
+): Promise<PartialWebCatalog> {
+  if (loadedEnNamespaces.has(namespace)) {
+    return loadedCatalogs[DEFAULT_LOCALE] ?? enCatalogState;
+  }
+
+  const pending = inFlightEnNamespaces[namespace];
+  if (pending) return pending;
+
+  const promise = EN_NAMESPACE_LOADERS[namespace]()
+    .then((chunk) => {
+      Object.assign(enCatalogState, chunk);
+      loadedCatalogs[DEFAULT_LOCALE] = enCatalogState;
+      loadedEnNamespaces.add(namespace);
+      delete inFlightEnNamespaces[namespace];
+      notifyCatalogListeners();
+      return enCatalogState;
+    })
+    .catch((err) => {
+      delete inFlightEnNamespaces[namespace];
+      throw err;
+    });
+
+  inFlightEnNamespaces[namespace] = promise;
+  return promise;
+}
+
+export async function loadWebEnglishNamespaces(
+  namespaces: readonly LazyWebNamespace[],
+): Promise<PartialWebCatalog> {
+  await Promise.all(namespaces.map((ns) => loadWebEnglishNamespace(ns)));
+  return loadedCatalogs[DEFAULT_LOCALE] ?? enCatalogState;
+}
+
 export async function loadWebLocale(locale: Locale): Promise<WebCatalog> {
+  if (locale === 'en') {
+    await loadWebEnglishNamespaces(LAZY_WEB_NAMESPACES);
+    return enCatalogState as WebCatalog;
+  }
+
   const existing = loadedCatalogs[locale];
-  if (existing) return existing;
+  if (existing) return existing as WebCatalog;
 
   const pending = inFlightLoads[locale];
   if (pending) return pending;
-
-  if (locale === 'en') {
-    loadedCatalogs.en = WEB_EN_CATALOG;
-    return WEB_EN_CATALOG;
-  }
 
   const promise = LOCALE_LOADERS[locale]()
     .then((catalog) => {
       loadedCatalogs[locale] = catalog;
       delete inFlightLoads[locale];
+      notifyCatalogListeners();
       return catalog;
     })
     .catch((err) => {
@@ -151,7 +243,8 @@ export function translateWeb(
   key: WebTranslationKey,
   params?: TranslationParams,
 ): string {
-  const active = loadedCatalogs[locale] ?? WEB_EN_CATALOG;
-  const template = active[key] ?? WEB_EN_CATALOG[key] ?? key;
+  const enCatalog: PartialWebCatalog = loadedCatalogs[DEFAULT_LOCALE] ?? enCatalogState;
+  const active: PartialWebCatalog = loadedCatalogs[locale] ?? enCatalog;
+  const template = active[key] ?? enCatalog[key] ?? key;
   return interpolate(template, params);
 }

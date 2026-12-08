@@ -61,9 +61,6 @@ function toGatewayAuditChainInput(
   };
 }
 
-/**
- * Per-tool Daily Limits quota ledger and immutable custody audit log for GatewayDO.
- */
 export class QuotasAuditStore {
   constructor(private readonly sql: DoSql) {}
 
@@ -93,7 +90,10 @@ export class QuotasAuditStore {
     const id = existing?.id ?? crypto.randomUUID();
     const callLimit = clampInt(input.dailyCallLimit, 1, 100_000, 200);
     const costLimit =
-      typeof input.dailyCostLimitUsd === 'number' && input.dailyCostLimitUsd > 0
+      typeof input.dailyCostLimitUsd === 'number' &&
+      Number.isFinite(input.dailyCostLimitUsd) &&
+      input.dailyCostLimitUsd > 0 &&
+      input.dailyCostLimitUsd <= 1_000_000
         ? input.dailyCostLimitUsd
         : null;
     this.sql.exec(
@@ -164,10 +164,6 @@ export class QuotasAuditStore {
     };
   }
 
-  /**
-   * Synchronously check and reserve a Daily Limits slot before any await (H1)
-   * so concurrent callers cannot bypass caps and failed upstream calls still count.
-   */
   reserveQuotaSlot(
     today: string,
     quotaCredKey: string,
@@ -423,39 +419,47 @@ export class QuotasAuditStore {
     usages: UsageRow[],
   ): ToolUsageDTO[] {
     const keys = new Map<string, { credentialId: string; toolName: string }>();
+    const quotaByKey = new Map<string, QuotaRow>();
+    const usageByKey = new Map<string, UsageRow>();
+
     for (const q of quotas) {
-      keys.set(`${q.credential_id}::${q.tool_name}`, {
+      const key = `${q.credential_id}::${q.tool_name}`;
+      quotaByKey.set(key, q);
+      keys.set(key, {
         credentialId: q.credential_id,
         toolName: q.tool_name,
       });
     }
     for (const u of usages) {
-      keys.set(`${u.credential_id}::${u.tool_name}`, {
+      const key = `${u.credential_id}::${u.tool_name}`;
+      usageByKey.set(key, u);
+      keys.set(key, {
         credentialId: u.credential_id,
         toolName: u.tool_name,
       });
     }
 
     const out: ToolUsageDTO[] = [];
-    for (const entry of keys.values()) {
-      const q = this.resolveQuota(entry.credentialId, entry.toolName);
-      const u = usages.find(
-        (row) => row.credential_id === entry.credentialId && row.tool_name === entry.toolName,
-      );
+    for (const [key, entry] of keys.entries()) {
+      const matchedQuota = quotaByKey.get(key) ?? quotaByKey.get(`*::${entry.toolName}`);
+      const dailyCallLimit =
+        matchedQuota?.daily_call_limit ?? DEFAULT_TOOL_DAILY_LIMITS[entry.toolName] ?? 500;
+      const dailyCostLimitUsd = matchedQuota?.daily_cost_limit_usd ?? null;
+      const u = usageByKey.get(key);
       const callsUsed = u?.calls_used ?? 0;
       const costUsedUsd = u?.cost_used_usd ?? 0;
       const stopped =
         Boolean(u?.stopped_at) ||
-        callsUsed >= q.dailyCallLimit ||
-        (q.dailyCostLimitUsd !== null && costUsedUsd >= q.dailyCostLimitUsd);
+        callsUsed >= dailyCallLimit ||
+        (dailyCostLimitUsd !== null && costUsedUsd >= dailyCostLimitUsd);
       out.push({
         dateUtc: today,
         credentialId: entry.credentialId,
         toolName: entry.toolName,
         callsUsed,
         costUsedUsd,
-        dailyCallLimit: q.dailyCallLimit,
-        dailyCostLimitUsd: q.dailyCostLimitUsd,
+        dailyCallLimit,
+        dailyCostLimitUsd,
         stoppedForToday: stopped,
         stoppedAt: u?.stopped_at ?? null,
       });

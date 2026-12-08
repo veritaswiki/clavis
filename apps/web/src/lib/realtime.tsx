@@ -29,10 +29,19 @@ interface RealtimeHub {
 const RealtimeContext = createContext<RealtimeHub | null>(null);
 const IDLE_STATUS: RealtimeStatusSnapshot = { status: 'idle', retryCount: 0, lastEventAt: null };
 
-/**
- * Single tab-wide SSE realtime hub (ADR-006) with graceful SSE -> polling
- * degradation status reporting.
- */
+function notifySafe<TArgs extends unknown[]>(
+  listeners: Iterable<(...args: TArgs) => void>,
+  ...args: TArgs
+): void {
+  for (const listener of listeners) {
+    try {
+      listener(...args);
+    } catch (err) {
+      void err;
+    }
+  }
+}
+
 export function RealtimeProvider({ children }: { children: ReactNode }) {
   const { session } = useSession();
   const authenticated = Boolean(session?.authenticated);
@@ -42,9 +51,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
   const setStatus = (next: RealtimeStatusSnapshot) => {
     statusRef.current = next;
-    for (const listener of statusListenersRef.current) {
-      listener();
-    }
+    notifySafe(statusListenersRef.current);
   };
 
   const hubRef = useRef<RealtimeHub>({
@@ -84,14 +91,34 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       }
     };
 
+    const clearRetry = () => {
+      if (retry !== undefined) {
+        window.clearTimeout(retry);
+        retry = undefined;
+      }
+    };
+
     const startPollingFallback = () => {
       if (pollTimer !== undefined || stopped) return;
       pollTimer = window.setInterval(() => {
         if (stopped || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
-        for (const listener of listenersRef.current) {
-          listener({ type: 'ready' } as RealtimeEvent);
-        }
+        notifySafe(listenersRef.current, { type: 'ready' } as RealtimeEvent);
       }, 15_000);
+    };
+
+    const scheduleReconnect = () => {
+      retryCount += 1;
+      const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+      setStatus({
+        status: offlineNow ? 'offline' : retryCount >= 2 ? 'polling' : 'connecting',
+        retryCount,
+        lastEventAt: statusRef.current.lastEventAt,
+      });
+      if (!offlineNow && retryCount >= 2) startPollingFallback();
+      if (!offlineNow) {
+        retry = window.setTimeout(connect, backoff);
+        backoff = Math.min(15_000, Math.round(backoff * 1.6));
+      }
     };
 
     const connect = async () => {
@@ -102,10 +129,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       }
       const epoch = ++connectEpoch;
       connecting = true;
-      if (retry !== undefined) {
-        window.clearTimeout(retry);
-        retry = undefined;
-      }
+      clearRetry();
       setStatus({
         status: retryCount >= 2 ? 'polling' : 'connecting',
         retryCount,
@@ -129,41 +153,21 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
               clearPoll();
             }
             setStatus({ status: 'connected', retryCount: 0, lastEventAt: Date.now() });
-            for (const listener of listenersRef.current) {
-              listener(parsed);
-            }
-          } catch {
-            // Ignore malformed frames; the stream stays usable.
+            notifySafe(listenersRef.current, parsed);
+          } catch (err) {
+            void err;
           }
         };
         nextSource.onerror = () => {
           nextSource.close();
           if (source === nextSource) source = null;
           if (stopped || epoch !== connectEpoch) return;
-          retryCount += 1;
-          const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
-          setStatus({
-            status: offlineNow ? 'offline' : retryCount >= 2 ? 'polling' : 'connecting',
-            retryCount,
-            lastEventAt: statusRef.current.lastEventAt,
-          });
-          if (!offlineNow && retryCount >= 2) startPollingFallback();
-          retry = window.setTimeout(connect, backoff);
-          backoff = Math.min(15_000, Math.round(backoff * 1.6));
+          scheduleReconnect();
         };
       } catch (error) {
         if (stopped || epoch !== connectEpoch) return;
         if (error instanceof ApiError && error.status === 401) return;
-        retryCount += 1;
-        const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
-        setStatus({
-          status: offlineNow ? 'offline' : retryCount >= 2 ? 'polling' : 'connecting',
-          retryCount,
-          lastEventAt: statusRef.current.lastEventAt,
-        });
-        if (!offlineNow && retryCount >= 2) startPollingFallback();
-        retry = window.setTimeout(connect, backoff);
-        backoff = Math.min(15_000, Math.round(backoff * 1.6));
+        scheduleReconnect();
       } finally {
         if (epoch === connectEpoch) connecting = false;
       }
@@ -181,6 +185,9 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
 
     const onOffline = () => {
       if (stopped) return;
+      connectEpoch += 1;
+      connecting = false;
+      clearRetry();
       source?.close();
       source = null;
       clearPoll();
@@ -195,7 +202,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       connectEpoch += 1;
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
-      if (retry !== undefined) window.clearTimeout(retry);
+      clearRetry();
       clearPoll();
       source?.close();
       source = null;
@@ -209,9 +216,6 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/**
- * Subscribes to the shared tab-wide SSE realtime stream without opening an extra connection.
- */
 export function useRealtime(onEvent: RealtimeListener, enabled = true): void {
   const hub = useContext(RealtimeContext);
   const handlerRef = useRef(onEvent);
@@ -223,9 +227,6 @@ export function useRealtime(onEvent: RealtimeListener, enabled = true): void {
   }, [hub, enabled]);
 }
 
-/**
- * Exposes live SSE / polling / offline transport state for degraded-mode UI cues.
- */
 export function useRealtimeStatus(): RealtimeStatusSnapshot {
   const hub = useContext(RealtimeContext);
   const [snapshot, setSnapshot] = useState<RealtimeStatusSnapshot>(

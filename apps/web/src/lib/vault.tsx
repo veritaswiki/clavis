@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { zeroize } from '@clavis/shared';
 import { DEFAULT_VAULT_AUTO_LOCK_MINUTES, type VaultKdf } from '@clavis/shared/types';
 import { api } from './api';
 import { useSession } from './session';
@@ -31,12 +32,6 @@ interface VaultValue {
 
 const VaultContext = createContext<VaultValue | null>(null);
 
-/**
- * Holds the decrypted CryptoKey (and optional unwrapped 64-byte mobile sync
- * bridge key) only in React state for the current tab. It is never persisted
- * to storage and clears automatically after 15 minutes of inactivity or on
- * sign-out.
- */
 export function VaultProvider({ children }: { children: ReactNode }) {
   const { session } = useSession();
   const [key, setKey] = useState<CryptoKey | null>(null);
@@ -44,20 +39,31 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [accountId, setAccountId] = useState<string | null>(null);
   const [bridgeSymmetricKey, setBridgeKeyState] = useState<Uint8Array | null>(null);
   const lastActivity = useRef<number>(Date.now());
+  const lockGenerationRef = useRef<number>(0);
+  const liveBridgeKeyRef = useRef<Uint8Array | null>(null);
 
   const setBridgeSymmetricKey = useCallback((next: Uint8Array | null) => {
+    const copy = next ? new Uint8Array(next) : null;
+    const previousLive = liveBridgeKeyRef.current;
+    if (previousLive && previousLive !== copy) {
+      zeroize(previousLive);
+    }
+    liveBridgeKeyRef.current = copy;
     setBridgeKeyState((prev) => {
-      if (prev && prev !== next) prev.fill(0);
-      return next ? new Uint8Array(next) : null;
+      if (prev && prev !== copy) zeroize(prev);
+      return copy;
     });
   }, []);
 
   const lock = useCallback(() => {
+    lockGenerationRef.current += 1;
     setKey(null);
     setKdf(null);
     setAccountId(null);
+    zeroize(liveBridgeKeyRef.current);
+    liveBridgeKeyRef.current = null;
     setBridgeKeyState((prev) => {
-      if (prev) prev.fill(0);
+      zeroize(prev);
       return null;
     });
     lastActivity.current = Date.now();
@@ -81,21 +87,36 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   const unlock = useCallback(
     async (masterPassphrase: string) => {
+      const gen = lockGenerationRef.current;
       const [vaultKey, { unlockVaultMaterial }] = await Promise.all([
         api.getVaultKey(),
         import('@clavis/shared'),
       ]);
+      if (lockGenerationRef.current !== gen) return;
       const material = await unlockVaultMaterial(masterPassphrase, vaultKey, {
         fallbackAccountId: session?.owner?.id ?? null,
       });
-      setKey(material.key);
-      setKdf(vaultKey.kdf);
-      setAccountId(material.accountId);
-      setBridgeSymmetricKey(material.bridgeSymmetricKey);
-      lastActivity.current = Date.now();
+      try {
+        if (lockGenerationRef.current !== gen) return;
+        setKey(material.key);
+        setKdf(vaultKey.kdf);
+        setAccountId(material.accountId);
+        setBridgeSymmetricKey(material.bridgeSymmetricKey);
+        lastActivity.current = Date.now();
+      } finally {
+        zeroize(material.bridgeSymmetricKey);
+      }
     },
     [session?.owner?.id, setBridgeSymmetricKey],
   );
+
+  useEffect(() => {
+    return () => {
+      lockGenerationRef.current += 1;
+      zeroize(liveBridgeKeyRef.current);
+      liveBridgeKeyRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!session?.authenticated) lock();

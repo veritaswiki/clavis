@@ -18,6 +18,7 @@ import { DOError, doRpc, doRpcJson } from '../lib/do';
 import { broadcastRealtime, recordAudit, syncIdentityVaultCount } from '../lib/effects';
 import { ApiError } from '../lib/http';
 import { isUuid } from '../lib/ids';
+import { deleteR2KeysBatch } from '../lib/mail-ops';
 import { parseJson } from '../lib/validate';
 import {
   VaultBlobSchema,
@@ -29,14 +30,14 @@ import { requireAuth, requireWeb } from '../middleware';
 
 const vault = new Hono<AppEnv>();
 
+const MAX_MIGRATE_KDF_BODY_BYTES = 10 * 1024 * 1024;
+
 const CreateSchema = z.object({
   identityId: z.string().uuid(),
   id: z.string().uuid(),
   kind: z.enum(['password', 'passkey']),
   blob: VaultBlobSchema,
-  /** Optional client-encrypted mobile sync cipher committed atomically in VaultDO. */
   syncCipher: z.record(z.string(), z.unknown()).optional().nullable(),
-  /** True when adopting an existing phone-created mobile cipher into a native vault item. */
   reconcileFromCipher: z.boolean().optional(),
   baseRevision: z.number().int().min(1).optional(),
 });
@@ -47,7 +48,6 @@ const UpdateSchema = z.object({
   blob: VaultBlobSchema,
   baseRevision: z.number().int().min(1).optional(),
   syncCipher: z.record(z.string(), z.unknown()).optional().nullable(),
-  /** True when reconciling a phone-edited cipher back into native ciphertext without overwriting the cipher. */
   reconcileOnly: z.boolean().optional(),
 });
 
@@ -59,12 +59,14 @@ const MigrateKdfSchema = z.object({
   kdf: VaultKdfSchema,
   check: VaultBlobSchema,
   expectedRevision: z.number().int().min(0),
-  items: z.array(
-    z.object({
-      id: z.string().uuid(),
-      blob: VaultBlobSchema,
-    }),
-  ),
+  items: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        blob: VaultBlobSchema,
+      }),
+    )
+    .max(5_000),
   bridgeKey: VaultBlobSchema.nullable().optional(),
 });
 
@@ -89,11 +91,9 @@ vault.put('/bridge-key', requireWeb, async (c) => {
 });
 
 vault.post('/migrate-kdf', requireWeb, async (c) => {
-  const body = await parseJson(c, MigrateKdfSchema);
+  const body = await parseJson(c, MigrateKdfSchema, { maxBytes: MAX_MIGRATE_KDF_BODY_BYTES });
   assertValidVaultKdf(body.kdf);
   const existingKey = await ensureNativeVaultKey(c.env);
-  // Single authoritative transaction inside VaultDO commits re-encrypted items, bridgeKey,
-  // KDF descriptor, and check blob atomically (F1).
   const migrated = await withLegacyMigrationRetry(c.env, undefined, () =>
     doRpcJson<{
       ok: boolean;
@@ -162,7 +162,11 @@ vault.get('/delta', async (c) => {
   if (identityId) {
     await requireIdentity(c, identityId);
   }
-  const since = c.req.query('since') ?? '0';
+  const rawSince = c.req.query('since');
+  if (rawSince !== undefined && (!/^\d+$/.test(rawSince) || !Number.isSafeInteger(Number(rawSince)))) {
+    throw new ApiError(400, 'invalid_since', 'since must be a non-negative integer');
+  }
+  const since = rawSince ?? '0';
   const qs = new URLSearchParams({ since });
   if (identityId) qs.set('identityId', identityId);
   if (c.req.query('includePending') === '1') qs.set('includePending', '1');
@@ -298,10 +302,8 @@ vault.delete('/:id', async (c) => {
       getVaultStub(c.env).deleteNativeItemRpc(id, qs.toString()),
     ),
   );
-  if (c.env.MAIL_BUCKET) {
-    for (const r2Key of result.removedR2Keys ?? []) {
-      await c.env.MAIL_BUCKET.delete(r2Key).catch(() => undefined);
-    }
+  if (c.env.MAIL_BUCKET && (result.removedR2Keys?.length ?? 0) > 0) {
+    await deleteR2KeysBatch(c.env.MAIL_BUCKET, result.removedR2Keys!);
   }
   await syncIdentityVaultCount(c.env, identity.id, result.count);
   await broadcastVaultChange(c.env, result.revision, id, result.bwSynced);
@@ -342,7 +344,6 @@ async function ensureNativeVaultKey(env: Env): Promise<VaultKeyDTO> {
     if (!(error instanceof DOError) || error.status !== 404) throw error;
   }
 
-  // Legacy v0.1.0 fallback: seed VaultDO from AccountDO /vault-key once, idempotently.
   let legacy: VaultKeyDTO;
   try {
     legacy = await doRpcJson<VaultKeyDTO>('account.getVaultKey', () => getAccountStub(env).getVaultKeyRpc());
@@ -413,8 +414,6 @@ async function ensureLegacyVaultMigrated(env: Env, identityId?: string): Promise
 
   let importedTotal = 0;
   for (const id of pending) {
-    // Do NOT swallow transient IdentityDO errors here, or we could falsely mark
-    // an unreachable legacy identity as imported with 0 items (F2 crash-safety).
     const exported = await doRpcJson<{
       identityId: string | null;
       items: VaultItemDTO[];

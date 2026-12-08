@@ -56,7 +56,7 @@ describe('Wave 3E DO RPC zero-out coverage (security, webpush, alias-compat, bit
     ).toMatchObject({ ok: false, status: 400, code: 'invalid_flags' });
 
     const setFlags = await account.setFeatureFlagsRpc({
-      overrides: { chaos_fault_injection: false },
+      overrides: { query_batching: false },
       replace: true,
     });
     expect(setFlags.ok).toBe(true);

@@ -29,7 +29,7 @@ describe('@clavis/shared/effect DI services and composable combinators', () => {
 
     const appLayer = Layer.merge(
       makeDefaultClavisLayer({
-        flagOverrides: { chaos_fault_injection: true, cnsa2_strict: { killSwitch: true } },
+        flagOverrides: { query_batching: false, cnsa2_strict: { killSwitch: true } },
         logSink: (entry) => logs.push(entry),
         auditWriter: (entry) => {
           audits.push(entry);
@@ -57,7 +57,7 @@ describe('@clavis/shared/effect DI services and composable combinators', () => {
         safe: 'ok',
       });
 
-      const chaosOn = yield* flags.isEnabled('chaos_fault_injection');
+      const batchingOn = yield* flags.isEnabled('query_batching');
       const cnsaOn = yield* flags.isEnabled('cnsa2_strict');
 
       yield* authz.require({
@@ -95,7 +95,7 @@ describe('@clavis/shared/effect DI services and composable combinators', () => {
 
       return {
         deltaMs: t1 - t0,
-        chaosOn,
+        batchingOn,
         cnsaOn,
         admitted,
         streamLen: stream.length,
@@ -105,7 +105,7 @@ describe('@clavis/shared/effect DI services and composable combinators', () => {
 
     const res = await Effect.runPromise(Effect.provide(program, appLayer));
     expect(res.deltaMs).toBe(500);
-    expect(res.chaosOn).toBe(true);
+    expect(res.batchingOn).toBe(false);
     expect(res.cnsaOn).toBe(false);
     expect(res.admitted).toBe('admitted-ok');
     expect(res.streamLen).toBe(1);

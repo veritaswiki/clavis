@@ -24,11 +24,13 @@ import type {
   StatusPush,
 } from './lib/messages';
 import {
+  assertSameExtensionSender,
   extractHttpTabSender,
   isHttpUrl,
   isTrustedExtensionUiSender,
   requireExtensionUiSender,
   requireKeyCaptureOrigin,
+  requireTopFrameOriginMatch,
   shouldDeliverMailToTabUrl,
 } from './lib/sender-trust';
 import {
@@ -150,7 +152,8 @@ const messageHandlers: ExtensionRequestHandlerMap = {
     };
   },
 
-  FILL_CREDENTIAL: async (message) => {
+  FILL_CREDENTIAL: async (message, sender) => {
+    const verifiedOrigin = requireTopFrameOriginMatch(sender, message.origin);
     if (await getCopilotMode()) {
       throw new ExtensionApiError(
         403,
@@ -159,10 +162,11 @@ const messageHandlers: ExtensionRequestHandlerMap = {
       );
     }
     const config = await requireConfig();
-    return findCredential(config, message.identityId, message.origin);
+    return findCredential(config, message.identityId, verifiedOrigin);
   },
 
-  GENERATE_PASSWORD: async (message) => {
+  GENERATE_PASSWORD: async (message, sender) => {
+    const verifiedOrigin = requireTopFrameOriginMatch(sender, message.origin);
     if (await getCopilotMode()) {
       throw new ExtensionApiError(
         403,
@@ -171,7 +175,7 @@ const messageHandlers: ExtensionRequestHandlerMap = {
       );
     }
     const config = await requireConfig();
-    const password = await generateAndSavePassword(config, message.identityId, message.origin);
+    const password = await generateAndSavePassword(config, message.identityId, verifiedOrigin);
     return { password };
   },
 
@@ -255,9 +259,7 @@ const messageHandlers: ExtensionRequestHandlerMap = {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), UNPAIR_LOGOUT_TIMEOUT_MS);
         try {
-          await extensionApi.logout(config, controller.signal);
-        } catch {
-          // Best-effort server token revocation; never block local unpair if offline.
+          await extensionApi.logout(config, controller.signal).catch(() => undefined);
         } finally {
           clearTimeout(timer);
         }
@@ -277,6 +279,7 @@ export async function handleMessage<TReq extends ExtensionRequest>(
   message: TReq,
   sender: chrome.runtime.MessageSender,
 ): Promise<ExtensionRequestMap[TReq['type']]['response']> {
+  assertSameExtensionSender(sender);
   await observeTabSender(sender);
   if (
     !message ||
@@ -377,7 +380,8 @@ export async function broadcastStatus(): Promise<ExtensionStatus> {
     const tabs = await chrome.tabs.query({});
     for (const tab of tabs) {
       if (typeof tab.id === 'number') {
-        deliveries.push(chrome.tabs.sendMessage(tab.id, payload));
+        const tabId = tab.id;
+        deliveries.push(Promise.resolve().then(() => chrome.tabs.sendMessage(tabId, payload)));
       }
     }
   }

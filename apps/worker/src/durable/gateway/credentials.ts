@@ -13,19 +13,20 @@ import {
 import { internalError, internalJson } from '../../lib/do';
 import type { DoSql } from '../../lib/do-sql';
 import { nowIso } from '../../lib/ids';
+import type { TransactionStorage } from '../../lib/kek-wrap';
 import type { SecretBox } from './secret-box';
 import { toCredentialDto, type CredentialRow } from './types';
 
-/**
- * GatewayDO encrypted service-credential inventory:
- * CRUD, URL path policy normalization, per-DO KEK secret encryption,
- * and cascade cleanup of dependent rules, quotas, trust windows, and approvals.
- */
 export class GatewayCredentialStore {
   constructor(
     private readonly sql: DoSql,
     private readonly secrets: SecretBox,
+    private readonly storage?: TransactionStorage,
   ) {}
+
+  private runSyncTx<T>(fn: () => T): T {
+    return this.storage ? this.storage.transactionSync(fn) : fn();
+  }
 
   listCredentialsResult(): { items: ServiceCredentialDTO[] } {
     const rows = this.sql.all<CredentialRow>(
@@ -171,7 +172,7 @@ export class GatewayCredentialStore {
         updated_at = ?
       WHERE id = ?`,
       input.identityId !== undefined ? input.identityId : existing.identity_id,
-      input.groupName !== undefined ? input.groupName.trim().toLowerCase() : existing.group_name,
+      input.groupName !== undefined ? input.groupName.trim().toLowerCase() || 'default' : existing.group_name,
       input.ownerMode ?? existing.owner_mode,
       input.assignedAgentId !== undefined ? input.assignedAgentId : existing.assigned_agent_id,
       input.label !== undefined ? input.label.trim() : existing.label,
@@ -214,15 +215,17 @@ export class GatewayCredentialStore {
   }
 
   deleteCredential(id: string): Response {
-    this.sql.exec(
-      "DELETE FROM permission_rules WHERE target_kind = 'credential' AND target_pattern = ?",
-      id,
-    );
-    this.sql.exec('DELETE FROM tool_quotas WHERE credential_id = ?', id);
-    this.sql.exec('DELETE FROM tool_usage WHERE credential_id = ?', id);
-    this.sql.exec('DELETE FROM trust_windows WHERE credential_id = ?', id);
-    this.sql.exec('DELETE FROM approval_requests WHERE credential_id = ?', id);
-    this.sql.exec('DELETE FROM service_credentials WHERE id = ?', id);
+    this.runSyncTx(() => {
+      this.sql.exec(
+        "DELETE FROM permission_rules WHERE target_kind = 'credential' AND target_pattern = ?",
+        id,
+      );
+      this.sql.exec('DELETE FROM tool_quotas WHERE credential_id = ?', id);
+      this.sql.exec('DELETE FROM tool_usage WHERE credential_id = ?', id);
+      this.sql.exec('DELETE FROM trust_windows WHERE credential_id = ?', id);
+      this.sql.exec('DELETE FROM approval_requests WHERE credential_id = ?', id);
+      this.sql.exec('DELETE FROM service_credentials WHERE id = ?', id);
+    });
     return internalJson({ ok: true });
   }
 }

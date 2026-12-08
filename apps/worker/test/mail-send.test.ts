@@ -1,8 +1,11 @@
+import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IdentityDTO, MailDraftDTO, ServiceCredentialDTO } from '@clavis/shared';
 import type { Env } from '../src/env';
+import { getGatewayStub } from '../src/lib/account';
 import {
   CLOUDFLARE_NATIVE_PROVIDER,
+  buildDraftEml,
   buildNativeEmailPayload,
   classifyCloudflareSendError,
   sendMailDraft,
@@ -367,5 +370,223 @@ describe('Cloudflare native SEND_EMAIL outbound mail drafts', () => {
       status: 429,
       fallbackEligible: true,
     });
+  });
+
+  it('normalizes bare LF and CR line endings to RFC 5322 CRLF in buildDraftEml', () => {
+    const draft: MailDraftDTO = {
+      id: 'draft-crlf-1',
+      agentId: 'owner-console',
+      identityId: 'id-1',
+      toAddress: 'recipient@acme.example',
+      subject: 'CRLF Check',
+      body: 'Line 1\nLine 2\r\nLine 3\rLine 4',
+      status: 'draft',
+      sentVia: null,
+      sendError: null,
+      sentAt: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    };
+
+    const eml = buildDraftEml('alias@example.com', draft);
+    expect(eml).toContain('\r\n\r\nLine 1\r\nLine 2\r\nLine 3\r\nLine 4\r\n');
+    expect(eml.replace(/\r\n/g, '')).not.toMatch(/[\r\n]/);
+  });
+
+  it('cancels BYO 200 and 302 bodies, rejects 302 redirects explicitly, and bounds oversized error responses', async () => {
+    const { cookie } = await seedOwner({ domain: 'example.com' });
+    const dynamicToken = ['re', 'live', crypto.randomUUID().replace(/-/g, '')].join('_');
+    const resendCred = await createResendCredential(cookie, dynamicToken);
+
+    const makeTrackedResponse = (status: number, chunks: Uint8Array[], headers?: HeadersInit) => {
+      let pulled = 0;
+      let cancelled = false;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (pulled < chunks.length) {
+            controller.enqueue(chunks[pulled]!);
+            pulled += 1;
+          } else {
+            controller.close();
+          }
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      return {
+        response: new Response(body, { status, headers }),
+        stats: () => ({ pulled, cancelled }),
+      };
+    };
+
+    const okStream = makeTrackedResponse(200, [new TextEncoder().encode('{"id":"ok-1"}')], {
+      'content-type': 'application/json',
+    });
+    const redirStream = makeTrackedResponse(
+      302,
+      [new TextEncoder().encode('redirect body')],
+      { location: 'https://169.254.169.254/latest' },
+    );
+    const bigErrChunks = Array.from({ length: 24 }, (_, idx) =>
+      new TextEncoder().encode(
+        idx === 0
+          ? `upstream failed for ${dynamicToken} `.padEnd(2048, 'x')
+          : `chunk-${idx}-`.padEnd(2048, 'y'),
+      ),
+    );
+    const errStream = makeTrackedResponse(500, bigErrChunks);
+
+    const queue = [okStream.response, redirStream.response, errStream.response];
+    const originalFetch = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === 'https://api.resend.com/emails') {
+        return queue.shift()!;
+      }
+      return originalFetch(input, init);
+    });
+
+    const { draft: d1 } = await createIdentityAndDraft(cookie, { subject: 'BYO 200 cancel' });
+    const out1 = await sendMailDraft(env, { draftId: d1.id, credentialId: resendCred.id });
+    expect(out1.ok).toBe(true);
+    expect(okStream.stats().cancelled).toBe(true);
+
+    const { draft: d2 } = await createIdentityAndDraft(cookie, { subject: 'BYO 302 reject' });
+    const out2 = await sendMailDraft(env, { draftId: d2.id, credentialId: resendCred.id });
+    expect(out2.ok).toBe(false);
+    expect(out2.error).toContain('Resend redirect rejected (HTTP 302)');
+    expect(redirStream.stats().cancelled).toBe(true);
+
+    const { draft: d3 } = await createIdentityAndDraft(cookie, { subject: 'BYO 500 bounded' });
+    const out3 = await sendMailDraft(env, { draftId: d3.id, credentialId: resendCred.id });
+    expect(out3.ok).toBe(false);
+    expect(out3.error).toContain('Resend returned HTTP 500');
+    expect(out3.error).not.toContain(dynamicToken);
+    expect(errStream.stats().pulled).toBeLessThan(bigErrChunks.length);
+    expect(errStream.stats().cancelled).toBe(true);
+  });
+
+  it('enforces SecretShareStore zero-retention wiping, payload/JWK bounds, burned-empty guard, and malformed stored JWK safety', async () => {
+    const gateway = getGatewayStub(env);
+
+    expect(
+      await gateway.createShareRpc({
+        label: 'L'.repeat(121),
+        cryptoVersion: 'clv1:share-aes256gcm',
+        envelope: 'valid-ciphertext-payload',
+      }),
+    ).toMatchObject({ ok: false, status: 400, code: 'invalid_share' });
+
+    expect(
+      await gateway.createShareRpc({
+        label: 'Oversized Envelope',
+        cryptoVersion: 'clv1:share-aes256gcm',
+        envelope: 'e'.repeat(65_537),
+      }),
+    ).toMatchObject({ ok: false, status: 400, code: 'invalid_share' });
+
+    for (const badJwk of ['{not-json', '["array-not-object"]', JSON.stringify({ k: 'v'.repeat(8200) })]) {
+      expect(
+        await gateway.createShareRpc({
+          label: 'Bad JWK',
+          cryptoVersion: 'clv1:ecdh-p256-aes256gcm',
+          envelope: 'valid-ciphertext-payload',
+          senderPublicKeyJwkJson: badJwk,
+        }),
+      ).toMatchObject({ ok: false, status: 400, code: 'invalid_share' });
+    }
+
+    const revCreated = await gateway.createShareRpc({
+      label: 'Revoke Wipe',
+      cryptoVersion: 'clv1:share-aes256gcm',
+      envelope: 'ciphertext-must-be-wiped-on-revoke',
+      burnAfterReading: false,
+      maxViews: 5,
+    });
+    expect(revCreated.ok).toBe(true);
+    const revId = revCreated.share!.id;
+    expect(await gateway.revokeShareRpc(revId)).toEqual({ ok: true });
+    const revEnvelope = await runInDurableObject(gateway, (_inst, state) => {
+      const row = state.storage.sql
+        .exec('SELECT envelope, revoked_at FROM secret_shares WHERE id = ?', revId)
+        .toArray()[0] as { envelope: string; revoked_at: string | null } | undefined;
+      return row ?? null;
+    });
+    expect(revEnvelope).not.toBeNull();
+    expect(revEnvelope!.envelope).toBe('');
+    expect(revEnvelope!.revoked_at).toBeTruthy();
+
+    const expCreated = await gateway.createShareRpc({
+      label: 'Expired Wipe',
+      cryptoVersion: 'clv1:share-aes256gcm',
+      envelope: 'ciphertext-must-be-wiped-on-expiry',
+      burnAfterReading: false,
+      maxViews: 5,
+    });
+    expect(expCreated.ok).toBe(true);
+    const expId = expCreated.share!.id;
+    await runInDurableObject(gateway, (_inst, state) => {
+      state.storage.sql.exec(
+        'UPDATE secret_shares SET expires_at = ? WHERE id = ?',
+        '2020-01-01T00:00:00.000Z',
+        expId,
+      );
+    });
+    expect(await gateway.claimShareRpc(expId)).toMatchObject({
+      ok: false,
+      status: 410,
+      code: 'share_expired',
+    });
+    const expRow = await runInDurableObject(gateway, (_inst, state) => {
+      return state.storage.sql
+        .exec('SELECT envelope FROM secret_shares WHERE id = ?', expId)
+        .toArray()[0] as { envelope: string } | undefined;
+    });
+    expect(expRow?.envelope).toBe('');
+
+    const emptyEnvCreated = await gateway.createShareRpc({
+      label: 'Empty Envelope Guard',
+      cryptoVersion: 'clv1:share-aes256gcm',
+      envelope: 'temporary-ciphertext',
+      burnAfterReading: false,
+      maxViews: 5,
+    });
+    expect(emptyEnvCreated.ok).toBe(true);
+    const emptyId = emptyEnvCreated.share!.id;
+    await runInDurableObject(gateway, (_inst, state) => {
+      state.storage.sql.exec("UPDATE secret_shares SET envelope = '' WHERE id = ?", emptyId);
+    });
+    expect(await gateway.claimShareRpc(emptyId)).toMatchObject({
+      ok: false,
+      status: 410,
+      code: 'share_burned',
+    });
+
+    const legacyJwkCreated = await gateway.createShareRpc({
+      label: 'Legacy Malformed JWK',
+      cryptoVersion: 'clv1:ecdh-p256-aes256gcm',
+      envelope: 'ciphertext-legacy-jwk',
+      burnAfterReading: true,
+    });
+    expect(legacyJwkCreated.ok).toBe(true);
+    const legacyId = legacyJwkCreated.share!.id;
+    await runInDurableObject(gateway, (_inst, state) => {
+      state.storage.sql.exec(
+        'UPDATE secret_shares SET sender_public_key_jwk = ? WHERE id = ?',
+        '{malformed-legacy-jwk',
+        legacyId,
+      );
+    });
+    const legacyClaimRes = await gateway.fetch(
+      `https://do/shares/${encodeURIComponent(legacyId)}/claim`,
+      { method: 'POST' },
+    );
+    expect(legacyClaimRes.status).toBe(200);
+    const legacyClaimBody = await readJson<{ envelope: string; senderPublicKeyJwk: unknown }>(
+      legacyClaimRes,
+    );
+    expect(legacyClaimBody.envelope).toBe('ciphertext-legacy-jwk');
+    expect(legacyClaimBody.senderPublicKeyJwk).toBeNull();
   });
 });
