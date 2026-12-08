@@ -300,4 +300,174 @@ describe('RFC 8291 encrypted Web Push & RFC 8292 VAPID delivery', () => {
     expect(redirectSend.ok).toBe(false);
     expect(redirectSend.error).toContain('redirect');
   });
+
+  it('cancels response bodies on 201 and 302, bounds oversized errors, and enforces RFC 8291 single-record payload limit', async () => {
+    const sub = await generateP256KeyPair();
+    const auth = randomBytes(16);
+    const keys = {
+      p256dh: bytesToBase64Url(sub.publicKeyRaw),
+      auth: bytesToBase64Url(auth),
+    };
+    const vapidPair = await generateP256KeyPair();
+    const vapid = {
+      publicKey: vapidPair.publicKeyB64Url,
+      privateKey: vapidPair.privateKeyB64Url,
+      subject: 'mailto:owner@example.com',
+    };
+
+    const oversizedPayload: WebPushPayload = {
+      title: 'Oversized',
+      body: 'x'.repeat(4020),
+      url: '/',
+      tag: 'oversized',
+    };
+    await expect(
+      encryptWebPushPayload(oversizedPayload, keys.p256dh, keys.auth),
+    ).rejects.toThrow('Web Push payload exceeds RFC 8291 single-record limit');
+
+    const makeTrackedResponse = (status: number, chunks: Uint8Array[], headers?: HeadersInit) => {
+      let pulled = 0;
+      let cancelled = false;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (pulled < chunks.length) {
+            controller.enqueue(chunks[pulled]!);
+            pulled += 1;
+          } else {
+            controller.close();
+          }
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      return {
+        response: new Response(body, { status, headers }),
+        stats: () => ({ pulled, cancelled }),
+      };
+    };
+
+    const subRecord = {
+      id: 'hygiene-sub',
+      endpoint: 'https://fcm.googleapis.com/fcm/send/hygiene',
+      endpointHost: 'fcm.googleapis.com',
+      p256dh: keys.p256dh,
+      auth: keys.auth,
+    };
+    const smallPayload: WebPushPayload = { title: 't', body: 'b', url: '/', tag: 'h' };
+
+    const okStream = makeTrackedResponse(201, [new TextEncoder().encode('accepted')]);
+    const okRes = await sendWebPush(
+      subRecord,
+      smallPayload,
+      vapid,
+      vi.fn(async () => okStream.response) as unknown as typeof fetch,
+    );
+    expect(okRes.ok).toBe(true);
+    expect(okStream.stats().cancelled).toBe(true);
+
+    const redirStream = makeTrackedResponse(
+      302,
+      [new TextEncoder().encode('moved')],
+      { location: 'https://169.254.169.254/' },
+    );
+    const redirRes = await sendWebPush(
+      subRecord,
+      smallPayload,
+      vapid,
+      vi.fn(async () => redirStream.response) as unknown as typeof fetch,
+    );
+    expect(redirRes.ok).toBe(false);
+    expect(redirRes.error).toContain('redirect');
+    expect(redirStream.stats().cancelled).toBe(true);
+
+    const bigChunks = Array.from({ length: 12 }, (_, idx) =>
+      new TextEncoder().encode(`err-${idx}-`.padEnd(1024, 'e')),
+    );
+    const errStream = makeTrackedResponse(500, bigChunks);
+    const errRes = await sendWebPush(
+      subRecord,
+      smallPayload,
+      vapid,
+      vi.fn(async () => errStream.response) as unknown as typeof fetch,
+    );
+    expect(errRes.ok).toBe(false);
+    expect(errRes.status).toBe(500);
+    expect(errRes.error).toContain('HTTP 500: err-0-');
+    expect(errStream.stats().pulled).toBeLessThan(bigChunks.length);
+    expect(errStream.stats().cancelled).toBe(true);
+  });
+
+  it('delivers Web Push concurrently across devices and isolates per-device errors', async () => {
+    const { cookie } = await seedOwner();
+    const vapidPair = await generateP256KeyPair();
+
+    for (let i = 0; i < 4; i += 1) {
+      const subKey = await generateP256KeyPair();
+      const res = await api('/api/v1/settings/push/subscriptions', {
+        method: 'POST',
+        cookie,
+        body: {
+          endpoint: `https://fcm.googleapis.com/fcm/send/concurrent-dev-${i}`,
+          keys: {
+            p256dh: subKey.publicKeyB64Url,
+            auth: bytesToBase64Url(randomBytes(16)),
+          },
+        },
+      });
+      expect(res.status).toBe(201);
+    }
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    const fallbackTimer = setTimeout(releaseGate, 1500);
+
+    const concurrentFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('concurrent-dev-3')) {
+        throw new Error('simulated device network reset');
+      }
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      if (maxInFlight >= 3) {
+        releaseGate();
+      }
+      await gate;
+      inFlight -= 1;
+      return new Response(null, { status: 201 });
+    }) as unknown as typeof fetch;
+
+    const testEnv = {
+      ...env,
+      VAPID_PUBLIC_KEY: vapidPair.publicKeyB64Url,
+      VAPID_PRIVATE_KEY: vapidPair.privateKeyB64Url,
+      VAPID_SUBJECT: 'mailto:owner@example.com',
+    };
+
+    try {
+      const result = await deliverWebPushToOwner(
+        testEnv,
+        {
+          title: 'Concurrent test',
+          body: 'Verifying bounded parallel fan-out.',
+          url: '/settings',
+          tag: 'concurrent-test',
+        },
+        concurrentFetch,
+      );
+
+      expect(maxInFlight).toBeGreaterThanOrEqual(2);
+      expect(result.attempted).toBe(4);
+      expect(result.delivered).toBe(3);
+      expect(result.removedExpired).toBe(0);
+      expect(result.errors).toHaveLength(1);
+      expect(result.errors[0]).toContain('simulated device network reset');
+    } finally {
+      clearTimeout(fallbackTimer);
+    }
+  });
 });

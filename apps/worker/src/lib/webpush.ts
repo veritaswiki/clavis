@@ -15,7 +15,7 @@ import { getAccountStub } from './account';
 import { hmacSha256, toByteView } from './crypto';
 import { doRpc } from './do';
 import { resolveEffectiveCustomDomain } from './domain';
-import { fetchWithTimeout } from './fetch';
+import { fetchWithTimeout, readBoundedResponseText } from './fetch';
 
 export interface StoredPushSubscription {
   id: string;
@@ -50,12 +50,10 @@ const ALLOWED_PUSH_DOMAINS: readonly string[] = [
   '*.push.samsungosp.com',
 ];
 
-/**
- * Strictly canonicalize and validate a Web Push subscription endpoint (F7).
- * Rejects non-HTTPS, credentials, non-443 ports, raw IPv4/IPv6/numeric literals
- * (including bracketed IPv6 loopback `[::1]`, private/link-local/metadata IPs),
- * and any host outside the reviewed browser Web Push provider allowlist.
- */
+const MAX_WEBPUSH_PLAINTEXT_BYTES = 3993;
+const MAX_WEBPUSH_ERROR_BYTES = 4096;
+const WEBPUSH_CONCURRENCY = 6;
+
 export function validatePushEndpoint(
   endpoint: string,
 ): { ok: true; url: URL; host: string } | { ok: false; error: string } {
@@ -171,11 +169,6 @@ export function getVapidConfig(
   return { publicKey, privateKey, subject: resolveVapidSubject({ env }) };
 }
 
-/**
- * Resolve VAPID configuration from explicit Worker Secrets if provided,
- * falling back to AccountDO's auto-generated P-256 keypair so Web Push works
- * out of the box on zero-configuration one-click Cloudflare deploys.
- */
 export async function resolveVapidConfig(
   env: Env,
   requestOrigin?: string | null,
@@ -228,7 +221,6 @@ async function hkdfExpand(
   return toByteView(full.subarray(0, length));
 }
 
-/** Build RFC 8292 `Authorization: vapid t=<jwt>, k=<pubkey>` header. */
 export async function buildVapidAuthorization(
   endpoint: string,
   vapid: VapidConfig,
@@ -274,7 +266,6 @@ export async function buildVapidAuthorization(
   return `vapid t=${jwt}, k=${vapid.publicKey}`;
 }
 
-/** Encrypt a Web Push message body using RFC 8291 (`aes128gcm`). */
 export async function encryptWebPushPayload(
   payload: WebPushPayload,
   subscriberP256dhB64Url: string,
@@ -287,6 +278,15 @@ export async function encryptWebPushPayload(
   }
   if (authSecret.length !== 16) {
     throw new Error('Invalid subscriber auth secret');
+  }
+
+  const payloadBytes = utf8(JSON.stringify(payload));
+  const plaintextRecord = concatBytes(payloadBytes, new Uint8Array([0x02]));
+  if (
+    payloadBytes.byteLength > MAX_WEBPUSH_PLAINTEXT_BYTES ||
+    plaintextRecord.byteLength + 16 > 4096
+  ) {
+    throw new Error('Web Push payload exceeds RFC 8291 single-record limit');
   }
 
   const uaPubKey = await crypto.subtle.importKey(
@@ -321,7 +321,6 @@ export async function encryptWebPushPayload(
   const cek = await hkdfExpand(prk, utf8('Content-Encoding: aes128gcm\0'), 16);
   const nonce = await hkdfExpand(prk, utf8('Content-Encoding: nonce\0'), 12);
 
-  const plaintextRecord = concatBytes(utf8(JSON.stringify(payload)), new Uint8Array([0x02]));
   const aesKey = await crypto.subtle.importKey('raw', cek, { name: 'AES-GCM' }, false, ['encrypt']);
   const ciphertext = new Uint8Array(
     await crypto.subtle.encrypt(
@@ -331,17 +330,12 @@ export async function encryptWebPushPayload(
     ),
   );
 
-  // RFC 8188 coding header: salt(16) || rs(uint32be = 4096) || idlen(1 = 65) || asPub(65)
   const rsBytes = new Uint8Array(4);
   new DataView(rsBytes.buffer).setUint32(0, 4096, false);
   const header = concatBytes(salt, rsBytes, new Uint8Array([asPub.length]), asPub);
   return concatBytes(header, ciphertext);
 }
 
-/**
- * RFC 8291 (`aes128gcm`) decryptor used for end-to-end cryptographic
- * verification of encrypted Web Push deliveries.
- */
 export async function decryptWebPushPayload(
   encryptedBody: Uint8Array,
   subscriberPrivateKey: CryptoKey,
@@ -392,7 +386,6 @@ export async function decryptWebPushPayload(
   return JSON.parse(new TextDecoder().decode(plain.subarray(0, end - 1))) as WebPushPayload;
 }
 
-/** Send one encrypted, VAPID-signed Web Push message to a subscription endpoint. */
 export async function sendWebPush(
   sub: StoredPushSubscription,
   payload: WebPushPayload,
@@ -421,6 +414,7 @@ export async function sendWebPush(
     fetchImpl,
   });
   if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel().catch(() => undefined);
     return {
       ok: false,
       status: response.status,
@@ -429,10 +423,11 @@ export async function sendWebPush(
     };
   }
   if (response.status >= 200 && response.status < 300) {
+    await response.body?.cancel().catch(() => undefined);
     return { ok: true, status: response.status, expired: false, error: null };
   }
   const expired = response.status === 404 || response.status === 410;
-  const text = await response.text().catch(() => '');
+  const text = await readBoundedResponseText(response, MAX_WEBPUSH_ERROR_BYTES);
   return {
     ok: false,
     status: response.status,
@@ -441,10 +436,6 @@ export async function sendWebPush(
   };
 }
 
-/**
- * Deliver an encrypted Web Push notification to all registered owner devices,
- * updating delivery verification state and pruning expired (404/410) endpoints.
- */
 export async function deliverWebPushToOwner(
   env: Env,
   payload: WebPushPayload,
@@ -475,8 +466,9 @@ export async function deliverWebPushToOwner(
   let delivered = 0;
   let removedExpired = 0;
   const errors: string[] = [];
+  let nextIndex = 0;
 
-  for (const sub of subs) {
+  const deliverOne = async (sub: StoredPushSubscription): Promise<void> => {
     try {
       const result = await sendWebPush(sub, payload, vapid, fetchImpl);
       if (result.ok) {
@@ -503,7 +495,18 @@ export async function deliverWebPushToOwner(
         account.recordPushDeliveryRpc(sub.id, { ok: false, error: message }),
       ).catch(() => undefined);
     }
-  }
+  };
+
+  const workerCount = Math.min(WEBPUSH_CONCURRENCY, subs.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < subs.length) {
+        const current = subs[nextIndex]!;
+        nextIndex += 1;
+        await deliverOne(current);
+      }
+    }),
+  );
 
   return {
     attempted: subs.length,
