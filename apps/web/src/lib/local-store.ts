@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
+export const MAX_QUEUED_MUTATIONS = 500;
+
 export type LocalEntityType = 'vault' | 'mail' | 'gateway' | 'identity';
 export type LocalMutationOp = 'create' | 'update' | 'delete' | 'toggle';
 
@@ -53,18 +55,17 @@ function toEpochMs(value: string | number | null | undefined): number {
   return 0;
 }
 
-/**
- * Deterministic conflict resolution between local optimistic state and remote
- * server state: compares monotonic `revision` first, breaking ties with LWW
- * (`updatedAt` timestamp).
- */
+function toFiniteRevision(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
 export function resolveConflict<T extends ConflictCandidate>(
   local: T,
   remote: T,
   strategy: ConflictStrategy = 'revision-lww',
 ): ConflictResolution<T> {
-  const localRev = typeof local.revision === 'number' ? local.revision : 0;
-  const remoteRev = typeof remote.revision === 'number' ? remote.revision : 0;
+  const localRev = toFiniteRevision(local.revision);
+  const remoteRev = toFiniteRevision(remote.revision);
   const localTs = toEpochMs(local.updatedAt);
   const remoteTs = toEpochMs(remote.updatedAt);
   const conflicted = localRev !== remoteRev || localTs !== remoteTs;
@@ -100,10 +101,6 @@ export interface LocalStoreBackend {
   mutationClear(): Promise<void>;
 }
 
-/**
- * In-memory backend used automatically in SSR, restricted browsing contexts,
- * and deterministic unit tests where `indexedDB` is absent.
- */
 export function createMemoryBackend(): LocalStoreBackend {
   const cache = new Map<string, CachedRecord>();
   const mutations = new Map<string, QueuedMutation>();
@@ -135,7 +132,7 @@ export function createMemoryBackend(): LocalStoreBackend {
   };
 }
 
-function createIndexedDbBackend(dbName: string): LocalStoreBackend {
+export function createIndexedDbBackend(dbName: string): LocalStoreBackend {
   const CACHE_STORE = 'cache';
   const MUTATIONS_STORE = 'mutations';
   let dbPromise: Promise<IDBDatabase> | null = null;
@@ -154,7 +151,18 @@ function createIndexedDbBackend(dbName: string): LocalStoreBackend {
             db.createObjectStore(MUTATIONS_STORE, { keyPath: 'id' });
           }
         };
-        req.onsuccess = () => resolve(req.result);
+        req.onblocked = () => reject(new Error('IndexedDB open blocked'));
+        req.onsuccess = () => {
+          const db = req.result;
+          db.onversionchange = () => {
+            dbPromise = null;
+            db.close();
+          };
+          db.onclose = () => {
+            dbPromise = null;
+          };
+          resolve(db);
+        };
         req.onerror = () => reject(req.error ?? new Error('Failed to open IndexedDB'));
       } catch (err) {
         reject(err);
@@ -174,13 +182,45 @@ function createIndexedDbBackend(dbName: string): LocalStoreBackend {
   ): Promise<T> => {
     const db = await openDb();
     return new Promise<T>((resolve, reject) => {
-      try {
-        const tx = db.transaction(storeName, mode);
-        const req = fn(tx.objectStore(storeName));
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error ?? new Error('IndexedDB transaction failed'));
-      } catch (err) {
+      let settled = false;
+      const finishResolve = (value: T) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      const finishReject = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        if (err && typeof err === 'object' && (err as { name?: string }).name === 'InvalidStateError') {
+          dbPromise = null;
+        }
         reject(err);
+      };
+      let tx: IDBTransaction;
+      try {
+        tx = db.transaction(storeName, mode);
+      } catch (err) {
+        dbPromise = null;
+        finishReject(err);
+        return;
+      }
+      let result = undefined as T;
+      tx.onabort = () => finishReject(tx.error ?? new Error('IndexedDB transaction aborted'));
+      tx.onerror = () => finishReject(tx.error ?? new Error('IndexedDB transaction failed'));
+      if (mode === 'readwrite') {
+        tx.oncomplete = () => finishResolve(result);
+      }
+      try {
+        const req = fn(tx.objectStore(storeName));
+        req.onsuccess = () => {
+          result = req.result;
+          if (mode !== 'readwrite') {
+            finishResolve(result);
+          }
+        };
+        req.onerror = () => finishReject(req.error ?? new Error('IndexedDB transaction failed'));
+      } catch (err) {
+        finishReject(err);
       }
     });
   };
@@ -254,10 +294,6 @@ function makeMutationId(): string {
   return `mut_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-/**
- * Creates a local-first cache + offline mutation queue backed by IndexedDB
- * (with automatic in-memory fallback when IndexedDB is unavailable).
- */
 export function createLocalStore(options?: {
   dbName?: string;
   backend?: LocalStoreBackend;
@@ -296,7 +332,8 @@ export function createLocalStore(options?: {
     for (const listener of listeners) {
       try {
         listener();
-      } catch {
+      } catch (err) {
+        void err;
       }
     }
   };
@@ -330,6 +367,11 @@ export function createLocalStore(options?: {
         createdAt: Date.now(),
         attempts: 0,
       };
+      const existing = await withBackend((store) => store.mutationList());
+      const alreadyQueued = existing.some((entry) => entry.id === mutation.id);
+      if (!alreadyQueued && existing.length >= MAX_QUEUED_MUTATIONS) {
+        throw new Error('Offline mutation queue limit reached');
+      }
       await withBackend((store) => store.mutationPut(mutation));
       notify();
       return mutation;
@@ -355,7 +397,12 @@ export function createLocalStore(options?: {
     replayQueue(executor, opts): Promise<ReplayQueueSummary> {
       if (inFlightReplay) return inFlightReplay;
       const run = (async (): Promise<ReplayQueueSummary> => {
-        const maxAttempts = opts?.maxAttempts ?? 5;
+        const maxAttempts =
+          typeof opts?.maxAttempts === 'number' &&
+          Number.isFinite(opts.maxAttempts) &&
+          opts.maxAttempts >= 1
+            ? Math.trunc(opts.maxAttempts)
+            : 5;
         const queued = await withBackend((store) => store.mutationList());
         let replayed = 0;
         let conflicts = 0;
@@ -443,9 +490,6 @@ export function readNavigatorOnline(): boolean {
   return navigator.onLine;
 }
 
-/**
- * Tracks browser online/offline connectivity reactively with SSR-safe defaults.
- */
 export function useOnlineStatus(): boolean {
   const [online, setOnline] = useState<boolean>(readNavigatorOnline);
 
@@ -464,9 +508,6 @@ export function useOnlineStatus(): boolean {
   return online;
 }
 
-/**
- * Subscribes to the shared local-first offline mutation queue count & online state.
- */
 export function useLocalQueueStatus(store: LocalStore = localStore) {
   const online = useOnlineStatus();
   const [pendingCount, setPendingCount] = useState(0);
@@ -475,8 +516,8 @@ export function useLocalQueueStatus(store: LocalStore = localStore) {
     try {
       const count = await store.getQueueCount();
       setPendingCount(count);
-    } catch {
-      // Ignore storage errors in restricted contexts.
+    } catch (err) {
+      void err;
     }
   }, [store]);
 

@@ -16,6 +16,28 @@ import {
 } from '@clavis/shared';
 import { api } from './api';
 
+const SYNC_CONCURRENCY = 4;
+
+async function runWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  const workerCount = Math.max(1, Math.min(limit, items.length));
+  let nextIndex = 0;
+  const runWorker = async () => {
+    while (nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      results[index] = await worker(items[index] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return results;
+}
+
 export interface DecryptedVaultItem {
   item: VaultItemDTO;
   identity: IdentityDTO;
@@ -68,8 +90,8 @@ export function createBrowserRevisionStore(
           memoryCache[identityId] = parsed;
           return parsed;
         }
-      } catch {
-        // Ignore storage restrictions.
+      } catch (err) {
+        void err;
       }
       return 0;
     },
@@ -79,8 +101,8 @@ export function createBrowserRevisionStore(
         if (typeof window !== 'undefined') {
           window.localStorage.setItem(storageKey(identityId), String(revision));
         }
-      } catch {
-        // Ignore storage restrictions.
+      } catch (err) {
+        void err;
       }
     },
   };
@@ -116,8 +138,10 @@ async function syncSingleIdentity(params: {
   const since = hasHydrated ? persistedRev : 0;
   const delta = await client.vaultDelta(identity.id, since);
 
-  const decryptedDelta = await Promise.all(
-    delta.items.map(async (item) => {
+  const decryptedDelta = await runWithConcurrency(
+    delta.items,
+    SYNC_CONCURRENCY,
+    async (item) => {
       try {
         let activeItem = item;
         let plaintext: VaultItemPlaintext;
@@ -153,8 +177,8 @@ async function syncSingleIdentity(params: {
               reconcileOnly: true,
             });
             activeItem = reconciled.item;
-          } catch {
-            // Keep displaying freshly decrypted plaintext; next sync retries.
+          } catch (err) {
+            void err;
           }
         } else {
           plaintext = await decryptVaultItemWithFallback(cryptoKey, item, {
@@ -182,13 +206,15 @@ async function syncSingleIdentity(params: {
                 syncCipher,
               });
               activeItem = backfilled.item;
-            } catch {
+            } catch (err) {
+              void err;
               backfilledIds.delete(item.id);
             }
           }
         }
-        return { id: activeItem.id, item: activeItem, identity, plaintext, error: null };
-      } catch {
+        return { id: item.id, item: activeItem, identity, plaintext, error: null };
+      } catch (err) {
+        void err;
         return {
           id: item.id,
           item,
@@ -197,7 +223,7 @@ async function syncSingleIdentity(params: {
           error: 'Could not decrypt this item with the current key.',
         };
       }
-    }),
+    },
   );
 
   const decryptedById = new Map(decryptedDelta.map((entry) => [entry.id, entry]));
@@ -205,14 +231,24 @@ async function syncSingleIdentity(params: {
     currentEntries,
     since,
     delta,
-    (item) => decryptedById.get(item.id)!,
+    (item) =>
+      decryptedById.get(item.id) ?? {
+        id: item.id,
+        item,
+        identity,
+        plaintext: null,
+        error: 'Could not decrypt this item with the current key.',
+      },
   );
   const maxRevision = decryptedDelta.reduce(
     (acc, entry) => Math.max(acc, entry.item.revision),
     merged.revision,
   );
+  const hasUnresolvedError = decryptedDelta.some((entry) => entry.error !== null);
 
-  revisions.write(identity.id, merged.revision);
+  if (!hasUnresolvedError) {
+    revisions.write(identity.id, merged.revision);
+  }
   loadedIdentities.add(identity.id);
   return {
     maxRevision,
@@ -227,21 +263,10 @@ async function syncSingleIdentity(params: {
   };
 }
 
-/**
- * Performs delta catch-up across all identities, reconciles mobile-edited
- * (`nativeStale`) items via the bridge key, backfills unbridged items, and
- * adopts mobile-only Bitwarden login ciphers into the native vault.
- */
 export async function syncAllVaultIdentities(params: {
   cryptoKey: CryptoKey;
   identities: ReadonlyArray<IdentityDTO>;
   existingItems: ReadonlyArray<DecryptedVaultItem>;
-  /**
-   * Optional per-identity item cache read and written atomically inside each
-   * `enqueueIdentity` turn (alongside `revisions`), so overlapping sync calls
-   * never merge a new empty delta onto a stale pre-queue snapshot and roll back
-   * item revisions.
-   */
   identityItemsCache?: Map<string, DecryptedVaultItem[]>;
   accountId: string | null;
   bridgeSymmetricKey: Uint8Array | null;
@@ -275,8 +300,10 @@ export async function syncAllVaultIdentities(params: {
   };
 
   try {
-    const groupResults = await Promise.all(
-      params.identities.map((identity) =>
+    const groupResults = await runWithConcurrency(
+      params.identities,
+      SYNC_CONCURRENCY,
+      (identity) =>
         params.enqueueIdentity(identity.id, async () => {
           const res = await syncSingleIdentity({
             cryptoKey: params.cryptoKey,
@@ -293,7 +320,6 @@ export async function syncAllVaultIdentities(params: {
           params.identityItemsCache?.set(identity.id, res.items);
           return res;
         }),
-      ),
     );
 
     let maxRevision = 0;
@@ -321,8 +347,8 @@ export async function syncAllVaultIdentities(params: {
                 targetIdentity =
                   params.identities.find((i) => i.origin === parsedUrl.origin) ??
                   params.identities.find((i) => i.site === parsedUrl.hostname);
-              } catch {
-                // Fallback below
+              } catch (err) {
+                void err;
               }
             }
             targetIdentity ??=
@@ -350,16 +376,35 @@ export async function syncAllVaultIdentities(params: {
               plaintext,
               error: null,
             });
-          } catch {
-            // Skip non-login or concurrently modified ciphers until next sync.
+          } catch (err) {
+            void err;
           }
         }
         if (adopted.length > 0) {
           const adoptedIds = new Set(adopted.map((e) => e.item.id));
           allItems = [...adopted, ...allItems.filter((e) => !adoptedIds.has(e.item.id))];
+          if (params.identityItemsCache) {
+            const adoptedByIdentity = new Map<string, DecryptedVaultItem[]>();
+            for (const entry of adopted) {
+              const list = adoptedByIdentity.get(entry.identity.id);
+              if (list) {
+                list.push(entry);
+              } else {
+                adoptedByIdentity.set(entry.identity.id, [entry]);
+              }
+            }
+            for (const [identityId, entries] of adoptedByIdentity) {
+              const entryIds = new Set(entries.map((e) => e.item.id));
+              const existingCached = params.identityItemsCache.get(identityId) ?? [];
+              params.identityItemsCache.set(identityId, [
+                ...entries,
+                ...existingCached.filter((e) => !entryIds.has(e.item.id)),
+              ]);
+            }
+          }
         }
-      } catch {
-        // Best-effort pending cipher adoption.
+      } catch (err) {
+        void err;
       }
     }
 
@@ -369,10 +414,6 @@ export async function syncAllVaultIdentities(params: {
   }
 }
 
-/**
- * Encrypts and persists a new or edited vault item (plus optional Bitwarden
- * dual-write syncCipher) via `@clavis/shared` `sealVaultItem`.
- */
 export async function saveVaultCredential(params: {
   editor: VaultEditorState;
   key: CryptoKey;
