@@ -23,7 +23,7 @@ describe('Feature Flags Control Plane (#5), Idempotency-Key (#27), & Audit PII R
       overrides: Record<string, unknown>;
     }>(initialRes);
     expect(initial.flags.cnsa2_strict).toBe(true);
-    expect(initial.flags.chaos_fault_injection).toBe(false);
+    expect(initial.flags.chaos_fault_injection).toBeUndefined();
 
     // Owner updates overrides
     const putRes = await api('/api/v1/security/flags', {
