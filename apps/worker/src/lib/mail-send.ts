@@ -264,7 +264,7 @@ async function sendViaByoProvider(
       await res.body?.cancel().catch(() => undefined);
       sendError = `${provider.name} redirect rejected (HTTP ${res.status})`;
     } else {
-      const rawErr = (await readBoundedResponseText(res, MAX_BYO_ERROR_BYTES)).slice(0, 300);
+      const rawErr = (await readBoundedResponseText(res, MAX_BYO_ERROR_BYTES)).text.slice(0, 300);
       const safeErr = scrubSecretFromText(rawErr, unwrapped.secretValue).scrubbed;
       sendError = `${provider.name} returned HTTP ${res.status}${safeErr ? `: ${safeErr}` : ''}`;
     }

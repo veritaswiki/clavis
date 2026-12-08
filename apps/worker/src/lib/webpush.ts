@@ -427,7 +427,7 @@ export async function sendWebPush(
     return { ok: true, status: response.status, expired: false, error: null };
   }
   const expired = response.status === 404 || response.status === 410;
-  const text = await readBoundedResponseText(response, MAX_WEBPUSH_ERROR_BYTES);
+  const { text } = await readBoundedResponseText(response, MAX_WEBPUSH_ERROR_BYTES);
   return {
     ok: false,
     status: response.status,
