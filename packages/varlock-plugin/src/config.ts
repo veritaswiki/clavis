@@ -30,14 +30,6 @@ export function isLocalhostHost(hostname: string): boolean {
   return isLocalhost(hostname);
 }
 
-/**
- * Strictly normalize and validate a Clavis Worker base URL.
- *
- * Security invariants:
- * - Only `https://` is accepted for remote hosts; `http://` is permitted solely
- *   for localhost / loopback addresses in local dev or tests.
- * - Embedded credentials (`user:pass@host`), paths, queries, and fragments are rejected.
- */
 export function normalizeClavisUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -88,11 +80,6 @@ export function normalizeClavisUrl(raw: string): string {
   return `${parsed.protocol}//${hostname}${parsed.port ? `:${parsed.port}` : ''}`;
 }
 
-/**
- * Validate a Clavis Agent token (`clv_ag_...`).
- * Scoped capability tokens (`clv_cap_...`) are rejected with an actionable hint
- * because Clavis forbids `jit.lease` on capability tokens.
- */
 export function validateClavisToken(raw: string): string {
   const token = raw.trim();
   if (!token) {
@@ -141,7 +128,7 @@ export function readClavisConfigFile(
     if (!raw.baseUrl.trim() || !raw.token.trim()) return null;
     return {
       baseUrl: normalizeClavisUrl(raw.baseUrl),
-      token: raw.token.trim(),
+      token: validateClavisToken(raw.token),
     };
   } catch {
     return null;
