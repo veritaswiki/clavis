@@ -20,7 +20,6 @@ import {
   setupOwner,
   verifyOwnerPassphrase,
 } from './auth';
-import { handleAppendEvents, handleReadStream, handleSaveSnapshot } from './event-store';
 import { getFeatureFlagOverrides, setFeatureFlagOverrides } from './feature-flags';
 import {
   abortIdempotency,
@@ -90,11 +89,6 @@ import { migrateAccountSchema } from './schema';
 import type { AccountState, AccountStore, SessionValidation, VaultKeyRow } from './types';
 import { getMeta } from './types';
 import { getVapidInternalResponse, getVapidPublicResponse } from './vapid-keys';
-import {
-  createAccountWorkflowStore,
-  handleListWorkflows,
-  handleSaveWorkflow,
-} from './workflow-store';
 import type { AccountSecuritySummaryRpc } from '../rpc-contracts';
 
 export async function getAccountSecuritySummary(
@@ -324,23 +318,6 @@ export async function routeAccountRequest(s: AccountStore, request: Request): Pr
     }
     if (method === 'PUT' && path === '/flags') {
       return setFeatureFlagOverrides(s, await request.json());
-    }
-
-    if (method === 'POST' && path === '/events/append') {
-      return handleAppendEvents(s, await request.json());
-    }
-    if (method === 'GET' && path === '/events/stream') {
-      return handleReadStream(s, url);
-    }
-    if (method === 'POST' && path === '/events/snapshot') {
-      return handleSaveSnapshot(s, await request.json());
-    }
-
-    if (method === 'GET' && path === '/workflows') {
-      return handleListWorkflows(s, url);
-    }
-    if (method === 'POST' && path === '/workflows') {
-      return handleSaveWorkflow(s, await request.json());
     }
 
     if (method === 'POST' && path === '/idempotency/begin') {
