@@ -6,6 +6,8 @@ import {
   DEFAULT_APPROVAL_TIMEOUT_MS,
   DEFAULT_LEASE_TTL_SECONDS,
   DEFAULT_POLL_INTERVAL_MS,
+  MAX_LEASE_TTL_SECONDS,
+  MIN_LEASE_TTL_SECONDS,
   normalizeClavisUrl,
   validateClavisToken,
 } from './config';
@@ -16,8 +18,6 @@ export function gatewayApprovalStatusPath(approvalId: string): string {
   return API_PATHS.gatewayApprovalStatus(approvalId);
 }
 
-// Self-contained published DTO interfaces (zero private workspace imports in `dist/*.d.ts`),
-// compile-time asserted against canonical shared `ApprovalRequestDTO` and `JitLeaseDTO` below.
 export interface ClavisApprovalDTO {
   id: string;
   service: string;
@@ -44,6 +44,9 @@ type AssertApprovalSubset = ApprovalRequestDTO extends ClavisApprovalDTO ? true 
 const _dtoParity: [AssertExactLease, AssertApprovalSubset] = [true, true];
 void _dtoParity;
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const MAX_REQUEST_TIMEOUT_MS = 300_000;
+
 const VALID_APPROVAL_STATUSES = new Set<ClavisApprovalDTO['status']>([
   'pending',
   'approved',
@@ -60,6 +63,7 @@ export interface ClavisGatewayClientOptions {
   now?: () => number;
   pollIntervalMs?: number;
   approvalTimeoutMs?: number;
+  requestTimeoutMs?: number;
 }
 
 export interface LeaseRequestParams {
@@ -109,13 +113,6 @@ function defaultStderr(text: string): void {
   process.stderr.write(text);
 }
 
-/**
- * Self-contained HTTPS client for Clavis AI Key-Custody Gateway JIT leases
- * and async Touch ID / Face ID approval polling.
- *
- * Security invariant: never writes or interpolates agent tokens or leased
- * secret values into stderr output or thrown errors.
- */
 export class ClavisGatewayClient {
   readonly baseUrl: string;
   private readonly token: string;
@@ -125,6 +122,7 @@ export class ClavisGatewayClient {
   private readonly now: () => number;
   private readonly pollIntervalMs: number;
   private readonly approvalTimeoutMs: number;
+  private readonly requestTimeoutMs: number;
 
   constructor(options: ClavisGatewayClientOptions) {
     this.baseUrl = normalizeClavisUrl(options.baseUrl);
@@ -135,6 +133,7 @@ export class ClavisGatewayClient {
     this.now = options.now ?? (() => Date.now());
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.approvalTimeoutMs = options.approvalTimeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS;
+    const rawRequestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     if (!Number.isFinite(this.pollIntervalMs) || this.pollIntervalMs <= 0) {
       throw new ClavisGatewayError('pollIntervalMs must be a finite positive number', {
         code: 'invalid_options',
@@ -145,6 +144,12 @@ export class ClavisGatewayClient {
         code: 'invalid_options',
       });
     }
+    if (!Number.isFinite(rawRequestTimeoutMs) || rawRequestTimeoutMs <= 0) {
+      throw new ClavisGatewayError('requestTimeoutMs must be a finite positive number', {
+        code: 'invalid_options',
+      });
+    }
+    this.requestTimeoutMs = Math.min(rawRequestTimeoutMs, MAX_REQUEST_TIMEOUT_MS);
   }
 
   async leaseSecret(params: LeaseRequestParams): Promise<ClavisLeaseDTO> {
@@ -155,8 +160,23 @@ export class ClavisGatewayClient {
       });
     }
     const ttlSeconds = params.ttlSeconds ?? DEFAULT_LEASE_TTL_SECONDS;
+    if (
+      !Number.isInteger(ttlSeconds) ||
+      ttlSeconds < MIN_LEASE_TTL_SECONDS ||
+      ttlSeconds > MAX_LEASE_TTL_SECONDS
+    ) {
+      throw new ClavisGatewayError(
+        `ttlSeconds must be an integer between ${MIN_LEASE_TTL_SECONDS} and ${MAX_LEASE_TTL_SECONDS}`,
+        { code: 'invalid_ttl' },
+      );
+    }
     const waitForApproval = Boolean(params.waitForApproval);
     const timeoutMs = params.approvalTimeoutMs ?? this.approvalTimeoutMs;
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new ClavisGatewayError('approvalTimeoutMs must be a finite positive number', {
+        code: 'invalid_options',
+      });
+    }
     let approvalId: string | undefined;
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -246,15 +266,56 @@ export class ClavisGatewayClient {
     });
   }
 
+  private async fetchJson<T>(
+    url: string,
+    init: RequestInit,
+    onNetworkError: (msg: string) => ClavisGatewayError,
+  ): Promise<{ status: number; ok: boolean; body: T | null }> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
+    let resp: Response;
+    try {
+      try {
+        resp = await this.fetchImpl(url, {
+          ...init,
+          redirect: 'error',
+          signal: controller.signal,
+        });
+      } catch (err) {
+        const msg = scrubSecretFromText(errorMessage(err, String(err)), this.token).scrubbed;
+        throw onNetworkError(msg);
+      }
+
+      let parsed: T | null = null;
+      let parseFailed = false;
+      try {
+        parsed = (await resp.json()) as T;
+      } catch (err) {
+        parseFailed = true;
+        void resp.body?.cancel()?.catch(() => {});
+        if (controller.signal.aborted) {
+          const msg = scrubSecretFromText(errorMessage(err, String(err)), this.token).scrubbed;
+          throw onNetworkError(msg);
+        }
+      }
+      if (!resp.ok && !parseFailed) {
+        void resp.body?.cancel()?.catch(() => {});
+      }
+      return { status: resp.status, ok: resp.ok, body: parsed };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private async postLease(body: {
     service: string;
     credentialId?: string;
     ttlSeconds: number;
     approvalId?: string;
   }): Promise<{ status: number; ok: boolean; body: RawLeaseResponse | null }> {
-    let resp: Response;
-    try {
-      resp = await this.fetchImpl(`${this.baseUrl}${GATEWAY_LEASE_PATH}`, {
+    return this.fetchJson<RawLeaseResponse>(
+      `${this.baseUrl}${GATEWAY_LEASE_PATH}`,
+      {
         method: 'POST',
         headers: {
           authorization: `Bearer ${this.token}`,
@@ -266,26 +327,24 @@ export class ClavisGatewayClient {
           ...(body.credentialId ? { credentialId: body.credentialId } : {}),
           ...(body.approvalId ? { approvalId: body.approvalId } : {}),
         }),
-      });
-    } catch (err) {
-      const msg = scrubSecretFromText(errorMessage(err, String(err)), this.token).scrubbed;
-      throw new ClavisGatewayError(
-        `Failed to reach Clavis gateway at ${this.baseUrl}: ${msg}`,
-        {
+      },
+      (msg) =>
+        new ClavisGatewayError(`Failed to reach Clavis gateway at ${this.baseUrl}: ${msg}`, {
           code: 'network_error',
           tip: `Verify CLAVIS_URL (${this.baseUrl}) is reachable and running Clavis.`,
-        },
-      );
-    }
-
-    const parsed = (await resp.json().catch(() => null)) as RawLeaseResponse | null;
-    return { status: resp.status, ok: resp.ok, body: parsed };
+        }),
+    );
   }
 
   private async waitForApproval(
     approval: ClavisApprovalDTO,
     timeoutMs: number,
   ): Promise<ClavisApprovalDTO> {
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new ClavisGatewayError('approvalTimeoutMs must be a finite positive number', {
+        code: 'invalid_options',
+      });
+    }
     if (typeof approval.id !== 'string' || !approval.id.trim()) {
       throw new ClavisGatewayError(
         `Clavis gateway returned an invalid approval payload for "${approval.service}"`,
@@ -305,43 +364,39 @@ export class ClavisGatewayClient {
       ? Math.min(parsedExpiry, this.now() + timeoutMs)
       : this.now() + timeoutMs;
 
-    while (this.now() < deadline) {
-      await this.sleep(this.pollIntervalMs);
-      let resp: Response;
-      try {
-        resp = await this.fetchImpl(
-          `${this.baseUrl}${gatewayApprovalStatusPath(approval.id)}`,
-          {
-            method: 'GET',
-            headers: {
-              authorization: `Bearer ${this.token}`,
-            },
+    let currentMs: number;
+    while ((currentMs = this.now()) < deadline) {
+      await this.sleep(Math.min(this.pollIntervalMs, Math.max(0, deadline - currentMs)));
+      const response = await this.fetchJson<RawApprovalStatusResponse>(
+        `${this.baseUrl}${gatewayApprovalStatusPath(approval.id)}`,
+        {
+          method: 'GET',
+          headers: {
+            authorization: `Bearer ${this.token}`,
           },
-        );
-      } catch (err) {
-        const msg = scrubSecretFromText(errorMessage(err, String(err)), this.token).scrubbed;
-        throw new ClavisGatewayError(
-          `Failed while polling Clavis approval "${approval.id}": ${msg}`,
-          { code: 'approval_poll_network_error', approvalId: approval.id },
-        );
-      }
+        },
+        (msg) =>
+          new ClavisGatewayError(
+            `Failed while polling Clavis approval "${approval.id}": ${msg}`,
+            { code: 'approval_poll_network_error', approvalId: approval.id },
+          ),
+      );
 
-      const payload = (await resp.json().catch(() => null)) as RawApprovalStatusResponse | null;
-      if (!resp.ok) {
-        this.throwHttpError(resp.status, approval.service, payload?.error);
+      if (!response.ok) {
+        this.throwHttpError(response.status, approval.service, response.body?.error);
       }
-      if (payload?.approval) {
+      if (response.body?.approval) {
         if (
-          typeof payload.approval.status !== 'string' ||
-          !VALID_APPROVAL_STATUSES.has(payload.approval.status)
+          typeof response.body.approval.status !== 'string' ||
+          !VALID_APPROVAL_STATUSES.has(response.body.approval.status)
         ) {
           throw new ClavisGatewayError(
             `Clavis gateway returned an invalid approval status for "${approval.id}"`,
-            { status: resp.status, code: 'invalid_approval_response', approvalId: approval.id },
+            { status: response.status, code: 'invalid_approval_response', approvalId: approval.id },
           );
         }
-        if (payload.approval.status !== 'pending') {
-          return payload.approval;
+        if (response.body.approval.status !== 'pending') {
+          return response.body.approval;
         }
       }
     }

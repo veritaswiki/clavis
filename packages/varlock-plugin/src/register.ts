@@ -202,15 +202,10 @@ function computeEffectiveCacheMs(
   if (!leaseExpiresAt) return configuredMs;
   const parsedExpiry = Date.parse(leaseExpiresAt);
   if (!Number.isFinite(parsedExpiry)) return configuredMs;
-  // Never serve a cached JIT lease past its real Clavis expiry (with a 5s safety margin).
   const remainingMs = Math.max(0, parsedExpiry - nowMs - 5_000);
   return Math.min(configuredMs, remainingMs);
 }
 
-/**
- * Register `@initClavis`, `clavis()`, `@type=clavisToken`, and `@type=clavisUrl`
- * on the active Varlock plugin context.
- */
 export function registerClavisPlugin(
   pluginLib: VarlockPluginLib,
   runtime: ClavisPluginRuntimeOverrides = {},
@@ -302,7 +297,10 @@ export function registerClavisPlugin(
       cacheTtlResolver,
       configPathResolver,
     }) {
-      const instance = instances[id]!;
+      const instance = instances[id];
+      if (!instance) {
+        throw new SchemaError(`Clavis plugin instance with id "${id}" is not initialized`);
+      }
       const configPath = await resolveOption(configPathResolver, nonEmptyString);
       if (configPath !== undefined) instance.configPath = configPath;
 
@@ -464,7 +462,10 @@ export function registerClavisPlugin(
       waitForApprovalResolver,
       credentialIdResolver,
     }) {
-      const selectedInstance = instances[instanceId]!;
+      const selectedInstance = instances[instanceId];
+      if (!selectedInstance) {
+        throw new SchemaError(`Clavis plugin instance id "${instanceId}" not found`);
+      }
       const resolvedService = await serviceResolver.resolve();
       if (typeof resolvedService !== 'string' || !resolvedService.trim()) {
         throw new SchemaError('Expected Clavis service name to resolve to a non-empty string');
