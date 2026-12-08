@@ -14,6 +14,10 @@ import { apiError, extractBearerToken } from '../lib/http';
 import { parseJson, parseOAuthFormOrJson } from '../lib/validate';
 import { requireAuth, requireWeb, resolveAuth } from '../middleware';
 
+const MAX_BASIC_AUTH_HEADER_LENGTH = 4096;
+const MAX_CLIENT_ID_LENGTH = 128;
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
 const federatedClaimsSchema = z
   .object({
     memorySpaces: z.array(z.string().min(1).max(64)).max(32).optional(),
@@ -45,6 +49,50 @@ const authorizeDecisionSchema = z.object({
   federatedClaims: federatedClaimsSchema.nullable().optional(),
 });
 
+interface OidcAuthorizeValidationInput {
+  clientId?: string | null;
+  redirectUri?: string | null;
+  responseType?: string | null;
+  scope?: string | null;
+  state?: string | null;
+  nonce?: string | null;
+  codeChallenge?: string | null;
+  codeChallengeMethod?: string | null;
+}
+
+function oidcAuthorizeInputFromQuery(q: Record<string, string>): OidcAuthorizeValidationInput {
+  return {
+    clientId: q.client_id ?? null,
+    redirectUri: q.redirect_uri ?? null,
+    responseType: q.response_type ?? null,
+    scope: q.scope ?? null,
+    state: q.state ?? null,
+    nonce: q.nonce ?? null,
+    codeChallenge: q.code_challenge ?? null,
+    codeChallengeMethod: q.code_challenge_method ?? null,
+  };
+}
+
+function validateOidcAuthorize(
+  env: AppEnv['Bindings'],
+  input: OidcAuthorizeValidationInput,
+): Promise<AuthorizeValidationResult> {
+  return doRpcJson<AuthorizeValidationResult>('account.validateOidcAuthorize', () =>
+    getAccountStub(env).validateOidcAuthorizeRpc(
+      JSON.stringify({
+        clientId: input.clientId ?? null,
+        redirectUri: input.redirectUri ?? null,
+        responseType: input.responseType ?? null,
+        scope: input.scope ?? null,
+        state: input.state ?? null,
+        nonce: input.nonce ?? null,
+        codeChallenge: input.codeChallenge ?? null,
+        codeChallengeMethod: input.codeChallengeMethod ?? null,
+      }),
+    ),
+  );
+}
+
 function buildRedirectUrl(baseUri: string, params: Record<string, string | null | undefined>): string {
   const url = new URL(baseUri);
   for (const [key, value] of Object.entries(params)) {
@@ -59,7 +107,7 @@ function parseBasicClientAuth(header: string | undefined): {
   clientId: string;
   clientSecret: string;
 } | null {
-  if (!header) return null;
+  if (!header || header.length > MAX_BASIC_AUTH_HEADER_LENGTH) return null;
   const match = /^Basic\s+([A-Za-z0-9+/=]+)$/i.exec(header.trim());
   if (!match) return null;
   try {
@@ -67,10 +115,17 @@ function parseBasicClientAuth(header: string | undefined): {
     const sep = decoded.indexOf(':');
     if (sep <= 0) return null;
     const decodeFormPart = (v: string) => decodeURIComponent(v.replace(/\+/g, '%20'));
-    return {
-      clientId: decodeFormPart(decoded.slice(0, sep)),
-      clientSecret: decodeFormPart(decoded.slice(sep + 1)),
-    };
+    const clientId = decodeFormPart(decoded.slice(0, sep));
+    const clientSecret = decodeFormPart(decoded.slice(sep + 1));
+    if (
+      !clientId ||
+      clientId.length > MAX_CLIENT_ID_LENGTH ||
+      CONTROL_CHAR_RE.test(clientId) ||
+      CONTROL_CHAR_RE.test(clientSecret)
+    ) {
+      return null;
+    }
+    return { clientId, clientSecret };
   } catch {
     return null;
   }
@@ -141,23 +196,10 @@ oidcPublicRoutes.get('/oauth/jwks', async (c) => {
 });
 
 oidcPublicRoutes.get('/oauth/authorize', async (c) => {
-  const q = c.req.query();
-  const checked = await doRpcJson<AuthorizeValidationResult>('account.validateOidcAuthorize', () =>
-    getAccountStub(c.env).validateOidcAuthorizeRpc(
-      JSON.stringify({
-        clientId: q.client_id ?? null,
-        redirectUri: q.redirect_uri ?? null,
-        responseType: q.response_type ?? null,
-        scope: q.scope ?? null,
-        state: q.state ?? null,
-        nonce: q.nonce ?? null,
-        codeChallenge: q.code_challenge ?? null,
-        codeChallengeMethod: q.code_challenge_method ?? null,
-      }),
-    ),
-  );
+  const checked = await validateOidcAuthorize(c.env, oidcAuthorizeInputFromQuery(c.req.query()));
 
   if (!checked.ok || !checked.context) {
+    c.header('Cache-Control', 'no-store');
     if (checked.canRedirect && checked.redirectUri) {
       return c.redirect(
         buildRedirectUrl(checked.redirectUri, {
@@ -174,6 +216,7 @@ oidcPublicRoutes.get('/oauth/authorize', async (c) => {
         error_description: checked.errorDescription ?? 'Invalid authorization request',
       },
       400,
+      { 'Cache-Control': 'no-store' },
     );
   }
 
@@ -312,6 +355,14 @@ oidcAdminRoutes.post('/clients', async (c) => {
 
 oidcAdminRoutes.delete('/clients/:clientId', async (c) => {
   const clientId = c.req.param('clientId');
+  if (
+    !clientId ||
+    clientId.trim().length === 0 ||
+    clientId.length > MAX_CLIENT_ID_LENGTH ||
+    CONTROL_CHAR_RE.test(clientId)
+  ) {
+    return apiError(c, 400, 'invalid_client_id', 'Invalid clientId parameter');
+  }
   const ip = requestIp(c);
   const result = await doRpcJson<{ ok: true }>('account.deleteOidcClient', () =>
     getAccountStub(c.env).deleteOidcClientRpc(clientId, ip),
@@ -320,21 +371,7 @@ oidcAdminRoutes.delete('/clients/:clientId', async (c) => {
 });
 
 oidcAdminRoutes.get('/authorize/context', async (c) => {
-  const q = c.req.query();
-  const checked = await doRpcJson<AuthorizeValidationResult>('account.validateOidcAuthorize', () =>
-    getAccountStub(c.env).validateOidcAuthorizeRpc(
-      JSON.stringify({
-        clientId: q.client_id ?? null,
-        redirectUri: q.redirect_uri ?? null,
-        responseType: q.response_type ?? null,
-        scope: q.scope ?? null,
-        state: q.state ?? null,
-        nonce: q.nonce ?? null,
-        codeChallenge: q.code_challenge ?? null,
-        codeChallengeMethod: q.code_challenge_method ?? null,
-      }),
-    ),
-  );
+  const checked = await validateOidcAuthorize(c.env, oidcAuthorizeInputFromQuery(c.req.query()));
   if (!checked.ok || !checked.context) {
     return apiError(
       c,
@@ -350,20 +387,7 @@ oidcAdminRoutes.post('/authorize/decision', async (c) => {
   const data = await parseJson(c, authorizeDecisionSchema);
 
   if (data.action === 'deny') {
-    const checked = await doRpcJson<AuthorizeValidationResult>('account.validateOidcAuthorize', () =>
-      getAccountStub(c.env).validateOidcAuthorizeRpc(
-        JSON.stringify({
-          clientId: data.clientId,
-          redirectUri: data.redirectUri,
-          responseType: data.responseType,
-          scope: data.scope,
-          state: data.state ?? null,
-          nonce: data.nonce ?? null,
-          codeChallenge: data.codeChallenge,
-          codeChallengeMethod: data.codeChallengeMethod,
-        }),
-      ),
-    );
+    const checked = await validateOidcAuthorize(c.env, data);
     if (!checked.ok || !checked.context) {
       return apiError(
         c,

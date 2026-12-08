@@ -2,14 +2,7 @@ import { redactString, type MailManageAction } from '@clavis/shared';
 import type { ZodError } from 'zod';
 import { isUuid } from './ids';
 
-/**
- * Anthropic MCP 4 Laws enforcement primitives for Clavis Remote MCP (`/mcp`):
- * 1. Actionable Error Messages (structured field, allowed enum values, concrete next-step hint).
- * 2. Bounded Tool Output / Tool-Result Clearing (UTF-8 byte budget + recoverable summary + preview).
- * 3. Lethal-Trifecta Egress Convergence (secret-safe scrubbing across ALL success/refusal/error paths
- *    + fail-closed rejection of caller-supplied raw credential smuggling headers).
- */
-
+export const MCP_MAX_REQUEST_BODY_BYTES = 262_144;
 export const MCP_MAX_TOOL_RESULT_BYTES = 16_384;
 export const MCP_REDACTION_MARKER = '[REDACTED_BY_CLAVIS]';
 
@@ -46,10 +39,6 @@ const MAIL_MESSAGE_ACTIONS: ReadonlySet<string> = new Set([
   'delete',
 ]);
 
-/**
- * Headers that agents MUST NEVER supply directly in `clavis_http_request`.
- * Clavis injects real credentials at the Cloudflare edge ("No Keys in the AI").
- */
 export const FORBIDDEN_MCP_CALLER_HEADERS: ReadonlySet<string> = new Set([
   'authorization',
   'proxy-authorization',
@@ -102,17 +91,86 @@ export interface ActionableRpcErrorPayload {
   };
 }
 
+export type BoundedJsonBodyResult =
+  | { ok: true; value: unknown }
+  | { ok: false; reason: 'too_large' | 'invalid_json' };
+
 const encoder = new TextEncoder();
 
 export function utf8ByteLength(text: string): number {
   return encoder.encode(text).byteLength;
 }
 
-/**
- * Scrubs raw secrets, Bearer/Basic auth headers, JWTs, PEM blocks, cookies, provider API
- * keys, Clavis tokens (`clv_ag_*`, `clv_cap_*`, `clvs_*`, `clvat_*`), and explicit runtime
- * secrets without corrupting legitimate email addresses or hostnames in mail/API outputs.
- */
+export function isValidJsonRpcId(id: unknown): id is string | number | null | undefined {
+  if (id === undefined || id === null || typeof id === 'string') {
+    return true;
+  }
+  if (typeof id === 'number') {
+    return Number.isFinite(id);
+  }
+  return false;
+}
+
+export async function readBoundedJsonBody(
+  request: Request,
+  maxBytes = MCP_MAX_REQUEST_BODY_BYTES,
+): Promise<BoundedJsonBodyResult> {
+  const contentLengthHeader = request.headers.get('content-length');
+  if (contentLengthHeader !== null) {
+    const parsedLength = Number(contentLengthHeader.trim());
+    if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
+      if (request.body) {
+        await request.body.cancel().catch(() => undefined);
+      }
+      return { ok: false, reason: 'too_large' };
+    }
+  }
+
+  let rawText: string;
+  try {
+    if (request.body) {
+      const reader = request.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => undefined);
+            return { ok: false, reason: 'too_large' };
+          }
+          chunks.push(value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      const combined = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        combined.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      rawText = new TextDecoder().decode(combined);
+    } else {
+      rawText = await request.text();
+      if (utf8ByteLength(rawText) > maxBytes) {
+        return { ok: false, reason: 'too_large' };
+      }
+    }
+  } catch {
+    return { ok: false, reason: 'invalid_json' };
+  }
+
+  try {
+    return { ok: true, value: JSON.parse(rawText) as unknown };
+  } catch {
+    return { ok: false, reason: 'invalid_json' };
+  }
+}
+
 export function scrubMcpText(
   text: string,
   extraSecrets: readonly string[] = [],
@@ -141,10 +199,19 @@ export function scrubMcpText(
   return out;
 }
 
-/**
- * Builds a JSON-RPC 2.0 actionable error payload with secret-safe scrubbing across
- * `message` and `error.data.hint`.
- */
+export function formatSanitizedMcpError(
+  err: unknown,
+  extraSecrets: readonly string[] = [],
+): { errorName: string; errorMessage: string } {
+  const rawName = err instanceof Error && err.name ? err.name : 'Error';
+  const rawMessage =
+    err instanceof Error ? err.message : typeof err === 'string' ? err : 'Unknown error';
+  return {
+    errorName: scrubMcpText(rawName, extraSecrets).slice(0, 120),
+    errorMessage: scrubMcpText(rawMessage, extraSecrets).slice(0, 512),
+  };
+}
+
 export function buildActionableRpcError(
   id: string | number | null | undefined,
   code: number,
@@ -202,10 +269,6 @@ export function formatZodActionableError(
   });
 }
 
-/**
- * Detects caller-supplied raw credential headers in `clavis_http_request`.
- * Returns the first offending header name (lowercased) or `null` if clean.
- */
 export function findForbiddenMcpHeader(
   headers: Record<string, string> | undefined,
 ): string | null {
@@ -219,10 +282,6 @@ export function findForbiddenMcpHeader(
   return null;
 }
 
-/**
- * Validates `clavis_mail_manage` arguments upfront and returns an actionable error
- * if required fields or enum values are invalid, or `null` when valid.
- */
 export function validateMailManageArgs(
   id: string | number | null | undefined,
   args: Record<string, unknown>,
@@ -315,7 +374,6 @@ function extractCompactSummary(payload: unknown): Record<string, unknown> {
 function sliceUtf8Prefix(text: string, maxBytes: number): string {
   if (maxBytes <= 0) return '';
   if (utf8ByteLength(text) <= maxBytes) return text;
-  // Binary search UTF-16 code-unit length while avoiding split surrogate pairs
   let lo = 0;
   let hi = text.length;
   while (lo < hi) {
@@ -343,13 +401,6 @@ function sliceUtf8Prefix(text: string, maxBytes: number): string {
   return text.slice(0, end);
 }
 
-/**
- * Serializes, secret-scrubs, and byte-bounds an MCP tool text result.
- * - Normal payloads (`<= maxBytes`) return clean scrubbed JSON unchanged.
- * - Oversized payloads (`> maxBytes`) return a valid bounded JSON envelope with
- *   `truncated: true`, `originalBytes`, `maxBytes`, `omittedBytes`, `summary`, `preview`,
- *   and an actionable `hint`, guaranteed to fit within `maxBytes` UTF-8 bytes.
- */
 export function formatBoundedMcpToolResult(
   payload: unknown,
   options: {
@@ -393,7 +444,6 @@ export function formatBoundedMcpToolResult(
     2,
   );
 
-  // Tighten preview if JSON escaping expanded bytes beyond maxBytes
   while (utf8ByteLength(serialized) > maxBytes && preview.length > 0) {
     const excess = utf8ByteLength(serialized) - maxBytes;
     const shrinkBy = Math.max(32, Math.ceil(excess * 1.25));
