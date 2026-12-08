@@ -21,22 +21,19 @@ import { extractBearerToken } from '../lib/http';
 import { isUuid } from '../lib/ids';
 import {
   MCP_ALLOWED_HTTP_METHODS,
+  MCP_MAX_REQUEST_BODY_BYTES,
   MCP_SUPPORTED_METHODS,
   actionableHintForDoError,
   buildActionableRpcError,
   findForbiddenMcpHeader,
   formatBoundedMcpToolResult,
+  formatSanitizedMcpError,
   formatZodActionableError,
+  isValidJsonRpcId,
+  readBoundedJsonBody,
+  scrubMcpText,
   validateMailManageArgs,
 } from '../lib/mcp-contract';
-
-/**
- * Single Remote MCP Endpoint (`https://clavis.yourdomain.com/mcp`, Blueprint Section 7.2).
- *
- * Implements the MCP Streamable HTTP JSON-RPC 2.0 transport with Anthropic MCP 4 Laws:
- * actionable errors, bounded tool outputs, and secret-scrubbed lethal-trifecta egress
- * convergence. Plaintext keys never cross this boundary.
- */
 
 interface JsonRpcRequest {
   jsonrpc?: string;
@@ -211,6 +208,9 @@ mcpRoutes.get('/', (c) =>
 );
 
 mcpRoutes.post('/', async (c) => {
+  c.header('Cache-Control', 'no-store');
+  c.header('X-Content-Type-Options', 'nosniff');
+
   const callerToken = extractBearerToken(c.req.header('authorization') ?? '');
   const extraSecrets = callerToken ? [callerToken] : [];
 
@@ -250,10 +250,19 @@ mcpRoutes.post('/', async (c) => {
     );
   }
 
-  let raw: unknown;
-  try {
-    raw = await c.req.json();
-  } catch {
+  const parsedBody = await readBoundedJsonBody(c.req.raw, MCP_MAX_REQUEST_BODY_BYTES);
+  if (!parsedBody.ok) {
+    if (parsedBody.reason === 'too_large') {
+      return c.json(
+        buildActionableRpcError(null, -32600, {
+          category: 'parse',
+          summary: `Invalid Request: request body exceeds the ${MCP_MAX_REQUEST_BODY_BYTES}-byte limit.`,
+          hint: 'Reduce the JSON-RPC request payload size to 256 KiB or less and retry.',
+          extraSecrets,
+        }),
+        413,
+      );
+    }
     return c.json(
       buildActionableRpcError(null, -32700, {
         category: 'parse',
@@ -267,7 +276,7 @@ mcpRoutes.post('/', async (c) => {
     );
   }
 
-  // M5: Reject JSON null, arrays, primitives, or non-2.0 JSON-RPC requests
+  const raw = parsedBody.value;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return c.json(
       buildActionableRpcError(null, -32600, {
@@ -281,7 +290,22 @@ mcpRoutes.post('/', async (c) => {
       400,
     );
   }
-  const body = raw as JsonRpcRequest;
+
+  const rawRecord = raw as Record<string, unknown>;
+  if (!isValidJsonRpcId(rawRecord.id)) {
+    return c.json(
+      buildActionableRpcError(null, -32600, {
+        category: 'parse',
+        field: 'id',
+        summary: 'Invalid Request: "id" must be a string, finite number, or null.',
+        hint: 'Use a string, finite number, or null for the JSON-RPC "id" field (or omit it for notifications).',
+        extraSecrets,
+      }),
+      400,
+    );
+  }
+
+  const body = rawRecord as JsonRpcRequest;
   const { id, method, params, jsonrpc } = body;
   if (jsonrpc !== '2.0') {
     return c.json(
@@ -571,7 +595,27 @@ mcpRoutes.post('/', async (c) => {
           err.status as 400,
         );
       }
-      console.error('MCP handler error', err);
+      const sanitized = formatSanitizedMcpError(err, extraSecrets);
+      const reqCtx = c.get('requestContext');
+      const logFields = {
+        event: 'mcp.handler_error',
+        toolName: scrubMcpText(toolName, extraSecrets),
+        principalKind: principal.kind,
+        errorName: sanitized.errorName,
+        errorMessage: sanitized.errorMessage,
+      };
+      if (reqCtx) {
+        reqCtx.logger.error('MCP handler error', logFields);
+      } else {
+        console.error(
+          JSON.stringify({
+            level: 'error',
+            message: 'MCP handler error',
+            timestamp: new Date().toISOString(),
+            fields: logFields,
+          }),
+        );
+      }
       return c.json(
         buildActionableRpcError(id, -32603, {
           category: 'internal',
