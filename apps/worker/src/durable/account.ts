@@ -98,7 +98,6 @@ import {
 } from './account/sessions-pairing';
 import type { AccountState, AccountStore, SessionValidation } from './account/types';
 import { ensureVapidRecord } from './account/vapid-keys';
-import { createAccountWorkflowStore } from './account/workflow-store';
 import type {
   AccountAuditRpcInput,
   AccountDORpc,
@@ -510,12 +509,6 @@ export class AccountDO extends DurableObject<Env> implements AccountDORpc {
   override async alarm(): Promise<void> {
     purgeExpiredIdempotencyKeys(this.store);
     purgeStaleAnomalySignals(this.store);
-    const wfStore = createAccountWorkflowStore(this.store);
-    wfStore.runMaintenance();
-    const remaining = wfStore.listRecoverable();
-    if (remaining.length > 0) {
-      await wfStore.ensureRecoveryAlarm();
-    }
   }
 
   override async fetch(request: Request): Promise<Response> {
