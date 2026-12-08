@@ -1,5 +1,9 @@
 import { Hono } from 'hono';
-import type { MailAttachmentDTO, MailDetailDTO } from '@clavis/shared';
+import {
+  MAX_RAW_EMAIL_BYTES,
+  type MailAttachmentDTO,
+  type MailDetailDTO,
+} from '@clavis/shared';
 import type { AppEnv } from '../env';
 import {
   buildContentDisposition,
@@ -13,6 +17,9 @@ import { isUuid } from '../lib/ids';
 import { deleteIdentityMail, setIdentityMailArchived } from '../lib/mail-ops';
 import { mailR2Keys } from '../lib/r2-keys';
 import { requireAuth, requireWeb } from '../middleware';
+
+const MAX_HTML_BODY_BYTES = 5 * 1024 * 1024;
+const MAX_ATTACHMENT_INDEX = 256;
 
 const mail = new Hono<AppEnv>();
 
@@ -55,6 +62,10 @@ mail.get('/:id/body', async (c) => {
   if (!key) return c.json({ html: null, text: detail.textBody, imagesBlocked: !images });
   const object = await c.env.MAIL_BUCKET.get(key);
   if (!object) throw new ApiError(404, 'mail_body_missing', 'The stored message body is unavailable');
+  if (object.size > MAX_HTML_BODY_BYTES) {
+    await object.body?.cancel?.().catch(() => undefined);
+    throw new ApiError(413, 'mail_body_too_large', 'Stored message body exceeds size limit');
+  }
   return c.json({
     html: await object.text(),
     text: detail.textBody,
@@ -80,6 +91,7 @@ mail.get('/:id/raw', async (c) => {
       'Content-Type': 'message/rfc822',
       'Content-Length': String(object.size),
       'Content-Disposition': `attachment; filename="clavis-${detail.id}.eml"`,
+      'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-store',
     },
   });
@@ -96,13 +108,17 @@ mail.get('/:id/attachments/:index', async (c) => {
     );
   }
   const rawIndex = c.req.param('index');
-  if (!/^\d+$/.test(rawIndex)) {
+  const index = /^\d+$/.test(rawIndex) ? Number(rawIndex) : Number.NaN;
+  if (!Number.isSafeInteger(index) || index > MAX_ATTACHMENT_INDEX) {
     throw new ApiError(400, 'invalid_attachment_index', 'Attachment index must be a non-negative integer');
   }
-  const index = Number(rawIndex);
   const detail = await getMailDetail(c.env, identityId, c.req.param('id'));
   const object = await c.env.MAIL_BUCKET.get(detail.r2Key);
   if (!object) throw new ApiError(404, 'mail_raw_missing', 'The raw message is unavailable');
+  if (object.size > MAX_RAW_EMAIL_BYTES) {
+    await object.body?.cancel?.().catch(() => undefined);
+    throw new ApiError(413, 'mail_raw_too_large', 'Stored raw message exceeds size limit');
+  }
 
   const parsed = await parseAttachmentsFromRawEmail(await object.arrayBuffer());
   const found = parsed[index];
@@ -148,8 +164,12 @@ mail.get('/:id', async (c) => {
   if (!attachmentsIndexed && attachments.length === 0 && c.env.MAIL_BUCKET) {
     const object = await c.env.MAIL_BUCKET.get(r2Key);
     if (object) {
-      const parsed = await parseAttachmentsFromRawEmail(await object.arrayBuffer());
-      attachments = parsed.map((item) => item.meta);
+      if (object.size > MAX_RAW_EMAIL_BYTES) {
+        await object.body?.cancel?.().catch(() => undefined);
+      } else {
+        const parsed = await parseAttachmentsFromRawEmail(await object.arrayBuffer());
+        attachments = parsed.map((item) => item.meta);
+      }
     }
   }
 

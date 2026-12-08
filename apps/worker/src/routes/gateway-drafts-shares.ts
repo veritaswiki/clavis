@@ -9,16 +9,24 @@ import {
   sendMailDraftSchema,
   updateMailDraftSchema,
 } from '../lib/gateway-schemas';
+import { ApiError } from '../lib/http';
 import { buildDraftEml, sendMailDraft } from '../lib/mail-send';
 import { parseJson, parseOptionalJson } from '../lib/validate';
 import { requireAuth, requireWeb } from '../middleware';
 
-/**
- * Human E2E Encrypted Shares & AI/Owner Mail Drafts (CRUD, `.eml` export, zero-plaintext send).
- */
+const SAFE_ID_PARAM_RE = /^[A-Za-z0-9_-]+$/;
+const VALID_DRAFT_STATUSES = new Set(['draft', 'sent', 'discarded']);
+
+function requireIdParam(value: string, code: string, label: string): string {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 128 || !SAFE_ID_PARAM_RE.test(trimmed)) {
+    throw new ApiError(400, code, `${label} is invalid`);
+  }
+  return trimmed;
+}
+
 export const gatewayDraftsSharesRoutes = new Hono<AppEnv>();
 
-// Human E2E Encrypted Shares (owner management)
 gatewayDraftsSharesRoutes.get('/shares', requireAuth, requireWeb, async (c) => {
   const data = await doRpc('gateway.listShares', () => getGatewayStub(c.env).listSharesRpc());
   return c.json(data);
@@ -44,14 +52,17 @@ gatewayDraftsSharesRoutes.post('/shares', requireAuth, requireWeb, async (c) => 
 });
 
 gatewayDraftsSharesRoutes.delete('/shares/:id', requireAuth, requireWeb, async (c) => {
-  const shareId = c.req.param('id');
+  const shareId = requireIdParam(c.req.param('id'), 'invalid_share_id', 'Share id');
   await doRpc('gateway.revokeShare', () => getGatewayStub(c.env).revokeShareRpc(shareId));
   return c.json({ ok: true });
 });
 
-// Mail Drafts (AI-authored via mail.draft + Owner Console management & zero-plaintext sending)
 gatewayDraftsSharesRoutes.get('/mail-drafts', requireAuth, requireWeb, async (c) => {
-  const status = c.req.query('status') ?? null;
+  const rawStatus = c.req.query('status');
+  if (rawStatus !== undefined && !VALID_DRAFT_STATUSES.has(rawStatus)) {
+    throw new ApiError(400, 'invalid_draft_status', 'Draft status must be draft, sent, or discarded');
+  }
+  const status = rawStatus ?? null;
   const data = await doRpc('gateway.listMailDrafts', () =>
     getGatewayStub(c.env).listMailDraftsRpc(status),
   );
@@ -77,6 +88,7 @@ gatewayDraftsSharesRoutes.post('/mail-drafts', requireAuth, requireWeb, async (c
 });
 
 gatewayDraftsSharesRoutes.patch('/mail-drafts/:id', requireAuth, requireWeb, async (c) => {
+  const draftId = requireIdParam(c.req.param('id'), 'invalid_draft_id', 'Draft id');
   const body = await parseJson(c, updateMailDraftSchema);
   if (body.identityId) {
     const identity = await doRpc('account.getIdentity', () =>
@@ -84,7 +96,6 @@ gatewayDraftsSharesRoutes.patch('/mail-drafts/:id', requireAuth, requireWeb, asy
     );
     if (!identity) throw new DOError(404, 'identity_not_found', 'Identity not found');
   }
-  const draftId = c.req.param('id');
   const res = await doRpc('gateway.updateMailDraft', () =>
     getGatewayStub(c.env).updateMailDraftRpc(draftId, body),
   );
@@ -95,7 +106,7 @@ gatewayDraftsSharesRoutes.patch('/mail-drafts/:id', requireAuth, requireWeb, asy
 });
 
 gatewayDraftsSharesRoutes.delete('/mail-drafts/:id', requireAuth, requireWeb, async (c) => {
-  const draftId = c.req.param('id');
+  const draftId = requireIdParam(c.req.param('id'), 'invalid_draft_id', 'Draft id');
   const res = await doRpc('gateway.deleteMailDraft', () =>
     getGatewayStub(c.env).deleteMailDraftRpc(draftId),
   );
@@ -106,7 +117,7 @@ gatewayDraftsSharesRoutes.delete('/mail-drafts/:id', requireAuth, requireWeb, as
 });
 
 gatewayDraftsSharesRoutes.get('/mail-drafts/:id/eml', requireAuth, requireWeb, async (c) => {
-  const draftId = c.req.param('id');
+  const draftId = requireIdParam(c.req.param('id'), 'invalid_draft_id', 'Draft id');
   const draftRes = await doRpc('gateway.getMailDraft', () =>
     getGatewayStub(c.env).getMailDraftRpc(draftId),
   );
@@ -119,21 +130,24 @@ gatewayDraftsSharesRoutes.get('/mail-drafts/:id/eml', requireAuth, requireWeb, a
   );
   if (!identity) throw new DOError(404, 'identity_not_found', 'Identity not found');
   const eml = buildDraftEml(identity.alias, draft);
+  const safeFilenameId = draft.id.replace(/[^A-Za-z0-9_-]/g, '') || 'draft';
   return new Response(eml, {
     headers: {
       'Content-Type': 'message/rfc822; charset=utf-8',
-      'Content-Disposition': `attachment; filename="clavis-draft-${draft.id}.eml"`,
+      'Content-Disposition': `attachment; filename="clavis-draft-${safeFilenameId}.eml"`,
+      'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-store',
     },
   });
 });
 
 gatewayDraftsSharesRoutes.post('/mail-drafts/:id/send', requireAuth, requireWeb, async (c) => {
+  const draftId = requireIdParam(c.req.param('id'), 'invalid_draft_id', 'Draft id');
   const body = await parseOptionalJson(c, sendMailDraftSchema, {
     fallbackMessage: 'Invalid send request',
   });
   const out = await sendMailDraft(c.env, {
-    draftId: c.req.param('id'),
+    draftId,
     credentialId: body.credentialId,
     markSentManually: body.markSentManually,
   });
@@ -159,11 +173,10 @@ gatewayDraftsSharesRoutes.post('/mail-drafts/:id/send', requireAuth, requireWeb,
   });
 });
 
-// Public E2E Share Claim route (recipient never sends decryption key to server)
 export const publicShareRoutes = new Hono<AppEnv>();
 
 publicShareRoutes.post('/:id/claim', async (c) => {
-  const shareId = c.req.param('id');
+  const shareId = requireIdParam(c.req.param('id'), 'invalid_share_id', 'Share id');
   const res = await doRpc('gateway.claimShare', () =>
     getGatewayStub(c.env).claimShareRpc(shareId),
   );
@@ -174,14 +187,25 @@ publicShareRoutes.post('/:id/claim', async (c) => {
       res.error ?? 'Encrypted share not found',
     );
   }
+  let senderPublicKeyJwk: JsonWebKey | null = null;
+  if (res.senderPublicKeyJwkJson) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(res.senderPublicKeyJwkJson);
+    } catch {
+      throw new DOError(500, 'corrupted_share_key', 'Stored share sender key is malformed');
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new DOError(500, 'corrupted_share_key', 'Stored share sender key is malformed');
+    }
+    senderPublicKeyJwk = parsed as JsonWebKey;
+  }
   const claimed: SecretSharePublicDTO = {
     id: res.id!,
     label: res.label!,
     cryptoVersion: res.cryptoVersion!,
     envelope: res.envelope!,
-    senderPublicKeyJwk: res.senderPublicKeyJwkJson
-      ? (JSON.parse(res.senderPublicKeyJwkJson) as JsonWebKey)
-      : null,
+    senderPublicKeyJwk,
     burnAfterReading: Boolean(res.burnAfterReading),
     remainingViews: res.remainingViews ?? 0,
     expiresAt: res.expiresAt!,

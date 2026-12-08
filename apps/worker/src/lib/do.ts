@@ -11,18 +11,14 @@ export type DoResourceName = (typeof CLAVIS_DO_LOCK_ORDER)[number];
 
 const DO_INTERNAL_ORIGIN = 'https://clavis.internal';
 
-/** Default bounded liveness deadline for internal Durable Object RPC calls (ms). */
 export const DEFAULT_DO_TIMEOUT_MS = 15_000;
-
-/** Canonical DAG lock-order graph preventing cross-DO circular waits (deadlocks). */
+export const MAX_DO_TIMEOUT_MS = 120_000;
 export const CLAVIS_DO_LOCK_GRAPH = new LockOrderGraph(CLAVIS_DO_LOCK_ORDER);
 
-/** Create a per-request/per-saga lock scope guard enforcing `CLAVIS_DO_LOCK_ORDER`. */
 export function createDoLockGuard(): LockScopeGuard {
   return CLAVIS_DO_LOCK_GRAPH.createGuard();
 }
 
-/** Run a cross-DO operation under strict DAG lock-ordering and non-reentrancy checks. */
 export async function withDoLock<T>(
   guard: LockScopeGuard,
   resource: DoResourceName,
@@ -32,7 +28,6 @@ export async function withDoLock<T>(
 }
 
 export interface DoFetchOptions extends RequestInit {
-  /** Optional bounded timeout in ms (defaults to `DEFAULT_DO_TIMEOUT_MS`). */
   timeoutMs?: number;
 }
 
@@ -50,7 +45,6 @@ export class DOError extends Error {
   }
 }
 
-/** Any Durable Object stub (typed RPC or legacy untyped) that supports `fetch()`. */
 export type AnyDurableObjectStub = Pick<DurableObjectStub, 'fetch'>;
 
 export interface RpcJsonResult {
@@ -60,6 +54,53 @@ export interface RpcJsonResult {
   code?: string;
   error?: string;
   detailsJson?: string;
+}
+
+function resolveDoTimeoutMs(timeoutMs?: number): number {
+  if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return DEFAULT_DO_TIMEOUT_MS;
+  }
+  return Math.min(MAX_DO_TIMEOUT_MS, Math.max(1, Math.trunc(timeoutMs)));
+}
+
+function extractDoErrorFields(errObj: Record<string, unknown> | undefined): {
+  code: string;
+  message: string;
+  details: unknown;
+} {
+  const code = typeof errObj?.code === 'string' ? errObj.code : 'internal_error';
+  const message = typeof errObj?.message === 'string' ? errObj.message : 'Internal storage error';
+  let details: unknown = errObj?.details;
+  if (details === undefined && errObj) {
+    const extra: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(errObj)) {
+      if (key !== 'code' && key !== 'message' && key !== 'details' && value !== undefined) {
+        extra[key] = value;
+      }
+    }
+    if (Object.keys(extra).length > 0) details = extra;
+  }
+  return { code, message, details };
+}
+
+async function runWithDoDeadline<T>(
+  operation: string,
+  fn: () => Promise<T>,
+  timeoutMs: number | undefined,
+  detailKey: 'rpc' | 'path',
+  detailValue: string,
+): Promise<T> {
+  try {
+    return await withBoundedDeadline(fn, resolveDoTimeoutMs(timeoutMs), operation);
+  } catch (err) {
+    if (err instanceof DeadlineExceededError) {
+      throw new DOError(504, 'do_timeout', err.message, {
+        [detailKey]: detailValue,
+        timeoutMs: err.timeoutMs,
+      });
+    }
+    throw err;
+  }
 }
 
 export function parseRpcJsonObject(
@@ -92,24 +133,12 @@ export async function responseToRpcJson(response: Response): Promise<RpcJsonResu
   } catch {
     parsed = null;
   }
-  const errObj = parsed?.error;
-  const code = typeof errObj?.code === 'string' ? errObj.code : 'internal_error';
-  const error = typeof errObj?.message === 'string' ? errObj.message : 'Internal storage error';
-  let details: unknown = errObj?.details;
-  if (details === undefined && errObj) {
-    const extra: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(errObj)) {
-      if (key !== 'code' && key !== 'message' && key !== 'details' && value !== undefined) {
-        extra[key] = value;
-      }
-    }
-    if (Object.keys(extra).length > 0) details = extra;
-  }
+  const { code, message, details } = extractDoErrorFields(parsed?.error);
   return {
     ok: false,
     status: response.status,
     code,
-    error,
+    error: message,
     ...(details !== undefined ? { detailsJson: JSON.stringify(details) } : {}),
   };
 }
@@ -136,56 +165,50 @@ export async function doRpcJson<T>(
       details,
     );
   }
-  return (res.dataJson ? JSON.parse(res.dataJson) : null) as T;
+  if (!res.dataJson) return null as T;
+  try {
+    return JSON.parse(res.dataJson) as T;
+  } catch {
+    throw new DOError(502, 'invalid_do_json', 'Durable Object returned malformed JSON');
+  }
 }
 
-export async function doRpc<T>(
+export function doRpc<T>(
   label: string,
   fn: () => Promise<T>,
   timeoutMs = DEFAULT_DO_TIMEOUT_MS,
 ): Promise<T> {
-  try {
-    return await withBoundedDeadline(fn, timeoutMs, `do.rpc:${label}`);
-  } catch (err) {
-    if (err instanceof DeadlineExceededError) {
-      throw new DOError(504, 'do_timeout', err.message, {
-        rpc: label,
-        timeoutMs: err.timeoutMs,
-      });
-    }
-    throw err;
-  }
+  return runWithDoDeadline(`do.rpc:${label}`, fn, timeoutMs, 'rpc', label);
 }
 
-export async function doRawFetch(
+export function doRawFetch(
   stub: AnyDurableObjectStub,
   path: string,
   init: DoFetchOptions = {},
 ): Promise<Response> {
-  const { timeoutMs = DEFAULT_DO_TIMEOUT_MS, ...fetchInit } = init;
-  try {
-    return await withBoundedDeadline(
-      () => stub.fetch(`${DO_INTERNAL_ORIGIN}${path}`, fetchInit),
-      timeoutMs,
-      `do.fetch:${path}`,
-    );
-  } catch (err) {
-    if (err instanceof DeadlineExceededError) {
-      throw new DOError(504, 'do_timeout', err.message, {
-        path,
-        timeoutMs: err.timeoutMs,
-      });
-    }
-    throw err;
-  }
+  const { timeoutMs, ...fetchInit } = init;
+  return runWithDoDeadline(
+    `do.fetch:${path}`,
+    () => stub.fetch(`${DO_INTERNAL_ORIGIN}${path}`, fetchInit),
+    timeoutMs,
+    'path',
+    path,
+  );
 }
 
-export async function doUpgrade(
+export function doUpgrade(
   stub: AnyDurableObjectStub,
   path: string,
   headers: HeadersInit,
+  timeoutMs = DEFAULT_DO_TIMEOUT_MS,
 ): Promise<Response> {
-  return stub.fetch(new Request(`${DO_INTERNAL_ORIGIN}${path}`, { headers }));
+  return runWithDoDeadline(
+    `do.upgrade:${path}`,
+    () => stub.fetch(new Request(`${DO_INTERNAL_ORIGIN}${path}`, { headers })),
+    timeoutMs,
+    'path',
+    path,
+  );
 }
 
 export async function doJson<T>(
@@ -202,76 +225,55 @@ export async function doJson<T>(
     | { error?: Record<string, unknown> }
     | null;
   if (!response.ok) {
-    const errObj = body?.error;
-    const code = typeof errObj?.code === 'string' ? errObj.code : 'internal_error';
-    const message =
-      typeof errObj?.message === 'string' ? errObj.message : 'Internal storage error';
-    let details: unknown = errObj?.details;
-    if (details === undefined && errObj) {
-      const extra: Record<string, unknown> = {};
-      for (const [key, value] of Object.entries(errObj)) {
-        if (key !== 'code' && key !== 'message' && key !== 'details' && value !== undefined) {
-          extra[key] = value;
-        }
-      }
-      if (Object.keys(extra).length > 0) details = extra;
-    }
+    const { code, message, details } = extractDoErrorFields(body?.error);
     throw new DOError(response.status, code, message, details);
   }
   return body as T;
 }
 
-export async function doPost<T = unknown>(
+type DoBodyInit = Omit<RequestInit, 'method' | 'body'>;
+
+function doJsonWithBody<T>(
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   stub: AnyDurableObjectStub,
   path: string,
   body?: unknown,
-  init: Omit<RequestInit, 'method' | 'body'> = {},
+  init: DoBodyInit = {},
 ): Promise<T> {
   return doJson<T>(stub, path, {
     ...init,
-    method: 'POST',
+    method,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
 }
 
-export async function doPut<T = unknown>(
+export const doPost = <T = unknown>(
   stub: AnyDurableObjectStub,
   path: string,
   body?: unknown,
-  init: Omit<RequestInit, 'method' | 'body'> = {},
-): Promise<T> {
-  return doJson<T>(stub, path, {
-    ...init,
-    method: 'PUT',
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  });
-}
+  init?: DoBodyInit,
+): Promise<T> => doJsonWithBody<T>('POST', stub, path, body, init);
 
-export async function doPatch<T = unknown>(
+export const doPut = <T = unknown>(
   stub: AnyDurableObjectStub,
   path: string,
   body?: unknown,
-  init: Omit<RequestInit, 'method' | 'body'> = {},
-): Promise<T> {
-  return doJson<T>(stub, path, {
-    ...init,
-    method: 'PATCH',
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  });
-}
+  init?: DoBodyInit,
+): Promise<T> => doJsonWithBody<T>('PUT', stub, path, body, init);
 
-export async function doDelete<T = unknown>(
+export const doPatch = <T = unknown>(
   stub: AnyDurableObjectStub,
   path: string,
   body?: unknown,
-  init: Omit<RequestInit, 'method' | 'body'> = {},
-): Promise<T> {
-  return doJson<T>(stub, path, {
-    ...init,
-    method: 'DELETE',
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  });
-}
+  init?: DoBodyInit,
+): Promise<T> => doJsonWithBody<T>('PATCH', stub, path, body, init);
+
+export const doDelete = <T = unknown>(
+  stub: AnyDurableObjectStub,
+  path: string,
+  body?: unknown,
+  init?: DoBodyInit,
+): Promise<T> => doJsonWithBody<T>('DELETE', stub, path, body, init);
 
 export function internalJson(data: unknown, status = 200): Response {
   return Response.json(data, { status });

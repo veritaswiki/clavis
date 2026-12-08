@@ -20,12 +20,12 @@ import { DOError, doRpc, doRpcJson, doUpgrade } from '../lib/do';
 import { syncIdentityVaultCount } from '../lib/effects';
 import { ApiError, extractBearerToken, safeJsonObject } from '../lib/http';
 import { isUuid } from '../lib/ids';
+import { deleteR2KeysBatch } from '../lib/mail-ops';
 import { bwAttachmentR2Key } from '../lib/r2-keys';
-import { parseOAuthFormOrJson } from '../lib/validate';
+import { parseOAuthFormOrJson, readBoundedRequestBytes } from '../lib/validate';
 
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
-
-// ------------------------------------------------------------------ identity routes (/identity/*)
+const MAX_MULTIPART_OVERHEAD_BYTES = 256 * 1024;
 
 export const bitwardenIdentityRoutes = new Hono<AppEnv>();
 
@@ -65,8 +65,6 @@ bitwardenIdentityRoutes.post('/connect/token', async (c) => {
     throw error;
   }
 });
-
-// ------------------------------------------------------------------ vault API routes (/api/*)
 
 export const bitwardenApiRoutes = new Hono<AppEnv>();
 
@@ -121,7 +119,6 @@ bitwardenApiRoutes.get('/sync', async (c) => {
   return c.json(res.sync);
 });
 
-// Folders
 bitwardenApiRoutes.get('/folders', async (c) => {
   const data = await doRpcJson<BwFolderDTO[]>('vault.bwListFolders', () => getVaultStub(c.env).bwListFoldersRpc());
   return c.json({ data, continuationToken: null, object: 'list' });
@@ -160,7 +157,6 @@ bitwardenApiRoutes.delete('/folders/:id', async (c) => {
   return c.body(null, 200);
 });
 
-// Ciphers
 bitwardenApiRoutes.get('/ciphers', async (c) => {
   const origin = new URL(c.req.url).origin;
   const res = await doRpcJson<{ data: BwCipherDTO[]; revision: number }>(
@@ -245,10 +241,8 @@ bitwardenApiRoutes.delete('/ciphers/:id', async (c) => {
   }>('vault.bwHardDeleteCipher', () =>
     getVaultStub(c.env).bwHardDeleteCipherRpc(id, qs, JSON.stringify(body)),
   );
-  if (c.env.MAIL_BUCKET) {
-    for (const r2Key of result.removedR2Keys ?? []) {
-      await c.env.MAIL_BUCKET.delete(r2Key).catch(() => undefined);
-    }
+  if (c.env.MAIL_BUCKET && (result.removedR2Keys?.length ?? 0) > 0) {
+    await deleteR2KeysBatch(c.env.MAIL_BUCKET, result.removedR2Keys!);
   }
   if (result.affectedIdentityId && typeof result.nativeCount === 'number') {
     await syncIdentityVaultCount(c.env, result.affectedIdentityId, result.nativeCount);
@@ -257,7 +251,6 @@ bitwardenApiRoutes.delete('/ciphers/:id', async (c) => {
   return c.body(null, 200);
 });
 
-// Encrypted attachments (stored in R2)
 bitwardenApiRoutes.post('/ciphers/:id/attachment', async (c) => {
   const bucket = c.env.MAIL_BUCKET;
   if (!bucket) {
@@ -276,10 +269,25 @@ bitwardenApiRoutes.post('/ciphers/:id/attachment', async (c) => {
   let bytes: ArrayBuffer;
 
   if (contentType.includes('multipart/form-data')) {
+    const contentLengthHeader = c.req.header('content-length');
+    if (contentLengthHeader !== undefined) {
+      const parsedLength = Number(contentLengthHeader.trim());
+      if (
+        Number.isFinite(parsedLength) &&
+        Number.isInteger(parsedLength) &&
+        parsedLength > MAX_ATTACHMENT_BYTES + MAX_MULTIPART_OVERHEAD_BYTES
+      ) {
+        await c.req.raw.body?.cancel().catch(() => undefined);
+        throw new ApiError(400, 'invalid_attachment_size', 'Attachment must be between 1 byte and 10 MB');
+      }
+    }
     const form = await c.req.formData();
     const dataField = form.get('data');
     if (!(dataField instanceof File)) {
       throw new ApiError(400, 'invalid_attachment', 'Multipart field "data" is required');
+    }
+    if (dataField.size === 0 || dataField.size > MAX_ATTACHMENT_BYTES) {
+      throw new ApiError(400, 'invalid_attachment_size', 'Attachment must be between 1 byte and 10 MB');
     }
     const rawKey = form.get('key');
     key = typeof rawKey === 'string' && rawKey.length > 0 ? rawKey : null;
@@ -289,7 +297,11 @@ bitwardenApiRoutes.post('/ciphers/:id/attachment', async (c) => {
   } else {
     fileName = c.req.header('x-clavis-filename') ?? '';
     key = c.req.header('x-clavis-attachment-key') ?? null;
-    bytes = await c.req.arrayBuffer();
+    const { bytes: rawBytes, exceeded } = await readBoundedRequestBytes(c.req.raw, MAX_ATTACHMENT_BYTES);
+    if (exceeded || rawBytes.byteLength === 0) {
+      throw new ApiError(400, 'invalid_attachment_size', 'Attachment must be between 1 byte and 10 MB');
+    }
+    bytes = rawBytes.buffer as ArrayBuffer;
   }
 
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_ATTACHMENT_BYTES) {
@@ -338,6 +350,10 @@ bitwardenApiRoutes.get('/ciphers/:id/attachment/:attachmentId', async (c) => {
   }
   const cipherId = c.req.param('id');
   const attachmentId = c.req.param('attachmentId');
+  if (!isUuid(cipherId)) throw new ApiError(400, 'invalid_cipher_id', 'Cipher id must be a UUID');
+  if (!isUuid(attachmentId)) {
+    throw new ApiError(400, 'invalid_attachment_id', 'Attachment id must be a UUID');
+  }
   const meta = await doRpcJson<{ id: string; r2Key: string; size: number }>(
     'vault.bwGetAttachment',
     () => getVaultStub(c.env).bwGetAttachmentRpc(cipherId, attachmentId),
@@ -347,6 +363,7 @@ bitwardenApiRoutes.get('/ciphers/:id/attachment/:attachmentId', async (c) => {
   return new Response(obj.body, {
     headers: {
       'Content-Type': 'application/octet-stream',
+      'Content-Length': String(obj.size),
       'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff',
     },
@@ -356,6 +373,10 @@ bitwardenApiRoutes.get('/ciphers/:id/attachment/:attachmentId', async (c) => {
 bitwardenApiRoutes.delete('/ciphers/:id/attachment/:attachmentId', async (c) => {
   const cipherId = c.req.param('id');
   const attachmentId = c.req.param('attachmentId');
+  if (!isUuid(cipherId)) throw new ApiError(400, 'invalid_cipher_id', 'Cipher id must be a UUID');
+  if (!isUuid(attachmentId)) {
+    throw new ApiError(400, 'invalid_attachment_id', 'Attachment id must be a UUID');
+  }
   const res = await doRpcJson<{ ok: boolean; r2Key: string }>(
     'vault.bwDeleteAttachment',
     () => getVaultStub(c.env).bwDeleteAttachmentRpc(cipherId, attachmentId),
@@ -367,7 +388,6 @@ bitwardenApiRoutes.delete('/ciphers/:id/attachment/:attachmentId', async (c) => 
   return c.body(null, 200);
 });
 
-// Scoped WebSocket + SignalR notifications hub (/notifications/hub)
 export const bitwardenNotificationsRoutes = new Hono<AppEnv>();
 
 bitwardenNotificationsRoutes.post('/hub/negotiate', async (c) => {
@@ -400,8 +420,6 @@ bitwardenNotificationsRoutes.get('/hub', async (c) => {
   return doUpgrade(getRealtimeStub(c.env), `/ws?${qs.toString()}`, c.req.raw.headers);
 });
 
-// ------------------------------------------------------------------ route-local handlers
-
 async function handlePrelogin(c: Context<AppEnv>): Promise<Response> {
   const body = await safeJsonObject(c);
   const res = await doRpcJson<BwPreloginResponse>('vault.bwPrelogin', () =>
@@ -412,7 +430,6 @@ async function handlePrelogin(c: Context<AppEnv>): Promise<Response> {
 
 async function createCipher(c: Context<AppEnv>): Promise<Response> {
   const body = await safeJsonObject(c);
-  // Bitwarden /api/ciphers/create wraps the cipher in `{ cipher: {...} }`
   const payload =
     body.cipher && typeof body.cipher === 'object' && !Array.isArray(body.cipher)
       ? (body.cipher as Record<string, unknown>)
