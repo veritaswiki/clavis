@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect } from 'react';
 import { resolveSafeNextPath } from '@clavis/shared/host';
+import { loadWebEnglishNamespaces, type LazyWebNamespace } from './i18n/index';
 import { I18nProvider, useI18n } from './lib/i18n';
 import { RealtimeProvider } from './lib/realtime';
 import { RouterProvider, resolveLegacyRouteRedirect, useRouter } from './lib/router';
@@ -7,29 +8,61 @@ import { SessionProvider, useSession } from './lib/session';
 import { VaultProvider } from './lib/vault';
 import { ToastProvider } from './lib/toast';
 import { ThemeProvider } from './lib/theme';
-import { Shell } from './components/shell';
 import { ToastViewport } from './components/toast-viewport';
 import { LogoMark, Wordmark } from './components/clavis-widgets';
-import { Button, ErrorBoundary, Skeleton, SkeletonCard, StandaloneLayout } from './components/ui';
+import { Button } from './components/ui/button';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { Skeleton, SkeletonCard } from './components/ui/feedback';
+import { StandaloneLayout } from './components/ui/layout';
 import { RefreshIcon } from './components/icons';
 
+function loadRouteNamespaces(namespaces: readonly LazyWebNamespace[]): Promise<void> {
+  if (namespaces.length === 0) return Promise.resolve();
+  return loadWebEnglishNamespaces(namespaces)
+    .then(() => undefined)
+    .catch(() => undefined);
+}
+
+const Shell = lazy(() => import('./components/shell').then((m) => ({ default: m.Shell })));
 const SetupPage = lazy(() => import('./pages/setup').then((m) => ({ default: m.SetupPage })));
 const LoginPage = lazy(() => import('./pages/login').then((m) => ({ default: m.LoginPage })));
 const DashboardPage = lazy(() =>
-  import('./pages/dashboard').then((m) => ({ default: m.DashboardPage })),
+  Promise.all([import('./pages/dashboard'), loadRouteNamespaces(['workspace'])]).then(([m]) => ({
+    default: m.DashboardPage,
+  })),
 );
-const VaultPage = lazy(() => import('./pages/vault').then((m) => ({ default: m.VaultPage })));
-const MailPage = lazy(() => import('./pages/mail').then((m) => ({ default: m.MailPage })));
-const GatewayPage = lazy(() => import('./pages/gateway').then((m) => ({ default: m.GatewayPage })));
+const VaultPage = lazy(() =>
+  Promise.all([import('./pages/vault'), loadRouteNamespaces(['vault'])]).then(([m]) => ({
+    default: m.VaultPage,
+  })),
+);
+const MailPage = lazy(() =>
+  Promise.all([import('./pages/mail'), loadRouteNamespaces(['workspace'])]).then(([m]) => ({
+    default: m.MailPage,
+  })),
+);
+const GatewayPage = lazy(() =>
+  Promise.all([import('./pages/gateway'), loadRouteNamespaces(['gateway'])]).then(([m]) => ({
+    default: m.GatewayPage,
+  })),
+);
 const ShareClaimPage = lazy(() =>
   import('./pages/share').then((m) => ({ default: m.ShareClaimPage })),
 );
-const PairPage = lazy(() => import('./pages/pair').then((m) => ({ default: m.PairPage })));
+const PairPage = lazy(() =>
+  Promise.all([import('./pages/pair'), loadRouteNamespaces(['workspace'])]).then(([m]) => ({
+    default: m.PairPage,
+  })),
+);
 const SettingsPage = lazy(() =>
-  import('./pages/settings').then((m) => ({ default: m.SettingsPage })),
+  Promise.all([import('./pages/settings'), loadRouteNamespaces(['workspace', 'vault'])]).then(
+    ([m]) => ({ default: m.SettingsPage }),
+  ),
 );
 const OidcConsentPage = lazy(() =>
-  import('./pages/oidc-consent').then((m) => ({ default: m.OidcConsentPage })),
+  Promise.all([import('./pages/oidc-consent'), loadRouteNamespaces(['vault'])]).then(([m]) => ({
+    default: m.OidcConsentPage,
+  })),
 );
 const NotFoundPage = lazy(() =>
   import('./pages/not-found').then((m) => ({ default: m.NotFoundPage })),
@@ -116,21 +149,27 @@ function prefetchRoute(path: string): void {
   switch (path) {
     case '/':
       void import('./pages/dashboard');
+      void loadRouteNamespaces(['workspace']);
       break;
     case '/vault':
       void import('./pages/vault');
+      void loadRouteNamespaces(['vault']);
       break;
     case '/mail':
       void import('./pages/mail');
+      void loadRouteNamespaces(['workspace']);
       break;
     case '/gateway':
       void import('./pages/gateway');
+      void loadRouteNamespaces(['gateway']);
       break;
     case '/pair':
       void import('./pages/pair');
+      void loadRouteNamespaces(['workspace']);
       break;
     case '/settings':
       void import('./pages/settings');
+      void loadRouteNamespaces(['workspace', 'vault']);
       break;
     default:
       break;
@@ -161,23 +200,25 @@ function RouteView({ path }: { path: string }) {
   }
 
   return (
-    <Shell onPrefetchRoute={prefetchRoute}>
-      <div key={path} className="animate-panel-swap">
-        <ErrorBoundary resetKey={path}>
-          <Suspense fallback={<PageFallback />}>
-            {path === '/' ? <DashboardPage /> : null}
-            {path === '/vault' ? <VaultPage /> : null}
-            {path === '/mail' ? <MailPage /> : null}
-            {path === '/gateway' ? <GatewayPage /> : null}
-            {path === '/pair' ? <PairPage /> : null}
-            {path === '/settings' ? <SettingsPage /> : null}
-            {!['/', '/vault', '/mail', '/gateway', '/pair', '/settings'].includes(path) ? (
-              <NotFoundPage />
-            ) : null}
-          </Suspense>
-        </ErrorBoundary>
-      </div>
-    </Shell>
+    <Suspense fallback={<Splash />}>
+      <Shell onPrefetchRoute={prefetchRoute}>
+        <div key={path} className="animate-panel-swap">
+          <ErrorBoundary resetKey={path}>
+            <Suspense fallback={<PageFallback />}>
+              {path === '/' ? <DashboardPage /> : null}
+              {path === '/vault' ? <VaultPage /> : null}
+              {path === '/mail' ? <MailPage /> : null}
+              {path === '/gateway' ? <GatewayPage /> : null}
+              {path === '/pair' ? <PairPage /> : null}
+              {path === '/settings' ? <SettingsPage /> : null}
+              {!['/', '/vault', '/mail', '/gateway', '/pair', '/settings'].includes(path) ? (
+                <NotFoundPage />
+              ) : null}
+            </Suspense>
+          </ErrorBoundary>
+        </div>
+      </Shell>
+    </Suspense>
   );
 }
 

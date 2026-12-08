@@ -34,9 +34,13 @@ export default defineConfig({
           if (id.includes('/node_modules/@noble/')) {
             return 'crypto-vendor';
           }
-          const localeMatch = id.match(/\/src\/i18n\/locales\/([^/]+)\//);
+          const localeMatch = id.match(/\/src\/i18n\/locales\/([^/]+)\/([^/.]+)\./);
           if (localeMatch) {
-            return `locale-${localeMatch[1]}`;
+            const [, locale, ns] = localeMatch;
+            if (locale === 'en') {
+              return ns === 'common' ? 'locale-en' : `locale-en-${ns}`;
+            }
+            return `locale-${locale}`;
           }
           return undefined;
         },
