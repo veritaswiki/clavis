@@ -16,6 +16,7 @@ import {
 import { internalError, internalJson } from '../../lib/do';
 import type { DoSql } from '../../lib/do-sql';
 import { clampInt, futureIso, nowIso, randomToken, sha256Hex } from '../../lib/ids';
+import type { TransactionStorage } from '../../lib/kek-wrap';
 import { expireStaleApprovals } from './approvals';
 import {
   computeAgentStatus,
@@ -30,15 +31,27 @@ import {
   type RuleRow,
 } from './types';
 
-/**
- * GatewayDO agent access & control-plane store:
- * AI/device connections (+ kill switch & bearer token authentication),
- * semantic permission rules, scoped capability tokens, and summary KPIs.
- */
-export class GatewayAccessStore {
-  constructor(private readonly sql: DoSql) {}
+function parseStoredStringArray(raw: string): string[] | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== 'string')) {
+      return null;
+    }
+    return parsed as string[];
+  } catch {
+    return null;
+  }
+}
 
-  // ---------------------------------------------------------------- agents
+export class GatewayAccessStore {
+  constructor(
+    private readonly sql: DoSql,
+    private readonly storage?: TransactionStorage,
+  ) {}
+
+  private runSyncTx<T>(fn: () => T): T {
+    return this.storage ? this.storage.transactionSync(fn) : fn();
+  }
 
   listAgents(): Response {
     const rows = this.sql.all<AgentRow>('SELECT * FROM agent_connections ORDER BY created_at DESC');
@@ -105,28 +118,37 @@ export class GatewayAccessStore {
   }
 
   deleteAgent(id: string): Response {
-    this.sql.exec('DELETE FROM permission_rules WHERE agent_id = ?', id);
-    this.sql.exec('DELETE FROM trust_windows WHERE agent_id = ?', id);
-    this.sql.exec('DELETE FROM approval_requests WHERE agent_id = ?', id);
-    this.sql.exec('DELETE FROM agent_connections WHERE id = ?', id);
+    this.runSyncTx(() => {
+      this.sql.exec('DELETE FROM permission_rules WHERE agent_id = ?', id);
+      this.sql.exec('DELETE FROM trust_windows WHERE agent_id = ?', id);
+      this.sql.exec('DELETE FROM approval_requests WHERE agent_id = ?', id);
+      this.sql.exec('DELETE FROM agent_connections WHERE id = ?', id);
+    });
     return internalJson({ ok: true });
   }
 
   toggleAgentKill(id: string, body: unknown): Response {
-    const existing = this.sql.one<AgentRow>('SELECT * FROM agent_connections WHERE id = ?', id);
-    if (!existing) return internalError(404, 'agent_not_found', 'Agent connection not found');
     const input = (body ?? {}) as { killed?: boolean };
-    const killed = input.killed ?? existing.killed_at === null;
-    const now = nowIso();
-    this.sql.exec(
-      'UPDATE agent_connections SET killed_at = ?, updated_at = ? WHERE id = ?',
-      killed ? now : null,
-      now,
-      id,
-    );
-    const revokedApprovalIds = killed ? this.revokeTrustAndApprovals(id, now) : [];
-    const updated = this.sql.one<AgentRow>('SELECT * FROM agent_connections WHERE id = ?', id)!;
-    return internalJson({ ...toAgentDto(updated), revokedApprovalIds });
+    const result = this.runSyncTx(() => {
+      const existing = this.sql.one<AgentRow>('SELECT * FROM agent_connections WHERE id = ?', id);
+      if (!existing) return null;
+      const killed = input.killed ?? existing.killed_at === null;
+      const now = nowIso();
+      this.sql.exec(
+        'UPDATE agent_connections SET killed_at = ?, updated_at = ? WHERE id = ?',
+        killed ? now : null,
+        now,
+        id,
+      );
+      const revokedApprovalIds = killed ? this.revokeTrustAndApprovals(id, now) : [];
+      const updated = this.sql.one<AgentRow>('SELECT * FROM agent_connections WHERE id = ?', id)!;
+      return { updated, revokedApprovalIds };
+    });
+    if (!result) return internalError(404, 'agent_not_found', 'Agent connection not found');
+    return internalJson({
+      ...toAgentDto(result.updated),
+      revokedApprovalIds: result.revokedApprovalIds,
+    });
   }
 
   async authenticateTokenResult(
@@ -157,6 +179,11 @@ export class GatewayAccessStore {
 
     const cap = this.sql.one<CapabilityRow>('SELECT * FROM capability_tokens WHERE token_hash = ?', hash);
     if (cap) {
+      const credentialIds = parseStoredStringArray(cap.credential_ids_json);
+      const allowedTools = parseStoredStringArray(cap.allowed_tools_json);
+      if (!credentialIds || !allowedTools) {
+        return { valid: false };
+      }
       const today = todayUtc();
       const callsToday = cap.usage_date_utc === today ? cap.calls_today : 0;
       const status: AgentConnectionStatus = cap.revoked_at
@@ -175,8 +202,8 @@ export class GatewayAccessStore {
         defaultTier: cap.tier,
         expiresAt: cap.expires_at,
         killedAt: cap.revoked_at,
-        credentialIds: JSON.parse(cap.credential_ids_json) as string[],
-        allowedTools: JSON.parse(cap.allowed_tools_json) as string[],
+        credentialIds,
+        allowedTools,
         dailyCallLimit: cap.daily_call_limit,
         callsToday,
       };
@@ -190,8 +217,6 @@ export class GatewayAccessStore {
     const input = body as { token?: string } | null | undefined;
     return internalJson(await this.authenticateTokenResult(input?.token));
   }
-
-  // ---------------------------------------------------------------- rules
 
   listRules(agentId: string | null): Response {
     const rows = agentId
@@ -255,8 +280,6 @@ export class GatewayAccessStore {
     return internalJson({ ok: true });
   }
 
-  // ---------------------------------------------------------------- capability tokens
-
   listCapabilities(): Response {
     const rows = this.sql.all<CapabilityRow>(
       'SELECT * FROM capability_tokens ORDER BY created_at DESC',
@@ -267,13 +290,12 @@ export class GatewayAccessStore {
   async createCapability(body: unknown): Promise<Response> {
     const input = body as {
       label: string;
-      credentialIds: string[];
+      credentialIds: unknown[];
       allowedTools: string[];
       tier?: ApiPermissionTier;
       dailyCallLimit?: number;
       expiresInDays?: number;
     };
-    // B2 + M7: Validate explicit API-only allowedTools and reject Human-Only or non-active credentials
     const allowedApiTools = new Set<string>(CAPABILITY_API_TOOLS);
     if (
       !Array.isArray(input.allowedTools) ||
@@ -289,7 +311,37 @@ export class GatewayAccessStore {
     if (!Array.isArray(input.credentialIds) || input.credentialIds.length === 0) {
       return internalError(400, 'invalid_capability_credentials', 'Select at least one active credential');
     }
-    for (const credId of input.credentialIds) {
+    const uniqueCredentialIds: string[] = [];
+    const seenCredentialIds = new Set<string>();
+    for (const rawCredId of input.credentialIds) {
+      if (typeof rawCredId !== 'string') {
+        return internalError(
+          400,
+          'invalid_capability_credentials',
+          'Credential IDs must be non-empty strings',
+        );
+      }
+      const normalizedId = rawCredId.trim();
+      if (!normalizedId) {
+        return internalError(
+          400,
+          'invalid_capability_credentials',
+          'Credential IDs must be non-empty strings',
+        );
+      }
+      if (!seenCredentialIds.has(normalizedId)) {
+        seenCredentialIds.add(normalizedId);
+        uniqueCredentialIds.push(normalizedId);
+      }
+    }
+    if (uniqueCredentialIds.length === 0 || uniqueCredentialIds.length > 100) {
+      return internalError(
+        400,
+        'invalid_capability_credentials',
+        'Select between 1 and 100 active credentials',
+      );
+    }
+    for (const credId of uniqueCredentialIds) {
       const cred = this.sql.one<CredentialRow>('SELECT * FROM service_credentials WHERE id = ?', credId);
       if (!cred) {
         return internalError(400, 'credential_not_found', `Credential ${credId} not found`);
@@ -335,7 +387,7 @@ export class GatewayAccessStore {
       input.label.trim(),
       tokenHash,
       tokenPrefix,
-      JSON.stringify(input.credentialIds),
+      JSON.stringify(uniqueCredentialIds),
       JSON.stringify(input.allowedTools),
       input.tier ?? 'read',
       dailyCallLimit,
@@ -351,13 +403,17 @@ export class GatewayAccessStore {
   }
 
   revokeCapability(id: string): Response {
-    const now = nowIso();
-    this.sql.exec('UPDATE capability_tokens SET revoked_at = ? WHERE id = ?', now, id);
-    const revokedApprovalIds = this.revokeTrustAndApprovals(id, now);
+    const revokedApprovalIds = this.runSyncTx(() => {
+      const now = nowIso();
+      this.sql.exec(
+        'UPDATE capability_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?',
+        now,
+        id,
+      );
+      return this.revokeTrustAndApprovals(id, now);
+    });
     return internalJson({ ok: true, revokedApprovalIds });
   }
-
-  // ---------------------------------------------------------------- summary KPIs
 
   summary(): Response {
     expireStaleApprovals(this.sql);
@@ -390,7 +446,6 @@ export class GatewayAccessStore {
     return internalJson(stats);
   }
 
-  /** H7: Immediately revoke active trust windows and close open pending approvals. */
   private revokeTrustAndApprovals(principalId: string, now: string): string[] {
     this.sql.exec('DELETE FROM trust_windows WHERE agent_id = ?', principalId);
     const openPending = this.sql.all<{ id: string }>(

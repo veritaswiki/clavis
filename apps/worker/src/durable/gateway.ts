@@ -40,16 +40,6 @@ import type {
 
 export type { AgentPrincipal } from './gateway/types';
 
-/**
- * GatewayDO is the single-owner AI Key-Custody control plane (v0.1.2).
- *
- * It holds encrypted service credentials (AES-256-GCM at rest with per-DO KEK),
- * AI/device connections with expiry and kill switches, semantic permission rules
- * (credential > group > wildcard inheritance), per-tool Daily Limits circuit
- * breakers, async WebAuthn Touch ID/Face ID approval requests + trust windows,
- * immutable custody audit + cost ledger, E2E human shares, and Scoped Capability
- * Tokens for external/team agents.
- */
 export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
   private readonly sql: DoSql;
   private readonly secrets: SecretBox;
@@ -69,15 +59,14 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
     });
     this.secrets = new SecretBox(this.sql, env, ctx.storage);
     this.quotas = new QuotasAuditStore(this.sql);
-    this.credentials = new GatewayCredentialStore(this.sql, this.secrets);
-    this.access = new GatewayAccessStore(this.sql);
+    this.credentials = new GatewayCredentialStore(this.sql, this.secrets, ctx.storage);
+    this.access = new GatewayAccessStore(this.sql, ctx.storage);
     this.authorizer = new CustodyAuthorizer(this.sql, this.secrets, this.quotas, ctx.storage);
     this.approvals = new ApprovalService(this.sql, env, ctx.storage);
     this.shares = new SecretShareStore(this.sql);
     this.drafts = new MailDraftStore(this.sql);
   }
 
-  // Strongly-typed hot-path DO RPC methods (share core logic with fetch()).
   async authenticateTokenRpc(token: string): Promise<AgentAuthRpcResult> {
     return this.access.authenticateTokenResult(token);
   }
@@ -319,7 +308,6 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
     const path = url.pathname;
     const method = request.method;
 
-    // Service Credentials
     if (path === '/credentials' && method === 'GET') return this.credentials.listCredentials();
     if (path === '/credentials' && method === 'POST') return this.credentials.createCredential(await request.json());
     const credMatch = path.match(/^\/credentials\/([^/]+)$/);
@@ -329,7 +317,6 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
       if (method === 'DELETE') return this.credentials.deleteCredential(id);
     }
 
-    // Agent Connections
     if (path === '/agents' && method === 'GET') return this.access.listAgents();
     if (path === '/agents' && method === 'POST') return this.access.createAgent(await request.json());
     if (path === '/agents/authenticate' && method === 'POST') {
@@ -346,27 +333,23 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
       return this.access.toggleAgentKill(decodeURIComponent(agentKillMatch[1]), await request.json());
     }
 
-    // Semantic Permission Rules
     if (path === '/rules' && method === 'GET') return this.access.listRules(url.searchParams.get('agentId'));
     if (path === '/rules' && method === 'PUT') return this.access.upsertRule(await request.json());
     const ruleMatch = path.match(/^\/rules\/([^/]+)$/);
     if (ruleMatch && method === 'DELETE') return this.access.deleteRule(decodeURIComponent(ruleMatch[1]));
 
-    // Daily Tool Quotas & Usage
     if (path === '/quotas' && method === 'GET') return this.quotas.listQuotas();
     if (path === '/quotas' && method === 'PUT') return this.quotas.upsertQuota(await request.json());
     if (path === '/quotas/reset' && method === 'POST') {
       return this.quotas.resetQuotaCircuit(await request.json());
     }
 
-    // 4-Step Pipeline Authorize + Unwrap & Execution Recording
     if (path === '/authorize' && method === 'POST') return this.authorizer.authorizeAndUnwrap(await request.json());
     if (path === '/owner-unwrap' && method === 'POST') return this.authorizer.ownerUnwrap(await request.json());
     if (path === '/record-execution' && method === 'POST') {
       return this.quotas.recordExecution(await request.json());
     }
 
-    // Immutable Custody Audit & Cost Ledger
     if (path === '/audit' && method === 'GET') return this.quotas.listAudit(url.searchParams.get('limit'));
     if (path === '/audit/verify' && method === 'GET') return this.quotas.verifyAuditLedger();
     if (path === '/security/summary' && method === 'GET') {
@@ -379,7 +362,6 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
       });
     }
 
-    // Biometric WebAuthn Credentials + Challenges + Async Approvals + Trust Windows
     if (path === '/webauthn/challenges' && method === 'POST') {
       return this.approvals.issueWebAuthnChallenge(await request.json());
     }
@@ -410,7 +392,6 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
     const twDel = path.match(/^\/trust-windows\/([^/]+)$/);
     if (twDel && method === 'DELETE') return this.approvals.deleteTrustWindow(decodeURIComponent(twDel[1]));
 
-    // Human E2E Encrypted Shares
     if (path === '/shares' && method === 'GET') return this.shares.listShares();
     if (path === '/shares' && method === 'POST') return this.shares.createShare(await request.json());
     const shareMatch = path.match(/^\/shares\/([^/]+)$/);
@@ -418,16 +399,13 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
     const shareClaim = path.match(/^\/shares\/([^/]+)\/claim$/);
     if (shareClaim && method === 'POST') return this.shares.claimShare(decodeURIComponent(shareClaim[1]));
 
-    // Scoped Capability Tokens
     if (path === '/capabilities' && method === 'GET') return this.access.listCapabilities();
     if (path === '/capabilities' && method === 'POST') return this.access.createCapability(await request.json());
     const capDel = path.match(/^\/capabilities\/([^/]+)$/);
     if (capDel && method === 'DELETE') return this.access.revokeCapability(decodeURIComponent(capDel[1]));
 
-    // Summary KPIs
     if (path === '/summary' && method === 'GET') return this.access.summary();
 
-    // Mail Drafts
     if (path === '/mail-drafts' && method === 'GET') {
       return this.drafts.listDrafts(url.searchParams.get('status'));
     }
