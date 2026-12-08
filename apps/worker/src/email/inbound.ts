@@ -8,14 +8,15 @@ import {
   htmlToText,
   parseAuthenticationResults,
   senderAlignment,
-  type MailSummaryDTO,
 } from '@clavis/shared';
 import type { Env } from '../env';
 import { getAccountStub, getIdentityStub } from '../lib/account';
 import { DOError, doRpc } from '../lib/do';
 import { extractEmailDomain, resolveEffectiveMailDomain } from '../lib/domain';
 import { broadcastRealtime, recordAudit } from '../lib/effects';
+import { readBoundedBytes } from '../lib/fetch';
 import { nowIso, sha256Hex, sha256HexBytes } from '../lib/ids';
+import { deleteR2KeysBatch } from '../lib/mail-ops';
 import { mailR2Keys } from '../lib/r2-keys';
 import { deliverWebPushToOwner } from '../lib/webpush';
 import type { InboundMailRecord } from './types';
@@ -26,16 +27,6 @@ export function buildMailNotificationUrl(identityId: string): string {
   return `/mail?identity=${encodeURIComponent(identityId)}`;
 }
 
-/**
- * Cloudflare Email Routing catch-all handler.
- *
- * Trust comes only from the first `Authentication-Results` header, and only
- * when its authserv-id is `mx.cloudflare.net` (Cloudflare prepends it after
- * checking SPF/DKIM/DMARC). A sender-supplied header is never trusted.
- *
- * Unknown, paused, and revoked aliases are silently dropped. Bouncing them
- * would create backscatter and confirm alias existence to spammers.
- */
 export async function handleInboundEmail(
   message: ForwardableEmailMessage,
   env: Env,
@@ -69,9 +60,15 @@ async function processInbound(message: ForwardableEmailMessage, env: Env): Promi
   const identity = resolved.identity;
   if (!identity || identity.status !== 'active') return;
 
-  if (typeof message.rawSize === 'number' && message.rawSize > MAX_RAW_EMAIL_BYTES) return;
-  const raw = await new Response(message.raw).arrayBuffer();
-  if (raw.byteLength === 0 || raw.byteLength > MAX_RAW_EMAIL_BYTES) return;
+  if (typeof message.rawSize === 'number' && message.rawSize > MAX_RAW_EMAIL_BYTES) {
+    await message.raw?.cancel?.().catch(() => undefined);
+    return;
+  }
+  const rawStream =
+    message.raw instanceof ReadableStream ? message.raw : new Response(message.raw).body;
+  const { bytes: rawBytes, truncated } = await readBoundedBytes(rawStream, MAX_RAW_EMAIL_BYTES);
+  if (truncated || rawBytes.byteLength === 0) return;
+  const raw = rawBytes.buffer as ArrayBuffer;
 
   const parsed = await PostalMime.parse(raw);
   const headers = parsed.headers.map((header) => ({ key: header.key, value: header.value }));
@@ -107,76 +104,85 @@ async function processInbound(message: ForwardableEmailMessage, env: Env): Promi
   const htmlKey = bucket && html ? keys.html : null;
   const imagesKey = bucket && html ? keys.imagesHtml : null;
   const receivedAt = nowIso();
+  const uploadedKeys: string[] = [];
+  const identityStub = getIdentityStub(env, identity.id);
+  let inserted: Awaited<ReturnType<typeof identityStub.insertMailRpc>>;
+  try {
+    if (bucket) {
+      if (html) {
+        const [blocked, withImages] = await Promise.all([
+          sanitizeEmailHtml(html, { allowRemoteImages: false }),
+          sanitizeEmailHtml(html, { allowRemoteImages: true }),
+        ]);
+        if (htmlKey) {
+          await bucket.put(htmlKey, blocked, {
+            httpMetadata: { contentType: 'text/html; charset=utf-8' },
+          });
+          uploadedKeys.push(htmlKey);
+        }
+        if (imagesKey) {
+          await bucket.put(imagesKey, withImages, {
+            httpMetadata: { contentType: 'text/html; charset=utf-8' },
+          });
+          uploadedKeys.push(imagesKey);
+        }
+      }
 
-  if (bucket) {
-    if (html) {
-      const [blocked, withImages] = await Promise.all([
-        sanitizeEmailHtml(html, { allowRemoteImages: false }),
-        sanitizeEmailHtml(html, { allowRemoteImages: true }),
-      ]);
-      if (htmlKey) {
-        await bucket.put(htmlKey, blocked, {
-          httpMetadata: { contentType: 'text/html; charset=utf-8' },
-        });
-      }
-      if (imagesKey) {
-        await bucket.put(imagesKey, withImages, {
-          httpMetadata: { contentType: 'text/html; charset=utf-8' },
-        });
-      }
+      await bucket.put(rawKey, raw, {
+        httpMetadata: { contentType: 'message/rfc822' },
+        customMetadata: {
+          from: fromAddress,
+          to: recipient,
+          trust,
+          receivedAt,
+        },
+      });
+      uploadedKeys.push(rawKey);
     }
 
-    await bucket.put(rawKey, raw, {
-      httpMetadata: { contentType: 'message/rfc822' },
-      customMetadata: {
-        from: fromAddress,
-        to: recipient,
-        trust,
-        receivedAt,
-      },
-    });
-  }
+    const record: InboundMailRecord = {
+      id,
+      identityId: identity.id,
+      messageIdHash,
+      rfcMessageId: messageId ? messageId.slice(0, 500) : null,
+      fromAddress,
+      fromName,
+      replyTo,
+      toAddress: recipient,
+      subject,
+      receivedAt,
+      auth,
+      trust,
+      senderAlignment: alignment,
+      otpCode: primaryOtp?.code ?? null,
+      otpConfidence: primaryOtp?.confidence ?? null,
+      links: signals.links,
+      attachments,
+      r2Key: rawKey,
+      imagesKey,
+      size: rawBytes.byteLength,
+      snippet: makeSnippet(text, subject),
+      hasHtml: Boolean(bucket && html),
+      textBody: text,
+    };
 
-  const record: InboundMailRecord = {
-    id,
-    identityId: identity.id,
-    messageIdHash,
-    rfcMessageId: messageId ? messageId.slice(0, 500) : null,
-    fromAddress,
-    fromName,
-    replyTo,
-    toAddress: recipient,
-    subject,
-    receivedAt,
-    auth,
-    trust,
-    senderAlignment: alignment,
-    otpCode: primaryOtp?.code ?? null,
-    otpConfidence: primaryOtp?.confidence ?? null,
-    links: signals.links,
-    attachments,
-    r2Key: rawKey,
-    imagesKey,
-    size: raw.byteLength,
-    snippet: makeSnippet(text, subject),
-    hasHtml: Boolean(bucket && html),
-    textBody: text,
-  };
-
-  const identityStub = getIdentityStub(env, identity.id);
-  const inserted = await doRpc('identity.insertMail', () => identityStub.insertMailRpc(record));
-  if (!inserted.ok || !inserted.message) {
-    throw new DOError(
-      inserted.status ?? 400,
-      inserted.code ?? 'invalid_mail',
-      inserted.error ?? 'Mail record is incomplete',
-    );
+    inserted = await doRpc('identity.insertMail', () => identityStub.insertMailRpc(record));
+    if (!inserted.ok || !inserted.message) {
+      throw new DOError(
+        inserted.status ?? 400,
+        inserted.code ?? 'invalid_mail',
+        inserted.error ?? 'Mail record is incomplete',
+      );
+    }
+  } catch (error) {
+    if (bucket && uploadedKeys.length > 0) {
+      await deleteR2KeysBatch(bucket, uploadedKeys);
+    }
+    throw error;
   }
   if (inserted.duplicate) {
-    // Clean up freshly written R2 objects so duplicate deliveries never orphan storage.
-    if (bucket) {
-      const orphanKeys = [rawKey, ...(htmlKey ? [htmlKey] : []), ...(imagesKey ? [imagesKey] : [])];
-      await Promise.all(orphanKeys.map((k) => bucket.delete(k).catch(() => undefined)));
+    if (bucket && uploadedKeys.length > 0) {
+      await deleteR2KeysBatch(bucket, uploadedKeys);
     }
     return;
   }
@@ -202,10 +208,6 @@ async function processInbound(message: ForwardableEmailMessage, env: Env): Promi
     message: inserted.message,
   });
 
-  // Optional OTP fast-forward for iOS/macOS native Mail AutoFill (default OFF).
-  // Strict fail-closed gate: requires trusted Cloudflare auth with SPF=pass,
-  // DKIM=pass, DMARC=pass, verified trust, exact/subdomain sender alignment,
-  // and high-confidence OTP.
   if (
     canForwardOtpMail({
       auth,
@@ -231,10 +233,6 @@ async function processInbound(message: ForwardableEmailMessage, env: Env): Promi
     }
   }
 
-  // Optional encrypted Web Push (RFC 8291 + VAPID RFC 8292). Never puts raw OTP
-  // codes or sensitive links into the push payload sent through FCM/APNs.
-  // Fast-paths when no device subscriptions exist; auto-resolves DO-managed
-  // VAPID keys when explicit Worker Secrets are not configured.
   try {
     const aligned = alignment === 'aligned' || alignment === 'subdomain';
     const body =

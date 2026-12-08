@@ -13,7 +13,7 @@ import type { Env } from '../env';
 import { getGatewayStub } from './account';
 import { doRpc } from './do';
 import { broadcastRealtime } from './effects';
-import { fetchWithTimeout } from './fetch';
+import { fetchWithTimeout, readBoundedResponseText } from './fetch';
 import { extractBearerToken } from './http';
 import {
   collectDerivedSecretsToScrub,
@@ -21,15 +21,7 @@ import {
 } from './request-signing';
 import { isNonProdEnv } from './secret-env';
 
-/**
- * Edge Custody Execution Engine ("No Keys in the AI").
- *
- * Shared by REST (`/api/v1/gateway/*`), Remote MCP (`/mcp`), and CLI (`clavis tool` / `clavis run`).
- * Keeps agent authentication, credential visibility filtering, bounded response
- * scrubbing, and the 4-step HTTP custody pipeline in one focused domain module.
- */
-
-const MAX_GATEWAY_RESPONSE_BYTES = 512 * 1024; // 512 KB cap (H3)
+const MAX_GATEWAY_RESPONSE_BYTES = 512 * 1024;
 
 export type AuthorizeResponse = AuthorizeRpcResult;
 
@@ -65,44 +57,6 @@ export function filterVisibleCredentials(
   });
 }
 
-async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string> {
-  if (!response.body) return '';
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  let truncated = false;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value || value.byteLength === 0) continue;
-      const remaining = maxBytes - total;
-      if (value.byteLength > remaining) {
-        if (remaining > 0) chunks.push(value.subarray(0, remaining));
-        total = maxBytes;
-        truncated = true;
-        await reader.cancel().catch(() => {});
-        break;
-      }
-      chunks.push(value);
-      total += value.byteLength;
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  const decoded = new TextDecoder().decode(merged);
-  return truncated ? `${decoded}\n[TRUNCATED_BY_CLAVIS]` : decoded;
-}
-
-/**
- * Execute the 4-Step "No Keys in the AI" HTTP Custody Pipeline.
- */
 export async function executeCustodyHttp(
   env: Env,
   principal: AgentPrincipal,
@@ -119,7 +73,6 @@ export async function executeCustodyHttp(
 ): Promise<{ status: number; result: GatewayInvokeResultDTO }> {
   const startedAt = Date.now();
   const method = input.method.toUpperCase();
-  // B1: Always derive toolName strictly from the HTTP method (never caller-supplied)
   const toolName = httpMethodToToolName(method);
   let targetHost: string | null = null;
   let targetPath = '';
@@ -140,7 +93,6 @@ export async function executeCustodyHttp(
   });
   const allowLocalhostHttp = isNonProdEnv(env);
 
-  // Step 1: Atomically check connection, ownership, method/SSRF, semantic tier, approval & daily quota
   const authz = await doRpc('gateway.authorizeAndUnwrap', () =>
     getGatewayStub(env).authorizeAndUnwrapRpc({
       principal,
@@ -238,7 +190,6 @@ export async function executeCustodyHttp(
     };
   };
 
-  // Step 2: Inject or sign real credential at Cloudflare edge and call upstream
   const upstreamUrl = new URL(validatedUrl);
   const outHeaders = new Headers();
   const outboundBody = method === 'GET' || method === 'HEAD' ? undefined : input.body;
@@ -275,14 +226,16 @@ export async function executeCustodyHttp(
     return recordRefused(502, `Upstream fetch failed: ${reason}`, input.costEstimateUsd ?? 0);
   }
 
-  // Step 3: Scrub sensitive headers (including secret values in Location/redirects & derived Basic/signing secrets) & cap body bytes (H3)
-  const rawText = await readBoundedResponseText(upstreamResponse, MAX_GATEWAY_RESPONSE_BYTES);
+  const { text: rawText } = await readBoundedResponseText(
+    upstreamResponse,
+    MAX_GATEWAY_RESPONSE_BYTES,
+    '\n[TRUNCATED_BY_CLAVIS]',
+  );
   const bodyScrub = scrubSecretFromText(rawText, secretValue, extraSecrets);
   const headerScrub = scrubResponseHeaders(upstreamResponse.headers, secretValue, extraSecrets);
   const redactions = bodyScrub.redactions + headerScrub.redactions;
   const latencyMs = Date.now() - startedAt;
 
-  // Step 4: Record immutable audit entry (quota was atomically reserved in Step 1)
   const rec = await doRpc('gateway.recordExecution', () =>
     getGatewayStub(env).recordExecutionRpc({
       outcome: 'worked',
