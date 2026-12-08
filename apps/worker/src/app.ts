@@ -9,7 +9,6 @@ import {
 import { CNSA2_SUITE_SPEC } from '@clavis/shared/pq';
 import type { AppEnv } from './env';
 import { getAccountStub } from './lib/account';
-import { chaosMiddleware } from './lib/chaos';
 import { DOError, doRpc } from './lib/do';
 import { ApiError, apiError, errorBody } from './lib/http';
 import { idempotencyMiddleware } from './lib/idempotency';
@@ -50,7 +49,6 @@ export function createApp(): Hono<AppEnv> {
   app.use('*', requestContextMiddleware);
   app.use('*', securityHeaders);
   app.use('*', trafficControlMiddleware);
-  app.use('*', chaosMiddleware);
   app.use('/api/*', corsMiddleware);
   app.use('/identity/*', corsMiddleware);
   app.use(API_PATHS.mcp, corsMiddleware);

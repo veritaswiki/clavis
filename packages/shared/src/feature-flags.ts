@@ -21,7 +21,6 @@ export const FEATURE_FLAG_KEYS = [
   'gemini_neon_theme',
   'local_first_offline_queue',
   'adaptive_rate_limit',
-  'chaos_fault_injection',
   'anomaly_detection',
   'event_sourcing_projections',
   'query_batching',
@@ -61,14 +60,6 @@ export const FEATURE_FLAGS: Readonly<Record<FeatureFlagKey, FeatureFlagDefinitio
       category: 'resilience',
       defaultEnabled: true,
       rolloutPercent: 100,
-      killSwitch: false,
-    },
-    chaos_fault_injection: {
-      key: 'chaos_fault_injection',
-      description: 'Enable gated chaos fault injection middleware (non-production / explicit opt-in)',
-      category: 'ops',
-      defaultEnabled: false,
-      rolloutPercent: 0,
       killSwitch: false,
     },
     anomaly_detection: {
@@ -199,11 +190,6 @@ export function evaluateAllFeatureFlags(
   return result;
 }
 
-/**
- * Parse feature flag overrides from a JSON string (e.g. env var
- * `CLAVIS_FEATURE_FLAGS='{"chaos_fault_injection":true}'`) or comma-separated
- * `key=true,key2=false` format. Unknown keys are ignored safely.
- */
 export function parseFeatureFlagOverrides(raw: string | undefined | null): FeatureFlagOverrides {
   if (!raw || !raw.trim()) return {};
   const trimmed = raw.trim();

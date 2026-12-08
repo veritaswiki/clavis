@@ -51,7 +51,7 @@ describe('Resilience (#22-#26), Invariants (#37-#40), AuthZ PDP (#10), FSM (#18)
     expect(body.admission.cpu.maxConcurrent).toBeGreaterThan(0);
     expect(body.admission.io.maxConcurrent).toBeGreaterThan(0);
     expect(body.flags.cnsa2_strict).toBe(true);
-    expect(body.flags.chaos_fault_injection).toBe(false);
+    expect(body.flags.chaos_fault_injection).toBeUndefined();
   });
 
   it('classifies control vs data plane, priority lanes, and CPU vs IO workloads accurately', () => {

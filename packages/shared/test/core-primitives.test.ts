@@ -197,9 +197,8 @@ describe('durable workflow & Saga compensation (#20, #28)', () => {
 
 describe('feature flags (#5), Gemini preset (#6), and pluralization (#21)', () => {
   it('evaluates feature flags deterministically with kill-switch and override precedence', () => {
-    expect(FEATURE_FLAG_KEYS.length).toBeGreaterThanOrEqual(8);
+    expect(FEATURE_FLAG_KEYS.length).toBeGreaterThanOrEqual(7);
     expect(evaluateFeatureFlag('cnsa2_strict').enabled).toBe(true);
-    expect(evaluateFeatureFlag('chaos_fault_injection').enabled).toBe(false);
 
     // Kill switch overrides explicit enabled=true
     const killed = evaluateFeatureFlag('cnsa2_strict', { subjectId: 'u1' }, {
@@ -215,9 +214,9 @@ describe('feature flags (#5), Gemini preset (#6), and pluralization (#21)', () =
     expect(b1).toBeGreaterThanOrEqual(0);
     expect(b1).toBeLessThan(100);
 
-    const parsed = parseFeatureFlagOverrides('chaos_fault_injection=true,cnsa2_strict=false,unknown=true');
+    const parsed = parseFeatureFlagOverrides('query_batching=false,cnsa2_strict=false,unknown=true');
     const all = evaluateAllFeatureFlags({}, parsed);
-    expect(all.chaos_fault_injection).toBe(true);
+    expect(all.query_batching).toBe(false);
     expect(all.cnsa2_strict).toBe(false);
   });
 
