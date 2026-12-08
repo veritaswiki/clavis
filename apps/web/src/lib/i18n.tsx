@@ -20,8 +20,11 @@ import {
 } from '@clavis/shared/i18n';
 import {
   isWebLocaleLoaded,
+  loadWebEnglishNamespaces,
   loadWebLocale,
+  subscribeWebCatalogUpdates,
   translateWeb,
+  type LazyWebNamespace,
   type WebTranslationKey,
 } from '../i18n/index';
 
@@ -51,6 +54,7 @@ export function applyLocaleToDom(locale: Locale): void {
 export interface I18nValue {
   locale: Locale;
   setLocale: (next: Locale) => Promise<void>;
+  ensureNamespaces: (namespaces: readonly LazyWebNamespace[]) => Promise<void>;
   t: (key: WebTranslationKey, params?: TranslationParams) => string;
   tp: (key: SharedPluralKey, count: number, params?: TranslationParams) => string;
 }
@@ -58,6 +62,9 @@ export interface I18nValue {
 const defaultI18nValue: I18nValue = {
   locale: DEFAULT_LOCALE,
   setLocale: async () => undefined,
+  ensureNamespaces: async (namespaces) => {
+    await loadWebEnglishNamespaces(namespaces);
+  },
   t: (key, params) => translateWeb(DEFAULT_LOCALE, key, params),
   tp: (key, count, params) => tPlural(DEFAULT_LOCALE, key, count, params),
 };
@@ -77,6 +84,8 @@ export function I18nProvider({
   const [catalogRevision, setCatalogRevision] = useState(0);
   const switchSeqRef = useRef(0);
 
+  useEffect(() => subscribeWebCatalogUpdates(() => setCatalogRevision((n) => n + 1)), []);
+
   useEffect(() => {
     applyLocaleToDom(locale);
     if (isWebLocaleLoaded(locale)) return;
@@ -85,9 +94,7 @@ export function I18nProvider({
       .then(() => {
         if (!cancelled) setCatalogRevision((n) => n + 1);
       })
-      .catch(() => {
-        // Keep English fallback catalog if the chunk fails to load.
-      });
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -96,10 +103,11 @@ export function I18nProvider({
   const setLocale = useCallback(async (next: Locale) => {
     if (!isSupportedLocale(next)) return;
     const seq = ++switchSeqRef.current;
-    try {
-      await loadWebLocale(next);
-    } catch {
-      // Fall back to English catalog while still honoring the user's locale choice.
+    if (next !== DEFAULT_LOCALE && !isWebLocaleLoaded(next)) {
+      try {
+        await loadWebLocale(next);
+      } catch {
+      }
     }
     if (switchSeqRef.current !== seq) return;
     setLocaleState(next);
@@ -107,7 +115,14 @@ export function I18nProvider({
     try {
       window.localStorage.setItem(LOCALE_STORAGE_KEY, next);
     } catch {
-      // Ignore storage restrictions.
+    }
+  }, []);
+
+  const ensureNamespaces = useCallback(async (namespaces: readonly LazyWebNamespace[]) => {
+    if (namespaces.length === 0) return;
+    try {
+      await loadWebEnglishNamespaces(namespaces);
+    } catch {
     }
   }, []);
 
@@ -122,7 +137,10 @@ export function I18nProvider({
     [locale],
   );
 
-  const value = useMemo(() => ({ locale, setLocale, t, tp }), [locale, setLocale, t, tp]);
+  const value = useMemo(
+    () => ({ locale, setLocale, ensureNamespaces, t, tp }),
+    [locale, setLocale, ensureNamespaces, t, tp],
+  );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
