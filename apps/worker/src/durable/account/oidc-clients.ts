@@ -41,8 +41,9 @@ export interface OAuthClientRow {
 
 function validateRedirectUri(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
+  if (/[\u0000-\u001f\u007f]/.test(raw)) return null;
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 1024) return null;
+  if (!trimmed || trimmed.length > 1024 || /[\u0000-\u001f\u007f\s]/.test(trimmed)) return null;
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
@@ -202,14 +203,18 @@ export async function deleteOidcClient(
   clientId: string,
   ip: string | null,
 ): Promise<Response> {
-  const existing = store.db.one<OAuthClientRow>(
-    'SELECT * FROM oauth_clients WHERE client_id = ?',
-    clientId,
-  );
+  const existing = store.storage.transactionSync(() => {
+    const row = store.db.one<OAuthClientRow>(
+      'SELECT * FROM oauth_clients WHERE client_id = ?',
+      clientId,
+    );
+    if (!row) return null;
+    store.db.exec('DELETE FROM oauth_codes WHERE client_id = ?', clientId);
+    store.db.exec('DELETE FROM oauth_access_tokens WHERE client_id = ?', clientId);
+    store.db.exec('DELETE FROM oauth_clients WHERE client_id = ?', clientId);
+    return row;
+  });
   if (!existing) return internalError(404, 'not_found', 'OIDC client not found');
-  store.db.exec('DELETE FROM oauth_codes WHERE client_id = ?', clientId);
-  store.db.exec('DELETE FROM oauth_access_tokens WHERE client_id = ?', clientId);
-  store.db.exec('DELETE FROM oauth_clients WHERE client_id = ?', clientId);
   await recordAudit(store, 'oidc.client_deleted', 'owner', { clientId, name: existing.name }, ip);
   return internalJson({ ok: true });
 }

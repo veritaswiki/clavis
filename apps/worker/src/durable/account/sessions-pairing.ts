@@ -150,12 +150,15 @@ export async function revokeSession(
   const token = typeof body.token === 'string' ? body.token : '';
   if (token) {
     const hash = await sha256Hex(token);
-    store.db.exec('DELETE FROM sessions WHERE token_hash = ?', hash);
-    store.db.exec(
-      'UPDATE extension_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL',
-      nowIso(),
-      hash,
-    );
+    const revokedAt = nowIso();
+    store.storage.transactionSync(() => {
+      store.db.exec('DELETE FROM sessions WHERE token_hash = ?', hash);
+      store.db.exec(
+        'UPDATE extension_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL',
+        revokedAt,
+        hash,
+      );
+    });
   }
   return internalJson({ ok: true });
 }
@@ -232,7 +235,8 @@ export async function revokeOtherSessions(
 export function listExtensionTokens(store: AccountStore): PairedDeviceDTO[] {
   return store.db
     .all<ExtensionTokenRow>(
-      'SELECT * FROM extension_tokens WHERE revoked_at IS NULL ORDER BY created_at DESC',
+      'SELECT * FROM extension_tokens WHERE revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC',
+      nowIso(),
     )
     .map((row) => ({
       id: row.id,
@@ -249,8 +253,23 @@ export async function revokeExtensionToken(
 ): Promise<Response> {
   const id = typeof body.id === 'string' ? body.id : '';
   if (!id) return internalError(400, 'invalid_request', 'Token id is required');
-  store.db.exec('UPDATE extension_tokens SET revoked_at = ? WHERE id = ?', nowIso(), id);
-  await recordAudit(store, 'auth.extension_revoked', 'owner', { tokenId: id }, null);
+  const revokedAt = nowIso();
+  const revoked = store.storage.transactionSync(() => {
+    const existing = store.db.one<{ id: string }>(
+      'SELECT id FROM extension_tokens WHERE id = ? AND revoked_at IS NULL',
+      id,
+    );
+    if (!existing) return false;
+    store.db.exec(
+      'UPDATE extension_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL',
+      revokedAt,
+      id,
+    );
+    return true;
+  });
+  if (revoked) {
+    await recordAudit(store, 'auth.extension_revoked', 'owner', { tokenId: id }, null);
+  }
   return internalJson({ ok: true });
 }
 
@@ -405,15 +424,22 @@ export async function consumeRealtimeTicketResult(
   const ticket = typeof rawTicket === 'string' ? rawTicket : '';
   if (!ticket || ticket.length > 256) return { ok: false };
   const hash = await sha256Hex(`realtime:${ticket}`);
-  const row = store.db.all<{ ticket_hash: string; expires_at: string; used_at: string | null }>(
-    'SELECT * FROM realtime_tickets WHERE ticket_hash = ?',
-    hash,
-  )[0];
-  if (!row || row.used_at || Date.parse(row.expires_at) <= Date.now()) {
-    return { ok: false };
-  }
-  store.db.exec('UPDATE realtime_tickets SET used_at = ? WHERE ticket_hash = ?', nowIso(), hash);
-  return { ok: true };
+  const ok = store.storage.transactionSync(() => {
+    const row = store.db.all<{ ticket_hash: string; expires_at: string; used_at: string | null }>(
+      'SELECT * FROM realtime_tickets WHERE ticket_hash = ?',
+      hash,
+    )[0];
+    if (!row || row.used_at || Date.parse(row.expires_at) <= Date.now()) {
+      return false;
+    }
+    store.db.exec(
+      'UPDATE realtime_tickets SET used_at = ? WHERE ticket_hash = ? AND used_at IS NULL',
+      nowIso(),
+      hash,
+    );
+    return true;
+  });
+  return { ok };
 }
 
 export async function consumeRealtimeTicket(
