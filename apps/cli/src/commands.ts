@@ -100,6 +100,11 @@ function dedupeServices(rawServices: string[]): string[] {
   return services;
 }
 
+function emitJsonResult(io: CliIO, data: unknown, isError: boolean): number {
+  io.stdout(`${JSON.stringify(data, null, 2)}\n`);
+  return isError ? 1 : 0;
+}
+
 function scrubError(error: unknown, fallback: string, token: string): string {
   return scrubSecretFromText(errorMessage(error, fallback), token).scrubbed;
 }
@@ -165,8 +170,7 @@ async function runToolCommand(
       probe?: GatewayProbeResultDTO;
       error?: string;
     }>(config, MCP_TOOLS.probeService, { service, ...(url ? { url } : {}) }, fetchImpl, io.requestTimeoutMs);
-    io.stdout(`${JSON.stringify(data, null, 2)}\n`);
-    return isError ? 1 : 0;
+    return emitJsonResult(io, data, isError);
   }
 
   if (sub === 'http') {
@@ -252,8 +256,7 @@ async function runToolCommand(
       fetchImpl,
       io.requestTimeoutMs,
     );
-    io.stdout(`${JSON.stringify(data, null, 2)}\n`);
-    return isError ? 1 : 0;
+    return emitJsonResult(io, data, isError);
   }
 
   if (sub === 'mail-draft') {
@@ -268,8 +271,7 @@ async function runToolCommand(
     const { isError, data } = await callMcpTool<Record<string, unknown>>(
       config, MCP_TOOLS.mailDraft, { identityId, toAddress, subject, body }, fetchImpl, io.requestTimeoutMs,
     );
-    io.stdout(`${JSON.stringify(data, null, 2)}\n`);
-    return isError ? 1 : 0;
+    return emitJsonResult(io, data, isError);
   }
 
   if (sub === 'mail-manage') {
@@ -296,8 +298,7 @@ async function runToolCommand(
       fetchImpl,
       io.requestTimeoutMs,
     );
-    io.stdout(`${JSON.stringify(data, null, 2)}\n`);
-    return isError ? 1 : 0;
+    return emitJsonResult(io, data, isError);
   }
 
   io.stderr(`Unknown tool subcommand: ${sub ?? '(none)'}\n`);
@@ -570,7 +571,7 @@ export async function runCli(argv: string[], ioInput: Partial<CliIO> = {}): Prom
           typeof data?.error === 'string' && data.error.trim()
             ? data.error.trim()
             : 'Failed to list Clavis Gateway services';
-        io.stderr(`Error: ${detail}\n`);
+        io.stderr(`Error: ${scrubSecretFromText(detail, config.token).scrubbed}\n`);
         return 1;
       }
       const schema = renderVarlockSchema(data.services, {
