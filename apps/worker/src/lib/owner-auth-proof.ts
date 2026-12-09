@@ -1,28 +1,12 @@
-import { timingSafeEqualAsync, utf8 } from '@clavis/shared';
+import { utf8 } from '@clavis/shared';
 import type { Env } from '../env';
 import { getAccountStub } from './account';
-import { hmacSha256Base64Url, sha256HexBytes } from './crypto';
+import { hmacSha256Base64Url, sha256HexBytes, verifyHmacSha256Base64Url } from './crypto';
 import { doRpc } from './do';
 import type { DoSql } from './do-sql';
 import { futureIso, nowIso, sha256Hex } from './ids';
 import type { TransactionStorage } from './kek-wrap';
 import { resolveGatewayKekPreviousSecret, resolveGatewayKekSecret } from './secret-env';
-
-/**
- * Cryptographically bound, short-lived, single-use HMAC-SHA256 authorization
- * proofs for sensitive cross-DO operations (such as passkey deletion authorized
- * by owner master passphrase in AccountDO and enforced by GatewayDO).
- *
- * Eliminates raw boolean privilege flags across DO boundaries AND enforces
- * single-use `jti` replay protection across ALL modes:
- * - When `env.GATEWAY_KEK` is configured (or in non-prod test/dev), signs and
- *   verifies with a domain-separated HMAC-SHA256 key derived from the KEK
- *   (with zero-downtime `GATEWAY_KEK_PREVIOUS` verification fallback) and
- *   consumes `jti` once in GatewayDO `consumed_auth_proofs`.
- * - On zero-configuration production deploys without `GATEWAY_KEK`, delegates
- *   verification to AccountDO's single-use proof store backed by a per-DO random
- *   256-bit HMAC secret.
- */
 
 export const PASSKEY_DELETE_PROOF_TTL_SECONDS = 60;
 const PASSKEY_DELETE_MAX_TTL_MS = 5 * 60 * 1000;
@@ -37,7 +21,6 @@ export interface OwnerAuthProof {
 }
 
 export interface VerifyPasskeyDeleteProofOptions {
-  /** Single-use `jti` consumer (e.g. GatewayDO `consumed_auth_proofs` table). */
   consumeJti?: (jti: string, expiresAt: string) => Promise<boolean> | boolean;
 }
 
@@ -98,11 +81,11 @@ export async function verifyPasskeyDeleteProofWithSecret(
 ): Promise<boolean> {
   if (proof.credentialId !== expectedCredentialId) return false;
   if (!isValidProofExpiry(proof.expiresAt, nowMs)) return false;
-  const expectedSig = await hmacSha256Base64Url(
+  return verifyHmacSha256Base64Url(
     secret,
     canonicalPasskeyDeleteProofMessage(expectedCredentialId, proof.expiresAt, proof.jti),
+    proof.sig,
   );
-  return await timingSafeEqualAsync(proof.sig, expectedSig);
 }
 
 export async function deriveSharedProofSecret(
@@ -134,10 +117,6 @@ export async function signPasskeyDeleteProof(
   return signPasskeyDeleteProofWithSecret(sharedSecret, credentialId, expiresAt, jti);
 }
 
-/**
- * Atomically record a proof `jti` in GatewayDO `consumed_auth_proofs` so no
- * valid proof can ever be replayed within its TTL window.
- */
 export async function consumeGatewayAuthProofJti(
   sql: DoSql,
   storage: TransactionStorage | undefined,

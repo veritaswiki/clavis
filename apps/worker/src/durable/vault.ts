@@ -1,7 +1,14 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { BitwardenStatusDTO } from '@clavis/shared';
 import type { Env } from '../env';
-import { internalError, internalJson, parseRpcJsonObject, responseToRpcJson, type RpcJsonResult } from '../lib/do';
+import {
+  dispatchRpcJson,
+  internalError,
+  internalJson,
+  parseRpcJsonObject,
+  responseToRpcJson,
+  type RpcJsonResult,
+} from '../lib/do';
 import { safeJsonRequest } from '../lib/http';
 import { BwAttachmentService } from './vault/bw-attachments';
 import { BwAuthService } from './vault/bw-auth';
@@ -23,20 +30,6 @@ import type {
 
 export type { BwJwtClaims } from './vault/context';
 
-/**
- * VaultDO — Single-writer SQLite Durable Object implementing Clavis's
- * authoritative zero-knowledge native vault and clean-room Bitwarden-compatible
- * sync store.
- *
- * Security invariants:
- * - Only stores client-encrypted CipherStrings and native AES-256-GCM blobs.
- * - Worker performs no heavy KDFs (the client runs Argon2id/PBKDF2 before sending
- *   the master password hash; VaultDO verifies a salted HMAC-SHA256 digest).
- * - Bitwarden sync JWTs are signed with an isolated per-DO HS256 secret and
- *   cannot authenticate Clavis web/extension routes.
- * - Single-writer monotonic `canonical_revision` coordinates both native and
- *   Bitwarden tables inside atomic `transactionSync` boundaries (F1, F3, N2, R1).
- */
 export class VaultDO extends DurableObject<Env> implements VaultDORpc {
   private readonly db: VaultDb;
   private readonly bwAuth: BwAuthService;
@@ -60,7 +53,6 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
     });
   }
 
-  // Strongly-typed hot-path DO RPC methods (share core logic with fetch()).
   async verifyTokenRpc(token: string): Promise<VaultTokenVerifyRpcResult> {
     return this.bwTokens.verifyTokenResult(token);
   }
@@ -82,17 +74,9 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
   }
 
   async configureBitwardenRpc(payloadJson: string): Promise<BitwardenConfigureRpcResult> {
-    let parsed: unknown;
-    try {
-      if (typeof payloadJson !== 'string') throw new TypeError('Expected JSON string');
-      parsed = JSON.parse(payloadJson);
-    } catch {
-      return { ok: false, status: 400, code: 'invalid_json', error: 'Invalid Bitwarden configure payload' };
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { ok: false, status: 400, code: 'invalid_json', error: 'Invalid Bitwarden configure payload' };
-    }
-    const res = await this.bwAuth.configure(parsed as Parameters<BwAuthService['configure']>[0]);
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid Bitwarden configure payload');
+    if (!parsed.ok) return parsed.result;
+    const res = await this.bwAuth.configure(parsed.value as Parameters<BwAuthService['configure']>[0]);
     const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     if (!res.ok) {
       const errObj = body?.error as { code?: string; message?: string } | undefined;
@@ -107,18 +91,10 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
   }
 
   async rotateBitwardenRpc(payloadJson: string): Promise<BitwardenRotateRpcResult> {
-    let parsed: unknown;
-    try {
-      if (typeof payloadJson !== 'string') throw new TypeError('Expected JSON string');
-      parsed = JSON.parse(payloadJson);
-    } catch {
-      return { ok: false, status: 400, code: 'invalid_json', error: 'Invalid Bitwarden rotate payload' };
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { ok: false, status: 400, code: 'invalid_json', error: 'Invalid Bitwarden rotate payload' };
-    }
+    const parsed = parseRpcJsonObject(payloadJson, 'Invalid Bitwarden rotate payload');
+    if (!parsed.ok) return parsed.result;
     const res = await this.bwAuth.rotateCredentials(
-      parsed as Parameters<BwAuthService['rotateCredentials']>[0],
+      parsed.value as Parameters<BwAuthService['rotateCredentials']>[0],
     );
     const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     if (!res.ok) {
@@ -147,15 +123,15 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
   }
 
   async setNativeVaultKeyRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid native vault key payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(this.nativeMigrations.setNativeVaultKey(parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid native vault key payload', (body) =>
+      this.nativeMigrations.setNativeVaultKey(body as never),
+    );
   }
 
   async setBridgeKeyRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid bridge key payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(this.bwAuth.setBridgeKey(parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid bridge key payload', (body) =>
+      this.bwAuth.setBridgeKey(body as never),
+    );
   }
 
   async getNativeVaultKeyRpc(): Promise<RpcJsonResult> {
@@ -163,9 +139,9 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
   }
 
   async pendingLegacyImportsRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid legacy pending payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(internalJson(this.nativeMigrations.pendingLegacyImports(parsed.value as never)));
+    return dispatchRpcJson(payloadJson, 'Invalid legacy pending payload', (body) =>
+      internalJson(this.nativeMigrations.pendingLegacyImports(body as never)),
+    );
   }
 
   async markLegacyMigrationCompleteRpc(): Promise<RpcJsonResult> {
@@ -173,9 +149,9 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
   }
 
   async importLegacyVaultRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid legacy import payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(this.nativeMigrations.importLegacyVault(parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid legacy import payload', (body) =>
+      this.nativeMigrations.importLegacyVault(body as never),
+    );
   }
 
   async listNativeItemsRpc(identityId?: string | null): Promise<RpcJsonResult> {
@@ -201,52 +177,43 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
   }
 
   async createNativeItemRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid native item payload');
-    if (!parsed.ok) return parsed.result;
-    const body = parsed.value;
-    if (
-      body.requireLegacyMigrated === true &&
-      !this.nativeMigrations.isIdentityLegacyMigrated(
-        typeof body.identityId === 'string' ? body.identityId : null,
-      )
-    ) {
-      return responseToRpcJson(
-        internalError(428, 'legacy_migration_required', 'Legacy vault migration required'),
-      );
-    }
-    return responseToRpcJson(this.nativeStore.createNativeItem(body as never));
+    return dispatchRpcJson(payloadJson, 'Invalid native item payload', (body) => {
+      if (
+        body.requireLegacyMigrated === true &&
+        !this.nativeMigrations.isIdentityLegacyMigrated(
+          typeof body.identityId === 'string' ? body.identityId : null,
+        )
+      ) {
+        return internalError(428, 'legacy_migration_required', 'Legacy vault migration required');
+      }
+      return this.nativeStore.createNativeItem(body as never);
+    });
   }
 
   async migrateNativeKdfRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid KDF migration payload');
-    if (!parsed.ok) return parsed.result;
-    const body = parsed.value;
-    if (
-      body.requireLegacyMigrated === true &&
-      !this.nativeMigrations.isLegacyMigrationComplete()
-    ) {
-      return responseToRpcJson(
-        internalError(428, 'legacy_migration_required', 'Legacy vault migration required'),
-      );
-    }
-    return responseToRpcJson(this.nativeMigrations.migrateNativeKdf(body as never));
+    return dispatchRpcJson(payloadJson, 'Invalid KDF migration payload', (body) => {
+      if (
+        body.requireLegacyMigrated === true &&
+        !this.nativeMigrations.isLegacyMigrationComplete()
+      ) {
+        return internalError(428, 'legacy_migration_required', 'Legacy vault migration required');
+      }
+      return this.nativeMigrations.migrateNativeKdf(body as never);
+    });
   }
 
   async updateNativeItemRpc(id: string, payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid native item update payload');
-    if (!parsed.ok) return parsed.result;
-    const body = parsed.value;
-    if (
-      body.requireLegacyMigrated === true &&
-      !this.nativeMigrations.isIdentityLegacyMigrated(
-        typeof body.identityId === 'string' ? body.identityId : null,
-      )
-    ) {
-      return responseToRpcJson(
-        internalError(428, 'legacy_migration_required', 'Legacy vault migration required'),
-      );
-    }
-    return responseToRpcJson(this.nativeStore.updateNativeItem(id, body as never));
+    return dispatchRpcJson(payloadJson, 'Invalid native item update payload', (body) => {
+      if (
+        body.requireLegacyMigrated === true &&
+        !this.nativeMigrations.isIdentityLegacyMigrated(
+          typeof body.identityId === 'string' ? body.identityId : null,
+        )
+      ) {
+        return internalError(428, 'legacy_migration_required', 'Legacy vault migration required');
+      }
+      return this.nativeStore.updateNativeItem(id, body as never);
+    });
   }
 
   async deleteNativeItemRpc(id: string, queryString: string): Promise<RpcJsonResult> {
@@ -263,15 +230,15 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
   }
 
   async bwPreloginRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid prelogin payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(this.bwTokens.prelogin(parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid prelogin payload', (body) =>
+      this.bwTokens.prelogin(body as never),
+    );
   }
 
   async bwIssueTokenRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid token payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await this.bwTokens.issueToken(parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid token payload', (body) =>
+      this.bwTokens.issueToken(body as never),
+    );
   }
 
   async bwSyncRpc(queryString?: string | null): Promise<RpcJsonResult> {
@@ -284,9 +251,9 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
   }
 
   async bwCreateFolderRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid folder payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(this.bwStore.createFolder(parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid folder payload', (body) =>
+      this.bwStore.createFolder(body as never),
+    );
   }
 
   async bwGetFolderRpc(id: string): Promise<RpcJsonResult> {
@@ -294,9 +261,9 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
   }
 
   async bwUpdateFolderRpc(id: string, payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid folder update payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(this.bwStore.updateFolder(id, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid folder update payload', (body) =>
+      this.bwStore.updateFolder(id, body as never),
+    );
   }
 
   async bwDeleteFolderRpc(id: string): Promise<RpcJsonResult> {
@@ -309,9 +276,9 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
   }
 
   async bwCreateCipherRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid cipher payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(this.bwStore.createCipher(parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid cipher payload', (body) =>
+      this.bwStore.createCipher(body as never),
+    );
   }
 
   async bwGetCipherRpc(id: string, origin: string): Promise<RpcJsonResult> {
@@ -320,37 +287,37 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
   }
 
   async bwUpdateCipherRpc(id: string, queryString: string, payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid cipher update payload');
-    if (!parsed.ok) return parsed.result;
     const url = new URL(`https://do.local/ciphers/${encodeURIComponent(id)}${queryString}`);
-    return responseToRpcJson(this.bwStore.updateCipher(id, parsed.value as never, url));
+    return dispatchRpcJson(payloadJson, 'Invalid cipher update payload', (body) =>
+      this.bwStore.updateCipher(id, body as never, url),
+    );
   }
 
   async bwSoftDeleteCipherRpc(id: string, queryString: string, payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid cipher soft-delete payload');
-    if (!parsed.ok) return parsed.result;
     const url = new URL(`https://do.local/ciphers/${encodeURIComponent(id)}/delete${queryString}`);
-    return responseToRpcJson(this.bwStore.softDeleteCipher(id, url, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid cipher soft-delete payload', (body) =>
+      this.bwStore.softDeleteCipher(id, url, body as never),
+    );
   }
 
   async bwRestoreCipherRpc(id: string, queryString: string, payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid cipher restore payload');
-    if (!parsed.ok) return parsed.result;
     const url = new URL(`https://do.local/ciphers/${encodeURIComponent(id)}/restore${queryString}`);
-    return responseToRpcJson(this.bwStore.restoreCipher(id, url, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid cipher restore payload', (body) =>
+      this.bwStore.restoreCipher(id, url, body as never),
+    );
   }
 
   async bwHardDeleteCipherRpc(id: string, queryString: string, payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid cipher delete payload');
-    if (!parsed.ok) return parsed.result;
     const url = new URL(`https://do.local/ciphers/${encodeURIComponent(id)}${queryString}`);
-    return responseToRpcJson(this.bwStore.hardDeleteCipher(id, url, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid cipher delete payload', (body) =>
+      this.bwStore.hardDeleteCipher(id, url, body as never),
+    );
   }
 
   async bwAddAttachmentRpc(cipherId: string, payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid attachment payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(this.bwAttachments.addAttachment(cipherId, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid attachment payload', (body) =>
+      this.bwAttachments.addAttachment(cipherId, body as never),
+    );
   }
 
   async bwGetAttachmentRpc(cipherId: string, attachmentId: string): Promise<RpcJsonResult> {
@@ -375,7 +342,6 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
     const path = url.pathname;
     const method = request.method;
 
-    // Bitwarden account & session control plane
     if (method === 'GET' && path === '/status') return internalJson(this.bwAuth.status());
     if (method === 'GET' && path === '/key-material') return this.bwAuth.keyMaterial();
     if (method === 'POST' && path === '/configure') return this.bwAuth.configure(await request.json());
@@ -383,7 +349,6 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
     if (method === 'POST' && path === '/revoke-sessions') return this.bwAuth.revokeAllSessions();
     if (method === 'PUT' && path === '/bridge-key') return this.bwAuth.setBridgeKey(await request.json());
 
-    // Authoritative native zero-knowledge vault endpoints
     if (method === 'GET' && path === '/native/key') return this.nativeMigrations.getNativeVaultKey();
     if (method === 'POST' && path === '/native/key') return this.nativeMigrations.setNativeVaultKey(await request.json());
     if (method === 'POST' && path === '/native/legacy-pending') {
@@ -460,7 +425,6 @@ export class VaultDO extends DurableObject<Env> implements VaultDORpc {
       }
     }
 
-    // Bitwarden OAuth / sync / folders / ciphers / attachments
     if (method === 'POST' && path === '/prelogin') return this.bwTokens.prelogin(await request.json());
     if (method === 'POST' && path === '/token') return this.bwTokens.issueToken(await request.json());
     if (method === 'POST' && path === '/verify-token') return this.bwTokens.verifyToken(await request.json());

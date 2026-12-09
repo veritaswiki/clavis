@@ -143,6 +143,18 @@ export async function responseToRpcJson(response: Response): Promise<RpcJsonResu
   };
 }
 
+export async function dispatchRpcJson<
+  T extends Record<string, unknown> = Record<string, unknown>,
+>(
+  payloadJson: unknown,
+  errorMessage: string,
+  handler: (body: T) => Promise<Response> | Response,
+): Promise<RpcJsonResult> {
+  const parsed = parseRpcJsonObject(payloadJson, errorMessage);
+  if (!parsed.ok) return parsed.result;
+  return responseToRpcJson(await handler(parsed.value as T));
+}
+
 export async function doRpcJson<T>(
   label: string,
   fn: () => Promise<RpcJsonResult>,

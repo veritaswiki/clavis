@@ -5,13 +5,12 @@ import {
   bytesToBase64Url,
   isValidCipherString,
   randomBytes,
-  timingSafeEqualAsync,
   type BitwardenKeyMaterialDTO,
   type BitwardenStatusDTO,
   type BwKdfType,
   type VaultBlobDTO,
 } from '@clavis/shared';
-import { hmacSha256Hex } from '../../lib/crypto';
+import { hmacSha256Hex, verifyHmacSha256Hex } from '../../lib/crypto';
 import { internalError, internalJson } from '../../lib/do';
 import { clampInt, normalizeEmail, nowIso } from '../../lib/ids';
 import { sanitizeVaultBlob } from '../../lib/vault-validation';
@@ -23,10 +22,6 @@ import {
 } from './bw-rekey';
 import type { VaultDb } from './context';
 
-/**
- * Bitwarden-compatible account setup, safe credential rotation (`rewrap` / `rekey`),
- * session revocation, and bridge-key storage.
- */
 export class BwAuthService {
   constructor(private readonly db: VaultDb) {}
 
@@ -237,10 +232,6 @@ export class BwAuthService {
     return internalJson(this.status(), 201);
   }
 
-  /**
-   * Safe credential rotation (R1): supports both `rewrap` (keep symmetric key) and
-   * atomic `rekey` (re-encrypt all ciphers, folders, attachments, and private/bridge keys).
-   */
   async rotateCredentials(
     body: RekeyBatchInput & {
       currentMasterPasswordHash?: string;
@@ -271,8 +262,13 @@ export class BwAuthService {
         'Current sync passphrase verification is required before rotating credentials',
       );
     }
-    const candidateCurrent = await hmacSha256Hex(acc.master_hash_salt, body.currentMasterPasswordHash);
-    if (!(await timingSafeEqualAsync(candidateCurrent, acc.master_hash_verifier))) {
+    if (
+      !(await verifyHmacSha256Hex(
+        acc.master_hash_salt,
+        body.currentMasterPasswordHash,
+        acc.master_hash_verifier,
+      ))
+    ) {
       return internalError(401, 'invalid_credentials', 'Current sync passphrase is incorrect');
     }
 

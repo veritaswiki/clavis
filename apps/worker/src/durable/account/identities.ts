@@ -260,6 +260,20 @@ export function recordMailStats(
   return internalJson(recordMailStatsResult(store, id, body?.receivedAt));
 }
 
+function applyMailStatsUpdate(
+  store: AccountStore,
+  id: string,
+  messageCount: number,
+  lastReceivedAt: string | null,
+): void {
+  store.db.exec(
+    'UPDATE identities SET message_count = ?, last_received_at = ? WHERE id = ?',
+    messageCount,
+    lastReceivedAt,
+    id,
+  );
+}
+
 export function syncMailStats(
   store: AccountStore,
   id: string,
@@ -270,12 +284,7 @@ export function syncMailStats(
       ? (body.messageCount as number)
       : 0;
   const lastReceivedAt = typeof body.lastReceivedAt === 'string' ? body.lastReceivedAt : null;
-  store.db.exec(
-    'UPDATE identities SET message_count = ?, last_received_at = ? WHERE id = ?',
-    count,
-    lastReceivedAt,
-    id,
-  );
+  applyMailStatsUpdate(store, id, count, lastReceivedAt);
   return internalJson({ ok: true });
 }
 
@@ -347,12 +356,7 @@ export function syncMailStatsBatch(store: AccountStore, body: unknown): Response
 
   store.storage.transactionSync(() => {
     for (const entry of normalized) {
-      store.db.exec(
-        'UPDATE identities SET message_count = ?, last_received_at = ? WHERE id = ?',
-        entry.messageCount,
-        entry.lastReceivedAt,
-        entry.id,
-      );
+      applyMailStatsUpdate(store, entry.id, entry.messageCount, entry.lastReceivedAt);
     }
   });
 

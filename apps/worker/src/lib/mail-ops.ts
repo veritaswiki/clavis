@@ -8,11 +8,6 @@ import { doRpc, doRpcJson } from './do';
 import { broadcastRealtime, recordAudit } from './effects';
 import { nowIso } from './ids';
 
-/**
- * Shared mail mutation and retention-purge operations used by HTTP mail routes,
- * AI custody tools (`mail.manage`), and the scheduled Cron retention worker.
- */
-
 export const R2_DELETE_BATCH_SIZE = 1000;
 export const MAIL_STATS_SYNC_BATCH_SIZE = 500;
 export const PURGE_DO_CONCURRENCY = 6;
@@ -22,9 +17,11 @@ export async function deleteR2KeysBatch(
   keys: readonly string[],
 ): Promise<number> {
   if (keys.length === 0) return 0;
+  const validKeys = keys.filter((key) => typeof key === 'string' && key.length > 0);
+  if (validKeys.length === 0) return 0;
   let deletedCount = 0;
-  for (let i = 0; i < keys.length; i += R2_DELETE_BATCH_SIZE) {
-    const chunk = keys.slice(i, i + R2_DELETE_BATCH_SIZE);
+  for (let i = 0; i < validKeys.length; i += R2_DELETE_BATCH_SIZE) {
+    const chunk = validKeys.slice(i, i + R2_DELETE_BATCH_SIZE);
     try {
       await bucket.delete(chunk);
       deletedCount += chunk.length;

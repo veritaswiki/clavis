@@ -11,7 +11,7 @@ import type {
   PushSubscriptionSummaryDTO,
 } from '@clavis/shared';
 import type { Env } from '../env';
-import { internalError, internalJson, parseRpcJsonObject, responseToRpcJson, type RpcJsonResult } from '../lib/do';
+import { dispatchRpcJson, internalError, internalJson, responseToRpcJson, type RpcJsonResult } from '../lib/do';
 import { DoSql, SlidingWindowRateLimiter } from '../lib/do-sql';
 import { purgeStaleAnomalySignals } from './account/anomaly-guard';
 import { verifyAccountAuditLedger } from './account/audit-ledger';
@@ -132,12 +132,6 @@ import type {
 
 export type { AccountState, SessionValidation };
 
-/**
- * AccountDO is the singleton control plane for owner authentication, sessions,
- * extension tokens, pairing codes, alias registry, audit trail, and short-lived
- * realtime tickets. It is addressed by the fixed name "owner" for this
- * self-hosted single-tenant product.
- */
 export class AccountDO extends DurableObject<Env> implements AccountDORpc {
   private readonly store: AccountStore;
 
@@ -331,9 +325,9 @@ export class AccountDO extends DurableObject<Env> implements AccountDORpc {
   }
 
   async createIdentityRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid identity payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await createIdentity(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid identity payload', (body) =>
+      createIdentity(this.store, body as never),
+    );
   }
 
   async deleteIdentityRpc(id: string): Promise<RpcJsonResult> {
@@ -341,39 +335,39 @@ export class AccountDO extends DurableObject<Env> implements AccountDORpc {
   }
 
   async syncMailStatsRpc(id: string, payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid mail stats payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(syncMailStats(this.store, id, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid mail stats payload', (body) =>
+      syncMailStats(this.store, id, body as never),
+    );
   }
 
   async syncMailStatsBatchRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid mail stats batch payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(syncMailStatsBatch(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid mail stats batch payload', (body) =>
+      syncMailStatsBatch(this.store, body as never),
+    );
   }
 
   async recordMailRetentionPurgeRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid retention purge payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(recordMailRetentionPurge(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid retention purge payload', (body) =>
+      recordMailRetentionPurge(this.store, body as never),
+    );
   }
 
   async setupOwnerRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid setup payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await setupOwner(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid setup payload', (body) =>
+      setupOwner(this.store, body as never),
+    );
   }
 
   async setDomainRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid domain payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await setDomain(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid domain payload', (body) =>
+      setDomain(this.store, body as never),
+    );
   }
 
   async setVaultKeyRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid vault key payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await setVaultKey(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid vault key payload', (body) =>
+      setVaultKey(this.store, body as never),
+    );
   }
 
   async completeSetupRpc(): Promise<RpcJsonResult> {
@@ -385,9 +379,9 @@ export class AccountDO extends DurableObject<Env> implements AccountDORpc {
   }
 
   async verifyOwnerPassphraseRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid owner passphrase payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await verifyOwnerPassphrase(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid owner passphrase payload', (body) =>
+      verifyOwnerPassphrase(this.store, body as never),
+    );
   }
 
   async getOidcJwksRpc(): Promise<RpcJsonResult> {
@@ -399,9 +393,9 @@ export class AccountDO extends DurableObject<Env> implements AccountDORpc {
   }
 
   async createOidcClientRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid OIDC client payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await createOidcClient(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid OIDC client payload', (body) =>
+      createOidcClient(this.store, body as never),
+    );
   }
 
   async deleteOidcClientRpc(clientId: string, ip?: string | null): Promise<RpcJsonResult> {
@@ -409,33 +403,33 @@ export class AccountDO extends DurableObject<Env> implements AccountDORpc {
   }
 
   async validateOidcAuthorizeRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid OIDC authorize payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(validateOidcAuthorize(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid OIDC authorize payload', (body) =>
+      validateOidcAuthorize(this.store, body as never),
+    );
   }
 
   async approveOidcAuthorizeRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid OIDC approve payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await approveOidcAuthorize(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid OIDC approve payload', (body) =>
+      approveOidcAuthorize(this.store, body as never),
+    );
   }
 
   async redeemOidcTokenRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid OIDC token payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await redeemOidcToken(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid OIDC token payload', (body) =>
+      redeemOidcToken(this.store, body as never),
+    );
   }
 
   async resolveOidcUserInfoRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid OIDC userinfo payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await resolveOidcUserInfo(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid OIDC userinfo payload', (body) =>
+      resolveOidcUserInfo(this.store, body as never),
+    );
   }
 
   async loginOwnerRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid login payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await loginOwner(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid login payload', (body) =>
+      loginOwner(this.store, body as never),
+    );
   }
 
   async checkPasskeyOptionsRateLimitRpc(ip: string): Promise<RpcJsonResult> {
@@ -447,21 +441,21 @@ export class AccountDO extends DurableObject<Env> implements AccountDORpc {
   }
 
   async recordPasskeyLoginFailureRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid passkey failure payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await recordPasskeyLoginFailure(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid passkey failure payload', (body) =>
+      recordPasskeyLoginFailure(this.store, body as never),
+    );
   }
 
   async loginOwnerByPasskeyRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid passkey login payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await loginOwnerByPasskey(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid passkey login payload', (body) =>
+      loginOwnerByPasskey(this.store, body as never),
+    );
   }
 
   async changeOwnerPasswordRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid change password payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await changeOwnerPassword(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid change password payload', (body) =>
+      changeOwnerPassword(this.store, body as never),
+    );
   }
 
   async revokeSessionRpc(token: string): Promise<RpcJsonResult> {
@@ -473,9 +467,9 @@ export class AccountDO extends DurableObject<Env> implements AccountDORpc {
   }
 
   async consumePairingRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid pairing payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await consumePairing(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid pairing payload', (body) =>
+      consumePairing(this.store, body as never),
+    );
   }
 
   async listExtensionTokensRpc(): Promise<RpcJsonResult> {
@@ -491,15 +485,15 @@ export class AccountDO extends DurableObject<Env> implements AccountDORpc {
   }
 
   async revokeOtherSessionsRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid revoke-others payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await revokeOtherSessions(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid revoke-others payload', (body) =>
+      revokeOtherSessions(this.store, body as never),
+    );
   }
 
   async revokeSessionByIdRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid revoke-by-id payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await revokeSessionById(this.store, parsed.value as never));
+    return dispatchRpcJson(payloadJson, 'Invalid revoke-by-id payload', (body) =>
+      revokeSessionById(this.store, body as never),
+    );
   }
 
   async getVaultKeyRpc(): Promise<RpcJsonResult> {
