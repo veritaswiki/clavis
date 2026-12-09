@@ -3,7 +3,7 @@ import type { AliasStatus, IdentityDTO, MailSummaryDTO, TraceSenderDTO } from '@
 import type { InboundMailRecord } from '../email/types';
 import type { Env } from '../env';
 import { getVaultStub } from '../lib/account';
-import { doRpc, internalError, internalJson, parseRpcJsonObject, responseToRpcJson, type RpcJsonResult } from '../lib/do';
+import { dispatchRpcJson, doRpc, internalError, internalJson, responseToRpcJson, type RpcJsonResult } from '../lib/do';
 import { DoSql } from '../lib/do-sql';
 import { canTransition } from '../lib/domain';
 import { nowIso } from '../lib/ids';
@@ -39,11 +39,6 @@ import type {
   UpdateLocalIdentityRpcInput,
 } from './rpc-contracts';
 
-/**
- * IdentityDO owns one alias: its strict origin binding, status, encrypted
- * vault blobs, and received mail metadata. Every vault operation is scoped to
- * this object, so a ciphertext from identity A cannot be read through B.
- */
 export class IdentityDO extends DurableObject<Env> implements IdentityDORpc {
   private readonly db: DoSql;
   private readonly store: IdentityStore;
@@ -63,7 +58,6 @@ export class IdentityDO extends DurableObject<Env> implements IdentityDORpc {
     });
   }
 
-  // Strongly-typed hot-path DO RPC methods (share core logic with fetch()).
   async updateIdentityRpc(input: UpdateLocalIdentityRpcInput): Promise<UpdateIdentityRpcResult> {
     return this.updateIdentityResult(input);
   }
@@ -95,9 +89,9 @@ export class IdentityDO extends DurableObject<Env> implements IdentityDORpc {
   }
 
   async initIdentityRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid identity init payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(this.init(parsed.value as { identity?: IdentityDTO }));
+    return dispatchRpcJson(payloadJson, 'Invalid identity init payload', (body) =>
+      this.init(body as { identity?: IdentityDTO }),
+    );
   }
 
   async setMailArchivedRpc(id: string, archived: boolean): Promise<RpcJsonResult> {

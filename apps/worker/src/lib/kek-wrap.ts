@@ -22,11 +22,8 @@ export interface EnvelopeWrapConfig {
   domainSep: string;
   sql: DoSql;
   storage?: TransactionStorage;
-  /** Label used in fail-closed error messages when external GATEWAY_KEK is missing. */
   label?: string;
-  /** Label used when a DO-managed wrapping key row is unexpectedly absent. */
   managedLabel?: string;
-  /** When true, fail closed in production if GATEWAY_KEK is unset unless ALLOW_MANAGED_KEK=true. */
   requireExternalInProd?: boolean;
 }
 
@@ -41,7 +38,6 @@ export interface UnwrapPartsInput {
   ivB64: string;
   ctB64: string;
   isManaged: boolean;
-  /** Envelope KDF version ('v2' = HKDF-SHA-512, 'v1' = legacy SHA-256). Defaults to 'v1'. */
   version?: EnvelopeVersion;
   aad: Uint8Array<ArrayBuffer>;
   env: KekEnv;
@@ -66,9 +62,6 @@ export function isManagedKekAllowed(env: Pick<Env, 'ALLOW_MANAGED_KEK'>): boolea
   return env.ALLOW_MANAGED_KEK?.trim().toLowerCase() === 'true';
 }
 
-/**
- * Inspect the active KEK configuration without exposing any key material.
- */
 export async function getKekPosture(env: KekEnv): Promise<KekPosture> {
   const [{ hasExternal, isNonProd }, { hasPrevious }] = await Promise.all([
     resolveGatewayKekSecret(env),
@@ -86,18 +79,6 @@ export async function getKekPosture(env: KekEnv): Promise<KekPosture> {
   };
 }
 
-/**
- * Canonical AES-256-GCM envelope key wrapping manager shared by GatewayDO (`SecretBox`)
- * and AccountDO (`OidcKeyManager`, `vapid-keys`, `audit-signing`).
- *
- * Security invariants:
- * - New external wraps derive a domain-separated 256-bit AES-GCM key via WebCrypto
- *   HKDF-SHA-512 (`wrapped:v2:`) using `env.GATEWAY_KEK` (or dev fallback in non-prod).
- * - Preserves backward-compatible unwrapping of legacy `wrapped:v1:` (SHA-256) and
- *   `managed:v1:` envelopes, transparently upgrading to `wrapped:v2:` inside `transactionSync`.
- * - Supports zero-downtime key rotation via `env.GATEWAY_KEK_PREVIOUS` (trying both
- *   HKDF-SHA-512 v2 and SHA-256 v1) with transparent re-wrapping under the current KEK.
- */
 export class EnvelopeWrapManager {
   private readonly metaTable: 'gateway_meta' | 'meta';
   private readonly managedMetaKey: string;
@@ -307,7 +288,6 @@ export class EnvelopeWrapManager {
       primaryError = error;
     }
 
-    // Zero-downtime rotation fallback: try GATEWAY_KEK_PREVIOUS (v2 HKDF-SHA-512 and v1 SHA-256).
     const previous = await resolveGatewayKekPreviousSecret(input.env);
     if (previous.hasPrevious && previous.configured && previous.configured !== currentMaterial) {
       const versionsToTry: EnvelopeVersion[] =
@@ -320,8 +300,8 @@ export class EnvelopeWrapManager {
             await this.commitRewrapV2(currentMaterial, plain, input.aad, input.onUpgrade);
           }
           return plain;
-        } catch {
-          // Try next version candidate before failing closed.
+        } catch (candidateError) {
+          primaryError ??= candidateError;
         }
       }
     }

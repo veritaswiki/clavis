@@ -1,5 +1,3 @@
-/** Small, dependency-free encoding and binary helpers shared across all workspaces. */
-
 export function bytesToBase64(bytes: Uint8Array<ArrayBufferLike>): string {
   let binary = '';
   const chunkSize = 0x2000;
@@ -58,7 +56,6 @@ export function randomBytes(length: number): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-/** Constant-time string comparison without early length short-circuit. */
 export function timingSafeEqual(a: string, b: string): boolean {
   let diff = a.length ^ b.length;
   const len = Math.max(a.length, b.length);
@@ -70,7 +67,6 @@ export function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-/** Constant-time byte array equality check without early length short-circuit. */
 export function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
   let diff = a.length ^ b.length;
   const len = Math.max(a.length, b.length);
@@ -87,10 +83,6 @@ function toDigestBytes(input: string | Uint8Array): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-/**
- * Constant-time equality check that hashes both inputs with SHA-256 into fixed
- * 32-byte digests before comparing, eliminating input-length timing leakage.
- */
 export async function timingSafeEqualAsync(
   a: string | Uint8Array,
   b: string | Uint8Array,
@@ -107,7 +99,6 @@ export async function timingSafeEqualAsync(
   return timingSafeEqualBytes(new Uint8Array(hashA), new Uint8Array(hashB));
 }
 
-/** Overwrite sensitive raw key, seed, or plaintext byte buffers with zeros. */
 export function zeroize(...buffers: Array<Uint8Array | ArrayBuffer | null | undefined>): void {
   for (const buf of buffers) {
     if (!buf) continue;

@@ -1,18 +1,11 @@
-import { bytesToBase64Url, bytesToHex, utf8 } from '@clavis/shared';
+import { bytesToBase64Url, bytesToHex, timingSafeEqualAsync, utf8 } from '@clavis/shared';
 
-/**
- * Canonical WebCrypto HMAC, SHA-256, and byte-view helpers shared across
- * request signing, Web Push RFC 8291 HKDF, Bitwarden sync tokens, and hashing.
- */
-
-/** Return an exact ArrayBuffer-backed Uint8Array copy safe for WebCrypto SubtleCrypto calls. */
 export function toByteView(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(new ArrayBuffer(bytes.length));
   out.set(bytes);
   return out;
 }
 
-/** Convert an optional string or Uint8Array request body to an ArrayBuffer-backed Uint8Array. */
 export function bodyToBytes(body: string | Uint8Array | null | undefined): Uint8Array<ArrayBuffer> {
   if (body === null || body === undefined) return new Uint8Array(new ArrayBuffer(0));
   if (typeof body === 'string') return utf8(body);
@@ -48,6 +41,24 @@ export async function hmacSha256Hex(secret: string, message: string): Promise<st
 
 export async function hmacSha256Base64Url(secret: string, message: string): Promise<string> {
   return bytesToBase64Url(await hmacSha256(utf8(secret), utf8(message)));
+}
+
+export async function verifyHmacSha256Hex(
+  secret: string,
+  message: string,
+  providedHex: string,
+): Promise<boolean> {
+  const expected = await hmacSha256Hex(secret, message);
+  return timingSafeEqualAsync(providedHex, expected);
+}
+
+export async function verifyHmacSha256Base64Url(
+  secret: string,
+  message: string,
+  providedBase64Url: string,
+): Promise<boolean> {
+  const expected = await hmacSha256Base64Url(secret, message);
+  return timingSafeEqualAsync(providedBase64Url, expected);
 }
 
 export async function sha256HexBytes(value: ArrayBuffer | Uint8Array): Promise<string> {

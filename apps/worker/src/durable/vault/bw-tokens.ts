@@ -2,12 +2,15 @@ import {
   BW_KDF_PBKDF2,
   base64UrlToBytes,
   bytesToBase64Url,
-  timingSafeEqualAsync,
   utf8,
   type BwPreloginResponse,
   type BwTokenResponse,
 } from '@clavis/shared';
-import { hmacSha256Base64Url, hmacSha256Hex } from '../../lib/crypto';
+import {
+  hmacSha256Base64Url,
+  verifyHmacSha256Base64Url,
+  verifyHmacSha256Hex,
+} from '../../lib/crypto';
 import { internalError, internalJson } from '../../lib/do';
 import { futureIso, normalizeEmail, nowIso, randomToken, sha256Hex } from '../../lib/ids';
 import {
@@ -19,11 +22,6 @@ import {
   type RefreshTokenRow,
   type VaultDb,
 } from './context';
-
-/**
- * Bitwarden OAuth token lifecycle (`prelogin`, `password` + `refresh_token` grants),
- * HS256 sync JWT signing/verification, and salted HMAC-SHA256 master hash helpers.
- */
 
 async function signJwt(claims: BwJwtClaims, secret: string): Promise<string> {
   const header = bytesToBase64Url(utf8(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));
@@ -39,8 +37,7 @@ async function verifyJwt(token: string, secret: string): Promise<BwJwtClaims | n
   const [header, payload, signature] = parts;
   if (!header || !payload || !signature) return null;
   try {
-    const expectedB64 = await hmacSha256Base64Url(secret, `${header}.${payload}`);
-    if (!(await timingSafeEqualAsync(signature, expectedB64))) return null;
+    if (!(await verifyHmacSha256Base64Url(secret, `${header}.${payload}`, signature))) return null;
     const decoded = JSON.parse(new TextDecoder().decode(base64UrlToBytes(payload))) as Partial<BwJwtClaims>;
     if (
       typeof decoded.sub !== 'string' ||
@@ -93,7 +90,6 @@ export class BwTokenService {
   prelogin(body: { email?: string }): Response {
     const acc = this.db.account();
     const email = normalizeEmail(body.email);
-    // Do not leak whether an email matches the configured owner account.
     if (!acc || !email || acc.email !== email) {
       return internalJson({
         kdf: BW_KDF_PBKDF2,
@@ -140,8 +136,11 @@ export class BwTokenService {
       }
       const email = normalizeEmail(body.username);
       const hash = typeof body.password === 'string' ? body.password : '';
-      const computed = await hmacSha256Hex(acc.master_hash_salt, hash);
-      const hashMatches = await timingSafeEqualAsync(computed, acc.master_hash_verifier);
+      const hashMatches = await verifyHmacSha256Hex(
+        acc.master_hash_salt,
+        hash,
+        acc.master_hash_verifier,
+      );
       const ok = Boolean(email && email === acc.email && hashMatches);
       if (!ok) {
         this.db.rateLimiter.recordFailure(rateKey, MAX_LOGIN_FAILURES);
@@ -168,7 +167,6 @@ export class BwTokenService {
       const token = typeof body.refreshToken === 'string' ? body.refreshToken : '';
       if (!token) return internalError(400, 'invalid_grant', 'Refresh token is required');
       const tokenHash = await sha256Hex(token);
-      // Precompute replacement token hash before touching SQLite so no await separates check and revocation.
       const nextRefresh = randomToken(40);
       const nextHash = await sha256Hex(nextRefresh);
       const now = nowIso();

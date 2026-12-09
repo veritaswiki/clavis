@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import type { ApprovalRequestDTO, AuditLedgerChainStatusDTO, MailDraftDTO, SecretShareDTO, ServiceCredentialDTO } from '@clavis/shared';
 import type { Env } from '../env';
 import {
+  dispatchRpcJson,
   internalError,
   internalJson,
   parseRpcJsonObject,
@@ -151,9 +152,9 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
   }
 
   async issueWebAuthnChallengeRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid challenge payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(this.approvals.issueWebAuthnChallenge(parsed.value));
+    return dispatchRpcJson(payloadJson, 'Invalid challenge payload', (body) =>
+      this.approvals.issueWebAuthnChallenge(body),
+    );
   }
 
   async listWebAuthnCredentialsRpc(): Promise<RpcJsonResult> {
@@ -161,9 +162,9 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
   }
 
   async registerWebAuthnCredentialRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid passkey registration payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await this.approvals.registerWebAuthnCredential(parsed.value));
+    return dispatchRpcJson(payloadJson, 'Invalid passkey registration payload', (body) =>
+      this.approvals.registerWebAuthnCredential(body),
+    );
   }
 
   async deleteWebAuthnCredentialRpc(id: string, payloadJson?: string | null): Promise<RpcJsonResult> {
@@ -181,9 +182,9 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
   }
 
   async resolveApprovalRpc(id: string, payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid approval resolution payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await this.approvals.resolveApproval(id, parsed.value));
+    return dispatchRpcJson(payloadJson, 'Invalid approval resolution payload', (body) =>
+      this.approvals.resolveApproval(id, body),
+    );
   }
 
   async deleteTrustWindowRpc(id: string): Promise<RpcJsonResult> {
@@ -195,9 +196,9 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
   }
 
   async verifyLoginPasskeyAssertionRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid passkey assertion payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await this.approvals.verifyLoginPasskeyAssertion(parsed.value));
+    return dispatchRpcJson(payloadJson, 'Invalid passkey assertion payload', (body) =>
+      this.approvals.verifyLoginPasskeyAssertion(body),
+    );
   }
 
   async getSummaryRpc(): Promise<RpcJsonResult> {
@@ -205,15 +206,15 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
   }
 
   async createCredentialRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid credential payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await this.credentials.createCredential(parsed.value));
+    return dispatchRpcJson(payloadJson, 'Invalid credential payload', (body) =>
+      this.credentials.createCredential(body),
+    );
   }
 
   async updateCredentialRpc(id: string, payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid credential update payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await this.credentials.updateCredential(id, parsed.value));
+    return dispatchRpcJson(payloadJson, 'Invalid credential update payload', (body) =>
+      this.credentials.updateCredential(id, body),
+    );
   }
 
   async deleteCredentialRpc(id: string): Promise<RpcJsonResult> {
@@ -225,21 +226,21 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
   }
 
   async createAgentRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid agent payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await this.access.createAgent(parsed.value));
+    return dispatchRpcJson(payloadJson, 'Invalid agent payload', (body) =>
+      this.access.createAgent(body),
+    );
   }
 
   async updateAgentRpc(id: string, payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid agent update payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(this.access.updateAgent(id, parsed.value));
+    return dispatchRpcJson(payloadJson, 'Invalid agent update payload', (body) =>
+      this.access.updateAgent(id, body),
+    );
   }
 
   async toggleAgentKillRpc(id: string, payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid agent kill payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(this.access.toggleAgentKill(id, parsed.value));
+    return dispatchRpcJson(payloadJson, 'Invalid agent kill payload', (body) =>
+      this.access.toggleAgentKill(id, body),
+    );
   }
 
   async deleteAgentRpc(id: string): Promise<RpcJsonResult> {
@@ -251,9 +252,9 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
   }
 
   async upsertRuleRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid rule payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(this.access.upsertRule(parsed.value));
+    return dispatchRpcJson(payloadJson, 'Invalid rule payload', (body) =>
+      this.access.upsertRule(body),
+    );
   }
 
   async deleteRuleRpc(id: string): Promise<RpcJsonResult> {
@@ -265,15 +266,15 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
   }
 
   async upsertQuotaRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid quota payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(this.quotas.upsertQuota(parsed.value));
+    return dispatchRpcJson(payloadJson, 'Invalid quota payload', (body) =>
+      this.quotas.upsertQuota(body),
+    );
   }
 
   async resetQuotaCircuitRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid quota reset payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(this.quotas.resetQuotaCircuit(parsed.value));
+    return dispatchRpcJson(payloadJson, 'Invalid quota reset payload', (body) =>
+      this.quotas.resetQuotaCircuit(body),
+    );
   }
 
   async listAuditRpc(limit?: string | null): Promise<RpcJsonResult> {
@@ -285,9 +286,9 @@ export class GatewayDO extends DurableObject<Env> implements GatewayDORpc {
   }
 
   async createCapabilityRpc(payloadJson: string): Promise<RpcJsonResult> {
-    const parsed = parseRpcJsonObject(payloadJson, 'Invalid capability payload');
-    if (!parsed.ok) return parsed.result;
-    return responseToRpcJson(await this.access.createCapability(parsed.value));
+    return dispatchRpcJson(payloadJson, 'Invalid capability payload', (body) =>
+      this.access.createCapability(body),
+    );
   }
 
   async revokeCapabilityRpc(id: string): Promise<RpcJsonResult> {

@@ -14,15 +14,6 @@ const MANAGED_WRAP_META_KEY = 'gateway_wrap_key_v1';
 const KEK_WRAP_DOMAIN_SEP = 'clavis:gateway-kek-wrap:v1';
 const KEK_WRAP_AAD = 'clavis:gateway-kek:v1';
 
-/**
- * Envelope encryption box for GatewayDO credentials at rest.
- *
- * Wraps the per-DO AES-256-GCM Key Encryption Key (KEK) under `env.GATEWAY_KEK`
- * when configured, or automatically generates and persists a random 256-bit
- * DO-managed wrapping key for zero-configuration one-click Cloudflare deploys.
- * Adding `env.GATEWAY_KEK` later transparently upgrades managed keys to external
- * wrapping without data loss; removing an external `env.GATEWAY_KEK` fails closed.
- */
 export class SecretBox {
   private readonly wrap: EnvelopeWrapManager;
   private kekCache: CryptoKey | null = null;
@@ -92,7 +83,6 @@ export class SecretBox {
     } else if (isWrappedEnvelope(stored)) {
       rawKekBytes = await this.unwrapStoredKek(stored, wrapAad);
     } else {
-      // Legacy unwrapped KEK in a local dev DB: immediately migrate to wrapped form
       rawKekBytes = base64ToBytes(stored);
       const encoded = await this.wrap.wrapCombined(rawKekBytes, wrapAad, this.env);
       this.wrap.runTx(() => {
