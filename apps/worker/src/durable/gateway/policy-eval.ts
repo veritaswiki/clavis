@@ -14,13 +14,6 @@ import type {
   TrustWindowRow,
 } from './types';
 
-/**
- * Pure policy-evaluation helpers for the GatewayDO 4-step Key-Custody Pipeline:
- * ownership isolation, capability token scoping, HTTP method / anti-SSRF / path
- * validation, semantic permission tier evaluation, trust-window matching, and
- * single-use approval verification.
- */
-
 export interface AuthorizeInput {
   principal: AgentPrincipal;
   credentialId?: string;
@@ -108,7 +101,8 @@ export function checkCapabilityScope(
       reason: 'Scoped Capability Tokens grant proxy invocation only, never JIT leases',
     };
   }
-  if (!capRow || capRow.revoked_at || Date.parse(capRow.expires_at) <= nowMs) {
+  const capExpiresMs = capRow ? Date.parse(capRow.expires_at) : Number.NaN;
+  if (!capRow || capRow.revoked_at || !Number.isFinite(capExpiresMs) || capExpiresMs <= nowMs) {
     return { ok: false, reason: 'Capability token is revoked or expired' };
   }
   const allowedCredIds = JSON.parse(capRow.credential_ids_json) as string[];
@@ -161,10 +155,11 @@ export function checkCredentialTargetPolicy(
     }
   }
 
+  const defaultProbeHost = allowedDomains[0]?.replace(/^\*\./, '');
   const effectiveTargetUrl =
     input.targetUrl ??
     (input.toolName === 'credential.probe'
-      ? (cred.probe_url ?? `https://${allowedDomains[0].replace(/^\*\./, '')}/`)
+      ? (cred.probe_url ?? (defaultProbeHost ? `https://${defaultProbeHost}/` : null))
       : null);
 
   if (!effectiveTargetUrl) {
@@ -232,6 +227,26 @@ export function isTrustWindowMatch(rows: readonly TrustWindowRow[], isRead: bool
   return rows.some((r) => r.scope === 'all_tools' || (isRead && r.scope === 'read_only'));
 }
 
+export const APPROVAL_CONSUMPTION_WINDOW_MS = 5 * 60 * 1000;
+
+function isApprovalScopeMatch(
+  row: Pick<ApprovalRow, 'credential_id' | 'tool_name' | 'scope_digest' | 'scope_summary'>,
+  credentialKey: string,
+  toolName: string,
+  actionSummary: string,
+  scopeDigest: string | null,
+): boolean {
+  if (row.tool_name !== toolName || (row.credential_id ?? 'mail') !== credentialKey) return false;
+  return row.scope_digest
+    ? Boolean(scopeDigest && row.scope_digest === scopeDigest)
+    : row.scope_summary === actionSummary;
+}
+
+function isResolvedWithinWindow(resolvedAtIso: string | null, nowMs: number): boolean {
+  const resolvedAt = resolvedAtIso ? Date.parse(resolvedAtIso) : Number.NaN;
+  return Number.isFinite(resolvedAt) && resolvedAt > 0 && nowMs - resolvedAt <= APPROVAL_CONSUMPTION_WINDOW_MS;
+}
+
 export function canConsumeApprovalRow(
   row: ApprovalRow | null,
   credentialKey: string,
@@ -239,14 +254,11 @@ export function canConsumeApprovalRow(
   scopeDigest: string | null,
   nowMs: number,
 ): boolean {
-  if (!row || row.status !== 'approved' || row.consumed_at) return false;
-  if ((row.credential_id ?? 'mail') !== credentialKey) return false;
-  if (row.scope_digest) {
-    if (!scopeDigest || row.scope_digest !== scopeDigest) return false;
-  } else if (row.scope_summary !== actionSummary) {
-    return false;
-  }
-  const resolvedAt = row.resolved_at ? Date.parse(row.resolved_at) : 0;
-  if (nowMs - resolvedAt > 5 * 60 * 1000) return false;
-  return true;
+  return Boolean(
+    row &&
+      row.status === 'approved' &&
+      !row.consumed_at &&
+      isApprovalScopeMatch(row, credentialKey, row.tool_name, actionSummary, scopeDigest) &&
+      isResolvedWithinWindow(row.resolved_at, nowMs),
+  );
 }

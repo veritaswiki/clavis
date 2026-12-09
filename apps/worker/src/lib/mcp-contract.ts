@@ -4,6 +4,7 @@ import { isUuid } from './ids';
 
 export const MCP_MAX_REQUEST_BODY_BYTES = 262_144;
 export const MCP_MAX_TOOL_RESULT_BYTES = 16_384;
+export const MCP_MAX_JSON_DEPTH = 32;
 export const MCP_REDACTION_MARKER = '[REDACTED_BY_CLAVIS]';
 
 export const MCP_SUPPORTED_METHODS = [
@@ -93,7 +94,27 @@ export interface ActionableRpcErrorPayload {
 
 export type BoundedJsonBodyResult =
   | { ok: true; value: unknown }
-  | { ok: false; reason: 'too_large' | 'invalid_json' };
+  | { ok: false; reason: 'too_large' | 'too_deep' | 'invalid_json' };
+
+export function isWithinJsonDepth(value: unknown, maxDepth = MCP_MAX_JSON_DEPTH): boolean {
+  const stack: Array<{ node: unknown; depth: number }> = [{ node: value, depth: 0 }];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (current.depth > maxDepth) return false;
+    const node = current.node;
+    if (!node || typeof node !== 'object') continue;
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i += 1) {
+        stack.push({ node: node[i], depth: current.depth + 1 });
+      }
+    } else {
+      for (const val of Object.values(node as Record<string, unknown>)) {
+        stack.push({ node: val, depth: current.depth + 1 });
+      }
+    }
+  }
+  return true;
+}
 
 const encoder = new TextEncoder();
 
@@ -165,7 +186,11 @@ export async function readBoundedJsonBody(
   }
 
   try {
-    return { ok: true, value: JSON.parse(rawText) as unknown };
+    const parsed = JSON.parse(rawText) as unknown;
+    if (!isWithinJsonDepth(parsed, MCP_MAX_JSON_DEPTH)) {
+      return { ok: false, reason: 'too_deep' };
+    }
+    return { ok: true, value: parsed };
   } catch {
     return { ok: false, reason: 'invalid_json' };
   }
@@ -219,6 +244,7 @@ export function buildActionableRpcError(
 ): ActionableRpcErrorPayload {
   const safeSummary = scrubMcpText(spec.summary, spec.extraSecrets);
   const safeHint = scrubMcpText(spec.hint, spec.extraSecrets);
+  const safeField = spec.field ? scrubMcpText(spec.field, spec.extraSecrets) : undefined;
   const message = `${safeSummary} Hint: ${safeHint}`;
   return {
     jsonrpc: '2.0',
@@ -230,7 +256,7 @@ export function buildActionableRpcError(
         actionable: true,
         category: spec.category,
         hint: safeHint,
-        ...(spec.field ? { field: spec.field } : {}),
+        ...(safeField ? { field: safeField } : {}),
         ...(spec.allowedValues && spec.allowedValues.length > 0
           ? { allowedValues: [...spec.allowedValues] }
           : {}),

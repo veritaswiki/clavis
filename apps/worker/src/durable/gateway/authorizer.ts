@@ -34,11 +34,6 @@ import {
   type TrustWindowRow,
 } from './types';
 
-/**
- * Step 1 of the 4-Step Key-Custody Pipeline: load SQLite state, delegate pure
- * policy checks to `policy-eval.ts`, create/deduplicate approvals, reserve
- * Daily Limits slots synchronously (H1), and unwrap encrypted secrets.
- */
 export class CustodyAuthorizer {
   constructor(
     private readonly sql: DoSql,
@@ -51,12 +46,6 @@ export class CustodyAuthorizer {
     return this.storage ? this.storage.transactionSync(fn) : fn();
   }
 
-  /**
-   * Owner-initiated credential unwrap path (`credential.probe` or `mail.send`):
-   * bypasses AI ownership/tier/quota gates so the owner can probe Human-Only keys
-   * or send mail drafts via BYO providers, while enforcing active credential status,
-   * strict anti-SSRF validation, and accurate tool-attributed audit logging.
-   */
   async ownerUnwrapResult(body: unknown): Promise<OwnerUnwrapRpcResult> {
     const input = (body && typeof body === 'object' ? body : null) as {
       credentialId?: unknown;
@@ -66,7 +55,10 @@ export class CustodyAuthorizer {
       allowLocalhostHttp?: unknown;
     } | null;
     const credentialId = typeof input?.credentialId === 'string' ? input.credentialId.trim() : '';
-    if (!credentialId) {
+    const cred = credentialId
+      ? this.sql.one<CredentialRow>('SELECT * FROM service_credentials WHERE id = ?', credentialId)
+      : null;
+    if (!cred) {
       return {
         authorized: false,
         status: 404,
@@ -81,18 +73,6 @@ export class CustodyAuthorizer {
         : toolName === 'mail.send'
           ? 'POST'
           : 'GET';
-    const cred = this.sql.one<CredentialRow>(
-      'SELECT * FROM service_credentials WHERE id = ?',
-      credentialId,
-    );
-    if (!cred) {
-      return {
-        authorized: false,
-        status: 404,
-        code: 'credential_not_found',
-        error: 'Service credential not found',
-      };
-    }
     const refuseOwner = async (reason: string, actionSummary: string): Promise<OwnerUnwrapRpcResult> => {
       const auditId = await this.quotas.insertAudit({
         outcome: 'refused',
@@ -119,8 +99,11 @@ export class CustodyAuthorizer {
     }
     const allowedDomains = JSON.parse(cred.allowed_domains_json) as string[];
     const url = typeof input?.url === 'string' ? input.url : undefined;
-    const targetUrl =
-      url ?? cred.probe_url ?? `https://${allowedDomains[0].replace(/^\*\./, '')}/`;
+    const defaultHost = allowedDomains[0]?.replace(/^\*\./, '');
+    const targetUrl = url ?? cred.probe_url ?? (defaultHost ? `https://${defaultHost}/` : '');
+    if (!targetUrl) {
+      return refuseOwner('No allowed target domain configured', `Owner ${toolName} blocked`);
+    }
     const targetCheck = validateUpstreamTarget(targetUrl, allowedDomains, {
       allowLocalhostHttp: input?.allowLocalhostHttp === true,
     });
@@ -177,7 +160,9 @@ export class CustodyAuthorizer {
     const now = nowIso();
     const today = todayUtc();
     const costEst =
-      typeof input.costEstimateUsd === 'number' && input.costEstimateUsd >= 0
+      typeof input.costEstimateUsd === 'number' &&
+      Number.isFinite(input.costEstimateUsd) &&
+      input.costEstimateUsd >= 0
         ? input.costEstimateUsd
         : 0;
 
@@ -226,7 +211,6 @@ export class CustodyAuthorizer {
         stoppedForToday: failure.stoppedForToday,
       });
 
-    // 1a. Verify connection is active (kill switch & expiry)
     if (principal.status === 'killed') {
       return refuse('Connection has been shut off by the kill switch', 403, {
         credentialId: input.credentialId ?? null,
@@ -238,7 +222,6 @@ export class CustodyAuthorizer {
       });
     }
 
-    // 1b. Resolve credential (optional for mail connector)
     cred = this.resolveCredential(input);
     const connectorFamily: ConnectorFamily =
       input.connectorFamily ?? cred?.connector_family ?? 'api';
@@ -251,7 +234,6 @@ export class CustodyAuthorizer {
       if (!ownerCheck.ok) return refusePolicy(ownerCheck);
     }
 
-    // 1c. Capability Token scoping (B2 + H1 fresh SQLite state)
     if (principal.kind === 'capability') {
       const capRow =
         connectorFamily !== 'mail' && toolName !== 'jit.lease'
@@ -262,7 +244,6 @@ export class CustodyAuthorizer {
       if (!capCheck.ok) return refusePolicy(capCheck);
     }
 
-    // 1c-2. M3: Validate allowedMethods, anti-SSRF & URL path policy BEFORE approvals, quotas, or unwrap
     let validatedTargetUrl: string | null = null;
     if (cred && connectorFamily !== 'mail' && toolName !== 'jit.lease') {
       const targetPolicy = checkCredentialTargetPolicy(cred, {
@@ -276,7 +257,6 @@ export class CustodyAuthorizer {
       if (targetPolicy.targetHost !== null) validatedTargetHost = targetPolicy.targetHost;
     }
 
-    // 1d. Semantic Permission Tier evaluation (credential > group > wildcard > default)
     const rules =
       principal.kind === 'agent'
         ? this.sql
@@ -329,6 +309,7 @@ export class CustodyAuthorizer {
     }
 
     const commitOutcome = this.runSyncTx(() => {
+      const commitNow = nowIso();
       if (hasValidExplicitApproval && input.approvalId) {
         const stillValid = this.canConsumeExplicitApproval(
           input.approvalId,
@@ -343,16 +324,20 @@ export class CustodyAuthorizer {
         }
       }
 
-      const reservation = this.quotas.reserveQuotaSlot(today, quotaCredKey, toolName, costEst, now);
+      const reservation = this.quotas.reserveQuotaSlot(today, quotaCredKey, toolName, costEst, commitNow);
       if (!reservation.allowed) {
         return { ok: false as const, reason: 'quota_exhausted' as const, reservation };
       }
 
       if (hasValidExplicitApproval && input.approvalId) {
         this.sql.exec(
-          'UPDATE approval_requests SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL',
-          now,
+          `UPDATE approval_requests
+           SET consumed_at = ?
+           WHERE id = ? AND agent_id = ? AND tool_name = ? AND status = 'approved' AND consumed_at IS NULL`,
+          commitNow,
           input.approvalId,
+          principal.id,
+          toolName,
         );
       }
 
@@ -365,12 +350,12 @@ export class CustodyAuthorizer {
            WHERE id = ?`,
           today,
           today,
-          now,
+          commitNow,
           principal.id,
         );
       }
       if (cred) {
-        this.sql.exec('UPDATE service_credentials SET last_used_at = ? WHERE id = ?', now, cred.id);
+        this.sql.exec('UPDATE service_credentials SET last_used_at = ? WHERE id = ?', commitNow, cred.id);
       }
 
       return { ok: true as const, reservation };
@@ -436,102 +421,93 @@ export class CustodyAuthorizer {
       params;
     const { principal, toolName } = input;
 
-    // M6: Expire stale approvals, deduplicate identical pending approval, and cap pending approvals per agent
-    expireStaleApprovals(this.sql);
-    const existingPending = scopeDigest
-      ? this.sql.one<ApprovalRow>(
+    const txResult = this.runSyncTx(
+      ():
+        | { kind: 'limit_reached' }
+        | { kind: 'pending'; approval: ApprovalRow; deduplicated: boolean } => {
+        expireStaleApprovals(this.sql, now);
+        const existingPending = this.sql.one<ApprovalRow>(
           `SELECT * FROM approval_requests
            WHERE agent_id = ? AND COALESCE(credential_id, 'mail') = ? AND tool_name = ?
-             AND scope_digest = ? AND status = 'pending' AND expires_at > ?
+             AND status = 'pending' AND expires_at > ?
+             AND ((? IS NOT NULL AND scope_digest = ?) OR (? IS NULL AND scope_summary = ?))
            ORDER BY created_at DESC LIMIT 1`,
           principal.id,
           quotaCredKey,
           toolName,
-          scopeDigest,
           now,
-        )
-      : this.sql.one<ApprovalRow>(
-          `SELECT * FROM approval_requests
-           WHERE agent_id = ? AND COALESCE(credential_id, 'mail') = ? AND tool_name = ?
-             AND scope_summary = ? AND status = 'pending' AND expires_at > ?
-           ORDER BY created_at DESC LIMIT 1`,
+          scopeDigest,
+          scopeDigest,
+          scopeDigest,
+          input.actionSummary,
+        );
+        if (existingPending) {
+          return { kind: 'pending', approval: existingPending, deduplicated: true };
+        }
+        const pendingCount =
+          this.sql.one<{ count: number }>(
+            "SELECT COUNT(*) as count FROM approval_requests WHERE agent_id = ? AND status = 'pending' AND expires_at > ?",
+            principal.id,
+            now,
+          )?.count ?? 0;
+        if (pendingCount >= 10) {
+          return { kind: 'limit_reached' };
+        }
+        const approvalId = crypto.randomUUID();
+        this.sql.exec(
+          `INSERT INTO approval_requests (
+            id, agent_id, agent_name, credential_id, service, tool_name,
+            scope_summary, scope_digest, challenge, status, trust_window_minutes,
+            verified_with_biometric, created_at, expires_at, resolved_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, 0, ?, ?, NULL)`,
+          approvalId,
           principal.id,
-          quotaCredKey,
+          principal.name,
+          cred?.id ?? null,
+          serviceName,
           toolName,
           input.actionSummary,
+          scopeDigest,
+          randomToken(24),
           now,
+          futureIso(5 * 60),
         );
+        return {
+          kind: 'pending',
+          approval: this.sql.one<ApprovalRow>('SELECT * FROM approval_requests WHERE id = ?', approvalId)!,
+          deduplicated: false,
+        };
+      },
+    );
 
-    const insertPendingAudit = () =>
-      this.quotas.insertAudit({
-        outcome: 'pending_approval',
-        refusalReason: reason,
-        agentId: principal.id,
-        agentName: principal.name,
-        credentialId: cred?.id ?? null,
-        service: serviceName,
-        toolName,
-        actionSummary: input.actionSummary,
-        targetHost: validatedTargetHost,
-        httpMethod: input.httpMethod ?? null,
-        httpStatus: 202,
-        costEstimateUsd: 0,
-        latencyMs: 0,
-      });
-
-    if (existingPending) {
-      return {
-        authorized: false,
-        outcome: 'pending_approval',
-        status: 202,
-        auditId: await insertPendingAudit(),
-        approval: toApprovalDto(existingPending),
-        refusalReason: reason,
-        deduplicated: true,
-      };
-    }
-
-    const pendingCount =
-      this.sql.one<{ count: number }>(
-        "SELECT COUNT(*) as count FROM approval_requests WHERE agent_id = ? AND status = 'pending' AND expires_at > ?",
-        principal.id,
-        now,
-      )?.count ?? 0;
-    if (pendingCount >= 10) {
+    if (txResult.kind === 'limit_reached') {
       return params.refuse('Too many pending approval requests for this agent (limit 10)', 429);
     }
 
-    const approvalId = crypto.randomUUID();
-    const challenge = randomToken(24);
-    const expiresAt = futureIso(5 * 60);
-    this.sql.exec(
-      `INSERT INTO approval_requests (
-        id, agent_id, agent_name, credential_id, service, tool_name,
-        scope_summary, scope_digest, challenge, status, trust_window_minutes,
-        verified_with_biometric, created_at, expires_at, resolved_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, 0, ?, ?, NULL)`,
-      approvalId,
-      principal.id,
-      principal.name,
-      cred?.id ?? null,
-      serviceName,
+    const auditId = await this.quotas.insertAudit({
+      outcome: 'pending_approval',
+      refusalReason: reason,
+      agentId: principal.id,
+      agentName: principal.name,
+      credentialId: cred?.id ?? null,
+      service: serviceName,
       toolName,
-      input.actionSummary,
-      scopeDigest,
-      challenge,
-      now,
-      expiresAt,
-    );
-    const approval = toApprovalDto(
-      this.sql.one<ApprovalRow>('SELECT * FROM approval_requests WHERE id = ?', approvalId)!,
-    );
+      actionSummary: input.actionSummary,
+      targetHost: validatedTargetHost,
+      httpMethod: input.httpMethod ?? null,
+      httpStatus: 202,
+      costEstimateUsd: 0,
+      latencyMs: 0,
+    });
+
     return {
       authorized: false,
       outcome: 'pending_approval',
       status: 202,
-      auditId: await insertPendingAudit(),
-      approval,
+      auditId,
+      approval: toApprovalDto(txResult.approval),
       refusalReason: reason,
+      ...(txResult.deduplicated ? { deduplicated: true } : {}),
     };
   }
 
