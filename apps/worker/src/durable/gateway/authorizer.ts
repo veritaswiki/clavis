@@ -1,21 +1,20 @@
-import {
-  classifyToolOperation,
-  validateUpstreamTarget,
-  type ConnectorFamily,
-} from '@clavis/shared';
+import { classifyToolOperation, type ConnectorFamily } from '@clavis/shared';
 import { internalError, internalJson } from '../../lib/do';
 import type { DoSql } from '../../lib/do-sql';
-import { futureIso, nowIso, randomToken } from '../../lib/ids';
+import { nowIso } from '../../lib/ids';
 import type { TransactionStorage } from '../../lib/kek-wrap';
 import type { AuthorizeRpcResult, OwnerUnwrapRpcResult } from '../rpc-contracts';
-import { expireStaleApprovals } from './approvals';
 import {
-  canConsumeApprovalRow,
+  canConsumeExplicitApproval,
+  hasActiveTrustWindow,
+  requestOrDeduplicateApproval,
+} from './authorizer-approvals';
+import { executeOwnerUnwrap } from './authorizer-owner';
+import {
   checkCapabilityScope,
   checkCredentialOwnership,
   checkCredentialTargetPolicy,
   evaluateAccessDecision,
-  isTrustWindowMatch,
   resolveEffectiveTierForPrincipal,
   type AuthorizeInput,
   type PolicyRefusal,
@@ -23,15 +22,12 @@ import {
 import type { QuotasAuditStore } from './quotas-audit';
 import type { SecretBox } from './secret-box';
 import {
-  toApprovalDto,
   toCredentialDto,
   toRuleDto,
   todayUtc,
-  type ApprovalRow,
   type CapabilityRow,
   type CredentialRow,
   type RuleRow,
-  type TrustWindowRow,
 } from './types';
 
 export class CustodyAuthorizer {
@@ -47,78 +43,10 @@ export class CustodyAuthorizer {
   }
 
   async ownerUnwrapResult(body: unknown): Promise<OwnerUnwrapRpcResult> {
-    const input = (body && typeof body === 'object' ? body : null) as {
-      credentialId?: unknown;
-      toolName?: unknown;
-      httpMethod?: unknown;
-      url?: unknown;
-      allowLocalhostHttp?: unknown;
-    } | null;
-    const credentialId = typeof input?.credentialId === 'string' ? input.credentialId.trim() : '';
-    const cred = credentialId
-      ? this.sql.one<CredentialRow>('SELECT * FROM service_credentials WHERE id = ?', credentialId)
-      : null;
-    if (!cred) {
-      return {
-        authorized: false,
-        status: 404,
-        code: 'credential_not_found',
-        error: 'Service credential not found',
-      };
-    }
-    const toolName = input?.toolName === 'mail.send' ? 'mail.send' : 'credential.probe';
-    const httpMethod =
-      typeof input?.httpMethod === 'string' && input.httpMethod.trim()
-        ? input.httpMethod.trim().toUpperCase()
-        : toolName === 'mail.send'
-          ? 'POST'
-          : 'GET';
-    const refuseOwner = async (reason: string, actionSummary: string): Promise<OwnerUnwrapRpcResult> => {
-      const auditId = await this.quotas.insertAudit({
-        outcome: 'refused',
-        refusalReason: reason,
-        agentId: 'owner-console',
-        agentName: 'Owner Console',
-        credentialId: cred.id,
-        service: cred.service,
-        toolName,
-        actionSummary,
-        targetHost: null,
-        httpMethod,
-        httpStatus: 403,
-        costEstimateUsd: 0,
-        latencyMs: 0,
-      });
-      return { authorized: false, status: 403, error: reason, auditId };
-    };
-    if (cred.status !== 'active') {
-      return refuseOwner(
-        `Credential "${cred.label}" is ${cred.status}`,
-        `Owner ${toolName} blocked (credential ${cred.status})`,
-      );
-    }
-    const allowedDomains = JSON.parse(cred.allowed_domains_json) as string[];
-    const url = typeof input?.url === 'string' ? input.url : undefined;
-    const defaultHost = allowedDomains[0]?.replace(/^\*\./, '');
-    const targetUrl = url ?? cred.probe_url ?? (defaultHost ? `https://${defaultHost}/` : '');
-    if (!targetUrl) {
-      return refuseOwner('No allowed target domain configured', `Owner ${toolName} blocked`);
-    }
-    const targetCheck = validateUpstreamTarget(targetUrl, allowedDomains, {
-      allowLocalhostHttp: input?.allowLocalhostHttp === true,
-    });
-    if (!targetCheck.ok) {
-      return refuseOwner(targetCheck.reason, `Owner ${toolName} blocked (${targetUrl})`);
-    }
-    const secretValue = await this.secrets.decryptSecret(cred);
-    this.sql.exec('UPDATE service_credentials SET last_used_at = ? WHERE id = ?', nowIso(), cred.id);
-    return {
-      authorized: true,
-      credential: toCredentialDto(cred),
-      secretValue,
-      targetUrl: targetCheck.url.toString(),
-      targetHost: targetCheck.hostname,
-    };
+    return executeOwnerUnwrap(
+      { sql: this.sql, secrets: this.secrets, quotas: this.quotas },
+      body,
+    );
   }
 
   async ownerUnwrap(body: unknown): Promise<Response> {
@@ -156,6 +84,7 @@ export class CustodyAuthorizer {
         refusalReason: 'Invalid authorization request',
       };
     }
+
     const { principal, toolName } = input;
     const now = nowIso();
     const today = todayUtc();
@@ -173,11 +102,7 @@ export class CustodyAuthorizer {
     const refuse = async (
       reason: string,
       status = 403,
-      opts: {
-        credentialId?: string | null;
-        httpMethod?: string | null;
-        stoppedForToday?: boolean;
-      } = {},
+      opts: { credentialId?: string | null; httpMethod?: string | null; stoppedForToday?: boolean } = {},
     ): Promise<AuthorizeRpcResult> => {
       const auditId = await this.quotas.insertAudit({
         outcome: 'refused',
@@ -237,8 +162,7 @@ export class CustodyAuthorizer {
     if (principal.kind === 'capability') {
       const capRow =
         connectorFamily !== 'mail' && toolName !== 'jit.lease'
-          ? (this.sql.one<CapabilityRow>('SELECT * FROM capability_tokens WHERE id = ?', principal.id) ??
-            null)
+          ? (this.sql.one<CapabilityRow>('SELECT * FROM capability_tokens WHERE id = ?', principal.id) ?? null)
           : null;
       const capCheck = checkCapabilityScope(capRow, cred, connectorFamily, toolName, today, Date.now());
       if (!capCheck.ok) return refusePolicy(capCheck);
@@ -265,11 +189,12 @@ export class CustodyAuthorizer {
         : [];
     const effective = resolveEffectiveTierForPrincipal(principal, rules, cred, connectorFamily);
     const operation = classifyToolOperation(toolName, input.httpMethod);
-    const hasTrustWindow = this.hasActiveTrustWindow(principal.id, quotaCredKey, operation === 'read');
+    const hasTrustWindow = hasActiveTrustWindow(this.sql, principal.id, quotaCredKey, operation === 'read');
     const scopeDigest = input.scopeDigest ?? null;
     const hasValidExplicitApproval =
       !hasTrustWindow && input.approvalId
-        ? this.canConsumeExplicitApproval(
+        ? canConsumeExplicitApproval(
+            this.sql,
             input.approvalId,
             principal.id,
             quotaCredKey,
@@ -290,7 +215,10 @@ export class CustodyAuthorizer {
 
     if (decision.decision === 'deny') return refuse(decision.reason);
     if (decision.decision === 'confirm') {
-      return this.requestOrDeduplicateApproval({
+      return requestOrDeduplicateApproval({
+        sql: this.sql,
+        quotas: this.quotas,
+        runSyncTx: (fn) => this.runSyncTx(fn),
         input,
         cred,
         serviceName,
@@ -303,15 +231,13 @@ export class CustodyAuthorizer {
       });
     }
 
-    let secretValue: string | null = null;
-    if (cred && input.needSecret !== false) {
-      secretValue = await this.secrets.decryptSecret(cred);
-    }
+    const secretValue = cred && input.needSecret !== false ? await this.secrets.decryptSecret(cred) : null;
 
     const commitOutcome = this.runSyncTx(() => {
       const commitNow = nowIso();
       if (hasValidExplicitApproval && input.approvalId) {
-        const stillValid = this.canConsumeExplicitApproval(
+        const stillValid = canConsumeExplicitApproval(
+          this.sql,
           input.approvalId,
           principal.id,
           quotaCredKey,
@@ -319,9 +245,7 @@ export class CustodyAuthorizer {
           input.actionSummary,
           scopeDigest,
         );
-        if (!stillValid) {
-          return { ok: false as const, reason: 'approval_consumed' as const };
-        }
+        if (!stillValid) return { ok: false as const, reason: 'approval_consumed' as const };
       }
 
       const reservation = this.quotas.reserveQuotaSlot(today, quotaCredKey, toolName, costEst, commitNow);
@@ -331,9 +255,7 @@ export class CustodyAuthorizer {
 
       if (hasValidExplicitApproval && input.approvalId) {
         this.sql.exec(
-          `UPDATE approval_requests
-           SET consumed_at = ?
-           WHERE id = ? AND agent_id = ? AND tool_name = ? AND status = 'approved' AND consumed_at IS NULL`,
+          `UPDATE approval_requests SET consumed_at = ? WHERE id = ? AND agent_id = ? AND tool_name = ? AND status = 'approved' AND consumed_at IS NULL`,
           commitNow,
           input.approvalId,
           principal.id,
@@ -343,11 +265,7 @@ export class CustodyAuthorizer {
 
       if (principal.kind === 'capability') {
         this.sql.exec(
-          `UPDATE capability_tokens
-           SET calls_today = CASE WHEN usage_date_utc = ? THEN calls_today + 1 ELSE 1 END,
-               usage_date_utc = ?,
-               last_used_at = ?
-           WHERE id = ?`,
+          `UPDATE capability_tokens SET calls_today = CASE WHEN usage_date_utc = ? THEN calls_today + 1 ELSE 1 END, usage_date_utc = ?, last_used_at = ? WHERE id = ?`,
           today,
           today,
           commitNow,
@@ -387,12 +305,7 @@ export class CustodyAuthorizer {
 
   private resolveCredential(input: AuthorizeInput): CredentialRow | null {
     if (input.credentialId) {
-      return (
-        this.sql.one<CredentialRow>(
-          'SELECT * FROM service_credentials WHERE id = ?',
-          input.credentialId,
-        ) ?? null
-      );
+      return this.sql.one<CredentialRow>('SELECT * FROM service_credentials WHERE id = ?', input.credentialId) ?? null;
     }
     if (input.service && input.connectorFamily !== 'mail') {
       return (
@@ -404,138 +317,5 @@ export class CustodyAuthorizer {
       );
     }
     return null;
-  }
-
-  private async requestOrDeduplicateApproval(params: {
-    input: AuthorizeInput;
-    cred: CredentialRow | null;
-    serviceName: string;
-    quotaCredKey: string;
-    scopeDigest: string | null;
-    validatedTargetHost: string | null;
-    reason: string;
-    now: string;
-    refuse: (reason: string, status?: number) => Promise<AuthorizeRpcResult>;
-  }): Promise<AuthorizeRpcResult> {
-    const { input, cred, serviceName, quotaCredKey, scopeDigest, validatedTargetHost, reason, now } =
-      params;
-    const { principal, toolName } = input;
-
-    const txResult = this.runSyncTx(
-      ():
-        | { kind: 'limit_reached' }
-        | { kind: 'pending'; approval: ApprovalRow; deduplicated: boolean } => {
-        expireStaleApprovals(this.sql, now);
-        const existingPending = this.sql.one<ApprovalRow>(
-          `SELECT * FROM approval_requests
-           WHERE agent_id = ? AND COALESCE(credential_id, 'mail') = ? AND tool_name = ?
-             AND status = 'pending' AND expires_at > ?
-             AND ((? IS NOT NULL AND scope_digest = ?) OR (? IS NULL AND scope_summary = ?))
-           ORDER BY created_at DESC LIMIT 1`,
-          principal.id,
-          quotaCredKey,
-          toolName,
-          now,
-          scopeDigest,
-          scopeDigest,
-          scopeDigest,
-          input.actionSummary,
-        );
-        if (existingPending) {
-          return { kind: 'pending', approval: existingPending, deduplicated: true };
-        }
-        const pendingCount =
-          this.sql.one<{ count: number }>(
-            "SELECT COUNT(*) as count FROM approval_requests WHERE agent_id = ? AND status = 'pending' AND expires_at > ?",
-            principal.id,
-            now,
-          )?.count ?? 0;
-        if (pendingCount >= 10) {
-          return { kind: 'limit_reached' };
-        }
-        const approvalId = crypto.randomUUID();
-        this.sql.exec(
-          `INSERT INTO approval_requests (
-            id, agent_id, agent_name, credential_id, service, tool_name,
-            scope_summary, scope_digest, challenge, status, trust_window_minutes,
-            verified_with_biometric, created_at, expires_at, resolved_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, 0, ?, ?, NULL)`,
-          approvalId,
-          principal.id,
-          principal.name,
-          cred?.id ?? null,
-          serviceName,
-          toolName,
-          input.actionSummary,
-          scopeDigest,
-          randomToken(24),
-          now,
-          futureIso(5 * 60),
-        );
-        return {
-          kind: 'pending',
-          approval: this.sql.one<ApprovalRow>('SELECT * FROM approval_requests WHERE id = ?', approvalId)!,
-          deduplicated: false,
-        };
-      },
-    );
-
-    if (txResult.kind === 'limit_reached') {
-      return params.refuse('Too many pending approval requests for this agent (limit 10)', 429);
-    }
-
-    const auditId = await this.quotas.insertAudit({
-      outcome: 'pending_approval',
-      refusalReason: reason,
-      agentId: principal.id,
-      agentName: principal.name,
-      credentialId: cred?.id ?? null,
-      service: serviceName,
-      toolName,
-      actionSummary: input.actionSummary,
-      targetHost: validatedTargetHost,
-      httpMethod: input.httpMethod ?? null,
-      httpStatus: 202,
-      costEstimateUsd: 0,
-      latencyMs: 0,
-    });
-
-    return {
-      authorized: false,
-      outcome: 'pending_approval',
-      status: 202,
-      auditId,
-      approval: toApprovalDto(txResult.approval),
-      refusalReason: reason,
-      ...(txResult.deduplicated ? { deduplicated: true } : {}),
-    };
-  }
-
-  private hasActiveTrustWindow(agentId: string, credentialKey: string, isRead: boolean): boolean {
-    const rows = this.sql.all<TrustWindowRow>(
-      'SELECT * FROM trust_windows WHERE agent_id = ? AND credential_id = ? AND expires_at > ?',
-      agentId,
-      credentialKey,
-      nowIso(),
-    );
-    return isTrustWindowMatch(rows, isRead);
-  }
-
-  private canConsumeExplicitApproval(
-    approvalId: string,
-    agentId: string,
-    credentialKey: string,
-    toolName: string,
-    actionSummary: string,
-    scopeDigest: string | null,
-  ): boolean {
-    const row =
-      this.sql.one<ApprovalRow>(
-        'SELECT * FROM approval_requests WHERE id = ? AND agent_id = ? AND tool_name = ?',
-        approvalId,
-        agentId,
-        toolName,
-      ) ?? null;
-    return canConsumeApprovalRow(row, credentialKey, actionSummary, scopeDigest, Date.now());
   }
 }
