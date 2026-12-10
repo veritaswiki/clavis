@@ -1,11 +1,6 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import {
-  normalizeMailDomain,
-  SESSION_TTL_SECONDS,
-  type SessionDTO,
-  type SetupStateDTO,
-} from '@clavis/shared';
+import { normalizeMailDomain, SESSION_TTL_SECONDS, type SessionDTO, type SetupStateDTO } from '@clavis/shared';
 import type { AppEnv } from '../env';
 import { getAccountStub, getVaultStub, requestIp } from '../lib/account';
 import { getAccountState } from '../lib/setup-state';
@@ -13,23 +8,17 @@ import { doRpcJson } from '../lib/do';
 import { recordAudit } from '../lib/effects';
 import { ApiError, setSessionCookie } from '../lib/http';
 import { parseJson } from '../lib/validate';
-import {
-  VaultBlobSchema,
-  VaultKdfSchema,
-  assertValidVaultBlob,
-  assertValidVaultKdf,
-} from '../lib/vault-validation';
+import { VaultBlobSchema, VaultKdfSchema, assertValidVaultBlob, assertValidVaultKdf } from '../lib/vault-validation';
 import { resolveEnvCustomDomain } from '../lib/domain';
 import { checkCloudflareEmailRouting } from '../email/dns';
 import { sendWelcomeHandoverEmail, type WelcomeEmailResult } from '../email/welcome';
 import { requireAuth, requireWeb } from '../middleware';
 
 const setup = new Hono<AppEnv>();
+const INVALID_CONSOLE_URL_MSG = 'consoleUrl must match the request origin or configured APP_DOMAIN';
 
-const VaultSetupSchema = z.object({
-  kdf: VaultKdfSchema,
-  check: VaultBlobSchema,
-});
+const VaultSetupSchema = z.object({ kdf: VaultKdfSchema, check: VaultBlobSchema });
+const DomainSchema = z.object({ domain: z.string().trim().min(3).max(253) });
 
 const SetupSchema = z.object({
   email: z.string().trim().min(3).max(254),
@@ -41,9 +30,119 @@ const SetupSchema = z.object({
   consoleUrl: z.string().trim().url().max(256).optional(),
 });
 
-const DomainSchema = z.object({
-  domain: z.string().trim().min(3).max(253),
-});
+type VaultSetupInput = z.infer<typeof VaultSetupSchema>;
+
+type WelcomeParams = {
+  to: string;
+  adminEmail: string;
+  initialPassword: string;
+  consoleUrl: string;
+  normalizedDomain: string | null;
+  setupState: SetupStateDTO;
+  vaultInitialized: boolean;
+};
+
+function requireValidDomain(raw: string): string {
+  const domain = normalizeMailDomain(raw);
+  if (!domain) throw new ApiError(400, 'invalid_domain', 'Enter a valid domain you control');
+  return domain;
+}
+
+function assertValidVaultSetup(vault: VaultSetupInput): void {
+  assertValidVaultKdf(vault.kdf);
+  assertValidVaultBlob(vault.check, 'invalid_vault_blob');
+}
+
+function validateConsoleUrl(requestUrl: string, env: AppEnv['Bindings'], consoleUrl?: string): string {
+  const requestOrigin = new URL(requestUrl).origin;
+  if (consoleUrl === undefined) return requestOrigin;
+  const allowed = new Set<string>([requestOrigin]);
+  const envCustomDomain = resolveEnvCustomDomain(env);
+  if (envCustomDomain) allowed.add(`https://${envCustomDomain}`);
+  let parsed: URL;
+  try {
+    parsed = new URL(consoleUrl);
+  } catch {
+    throw new ApiError(400, 'invalid_console_url', INVALID_CONSOLE_URL_MSG);
+  }
+  const rootOnly =
+    !parsed.username && !parsed.password && (parsed.pathname === '' || parsed.pathname === '/') && !parsed.search && !parsed.hash;
+  if (!rootOnly || !allowed.has(parsed.origin)) {
+    throw new ApiError(400, 'invalid_console_url', INVALID_CONSOLE_URL_MSG);
+  }
+  return parsed.origin;
+}
+
+async function persistVaultKey(env: AppEnv['Bindings'], vault: VaultSetupInput, fallbackOwnerId?: string): Promise<void> {
+  const payload = { kdf: vault.kdf, check: vault.check };
+  const state = await doRpcJson<SetupStateDTO & { ownerId?: string | null }>('account.setVaultKey', () =>
+    getAccountStub(env).setVaultKeyRpc(JSON.stringify(payload)),
+  );
+  await doRpcJson('vault.setNativeVaultKey', () =>
+    getVaultStub(env).setNativeVaultKeyRpc(
+      JSON.stringify({ accountId: state.ownerId ?? fallbackOwnerId ?? undefined, ...payload, seedIfMissing: true }),
+    ),
+  );
+}
+
+async function resolveInitialDomainMx(c: Context<AppEnv>, domain: string, accountStub: ReturnType<typeof getAccountStub>): Promise<boolean> {
+  const { raw: prevRaw } = await getAccountState(c.env, c.req.url);
+  if (prevRaw.domain === domain && prevRaw.domainMxOk) return true;
+  if ((c.env.ENVIRONMENT ?? 'production').toLowerCase() === 'test') return false;
+  const mxPromise = checkCloudflareEmailRouting(domain).catch(() => null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bounded = await Promise.race([
+    mxPromise,
+    new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 2_000);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+  if (bounded?.cloudflare) return true;
+  if (bounded === null) {
+    try {
+      c.executionCtx.waitUntil(
+        mxPromise.then((mx) =>
+          mx?.cloudflare
+            ? doRpcJson('account.setDomain', () => accountStub.setDomainRpc(JSON.stringify({ domain, mxOk: true })))
+            : undefined,
+        ),
+      );
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+async function dispatchWelcomeEmail(env: AppEnv['Bindings'], p: WelcomeParams): Promise<WelcomeEmailResult> {
+  const fallbackDomain = p.adminEmail.includes('@') ? p.adminEmail.split('@')[1] ?? '' : '';
+  const fromDomain = p.normalizedDomain ?? p.setupState.domain ?? p.setupState.suggestedDomain ?? fallbackDomain;
+  const result: WelcomeEmailResult = fromDomain
+    ? await sendWelcomeHandoverEmail(env, {
+        to: p.to,
+        fromDomain,
+        consoleUrl: p.consoleUrl,
+        adminEmail: p.adminEmail,
+        initialPassword: p.initialPassword,
+        mailDomain: p.normalizedDomain ?? p.setupState.domain ?? null,
+        vaultInitialized: p.vaultInitialized,
+      })
+    : { attempted: true, sent: false, to: p.to, from: '', error: 'No verified mail domain available for sender address' };
+  await recordAudit(env, {
+    event: result.sent ? 'setup.welcome_email_sent' : 'setup.welcome_email_failed',
+    actor: 'owner',
+    detail: {
+      to: result.to,
+      from: result.from,
+      sent: result.sent,
+      ...(result.error ? { error: result.error.slice(0, 200) } : {}),
+    },
+    ip: null,
+  });
+  return result;
+}
 
 setup.get('/status', async (c) => {
   const { setup: setupState } = await getAccountState(c.env, c.req.url);
@@ -52,171 +151,45 @@ setup.get('/status', async (c) => {
 
 setup.post('/', async (c) => {
   const body = await parseJson(c, SetupSchema);
-
-  // Pre-validate optional bundled domain & vault payloads before creating owner
-  let normalizedDomain: string | null = null;
-  if (body.domain !== undefined) {
-    normalizedDomain = normalizeMailDomain(body.domain);
-    if (!normalizedDomain) {
-      throw new ApiError(400, 'invalid_domain', 'Enter a valid domain you control');
-    }
-  }
-  if (body.vault !== undefined) {
-    assertValidVaultKdf(body.vault.kdf);
-    assertValidVaultBlob(body.vault.check, 'invalid_vault_blob');
-  }
-
-  const requestOrigin = new URL(c.req.url).origin;
-  const allowedConsoleOrigins = new Set<string>([requestOrigin]);
-  const envCustomDomain = resolveEnvCustomDomain(c.env);
-  if (envCustomDomain) {
-    allowedConsoleOrigins.add(`https://${envCustomDomain}`);
-  }
-  let validatedConsoleUrl = requestOrigin;
-  if (body.consoleUrl !== undefined) {
-    let parsed: URL;
-    try {
-      parsed = new URL(body.consoleUrl);
-    } catch {
-      throw new ApiError(
-        400,
-        'invalid_console_url',
-        'consoleUrl must match the request origin or configured APP_DOMAIN',
-      );
-    }
-    const hasOnlyRootPath =
-      !parsed.username &&
-      !parsed.password &&
-      (parsed.pathname === '' || parsed.pathname === '/') &&
-      !parsed.search &&
-      !parsed.hash;
-    if (!hasOnlyRootPath || !allowedConsoleOrigins.has(parsed.origin)) {
-      throw new ApiError(
-        400,
-        'invalid_console_url',
-        'consoleUrl must match the request origin or configured APP_DOMAIN',
-      );
-    }
-    validatedConsoleUrl = parsed.origin;
-  }
-
-  const created = await doRpcJson<{
-    token: string;
-    expiresAt: string;
-    email: string;
-    ownerId?: string;
-  }>('account.setupOwner', () =>
-    getAccountStub(c.env).setupOwnerRpc(
-      JSON.stringify({
-        email: body.email,
-        secret: body.secret,
-        ip: requestIp(c),
-        userAgent: c.req.header('user-agent') ?? null,
-      }),
-    ),
+  const normalizedDomain = body.domain !== undefined ? requireValidDomain(body.domain) : null;
+  if (body.vault !== undefined) assertValidVaultSetup(body.vault);
+  const validatedConsoleUrl = validateConsoleUrl(c.req.url, c.env, body.consoleUrl);
+  const created = await doRpcJson<{ token: string; expiresAt: string; email: string; ownerId?: string }>(
+    'account.setupOwner',
+    () =>
+      getAccountStub(c.env).setupOwnerRpc(
+        JSON.stringify({
+          email: body.email,
+          secret: body.secret,
+          ip: requestIp(c),
+          userAgent: c.req.header('user-agent') ?? null,
+        }),
+      ),
   );
   setSessionCookie(c, created.token, SESSION_TTL_SECONDS);
-
   if (normalizedDomain) {
     const accountStub = getAccountStub(c.env);
-    const { raw: prevRaw } = await getAccountState(c.env, c.req.url);
-    let mxOk = Boolean(prevRaw.domain === normalizedDomain && prevRaw.domainMxOk);
-    const envMode = (c.env.ENVIRONMENT ?? 'production').toLowerCase();
-    if (!mxOk && envMode !== 'test') {
-      const mxPromise = checkCloudflareEmailRouting(normalizedDomain).catch(() => null);
-      const bounded = await Promise.race([
-        mxPromise,
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2_000)),
-      ]);
-      if (bounded?.cloudflare) {
-        mxOk = true;
-      } else if (bounded === null) {
-        const domainToCheck = normalizedDomain;
-        try {
-          c.executionCtx.waitUntil(
-            mxPromise.then((mx) => {
-              if (!mx?.cloudflare) return;
-              return doRpcJson('account.setDomain', () => accountStub.setDomainRpc(JSON.stringify({ domain: domainToCheck, mxOk: true })));
-            }),
-          );
-        } catch {
-          // ExecutionContext unavailable in unit test contexts
-        }
-      }
-    }
+    const mxOk = await resolveInitialDomainMx(c, normalizedDomain, accountStub);
     await doRpcJson<SetupStateDTO>('account.setDomain', () =>
       accountStub.setDomainRpc(JSON.stringify({ domain: normalizedDomain, mxOk })),
     );
   }
-
-  if (body.vault) {
-    const vaultInput = body.vault;
-    const state = await doRpcJson<SetupStateDTO & { ownerId?: string | null }>(
-      'account.setVaultKey',
-      () =>
-        getAccountStub(c.env).setVaultKeyRpc(
-          JSON.stringify({ kdf: vaultInput.kdf, check: vaultInput.check }),
-        ),
-    );
-    await doRpcJson('vault.setNativeVaultKey', () =>
-      getVaultStub(c.env).setNativeVaultKeyRpc(
-        JSON.stringify({
-          accountId: state.ownerId ?? created.ownerId ?? undefined,
-          kdf: vaultInput.kdf,
-          check: vaultInput.check,
-          seedIfMissing: true,
-        }),
-      ),
-    );
-  }
-
-  const shouldComplete =
-    body.complete === true || (Boolean(normalizedDomain && body.vault) && body.complete !== false);
-  if (shouldComplete && normalizedDomain && body.vault) {
+  if (body.vault) await persistVaultKey(c.env, body.vault, created.ownerId);
+  if (normalizedDomain && body.vault && body.complete !== false) {
     await doRpcJson<SetupStateDTO>('account.completeSetup', () => getAccountStub(c.env).completeSetupRpc());
   }
-
   const { setup: setupState } = await getAccountState(c.env, c.req.url);
-
-  let welcomeEmail: WelcomeEmailResult | undefined;
-  if (body.notifyEmail) {
-    const fallbackEmailDomain = created.email.includes('@')
-      ? created.email.split('@')[1] ?? ''
-      : '';
-    const fromDomain =
-      normalizedDomain ?? setupState.domain ?? setupState.suggestedDomain ?? fallbackEmailDomain;
-    if (!fromDomain) {
-      welcomeEmail = {
-        attempted: true,
-        sent: false,
+  const welcomeEmail = body.notifyEmail
+    ? await dispatchWelcomeEmail(c.env, {
         to: body.notifyEmail,
-        from: '',
-        error: 'No verified mail domain available for sender address',
-      };
-    } else {
-      welcomeEmail = await sendWelcomeHandoverEmail(c.env, {
-        to: body.notifyEmail,
-        fromDomain,
-        consoleUrl: validatedConsoleUrl,
         adminEmail: created.email,
         initialPassword: body.secret,
-        mailDomain: normalizedDomain ?? setupState.domain ?? null,
+        consoleUrl: validatedConsoleUrl,
+        normalizedDomain,
+        setupState,
         vaultInitialized: Boolean(body.vault),
-      });
-    }
-    await recordAudit(c.env, {
-      event: welcomeEmail.sent ? 'setup.welcome_email_sent' : 'setup.welcome_email_failed',
-      actor: 'owner',
-      detail: {
-        to: welcomeEmail.to,
-        from: welcomeEmail.from,
-        sent: welcomeEmail.sent,
-        ...(welcomeEmail.error ? { error: welcomeEmail.error.slice(0, 200) } : {}),
-      },
-      ip: null,
-    });
-  }
-
+      })
+    : undefined;
   return c.json(
     {
       session: {
@@ -231,43 +204,24 @@ setup.post('/', async (c) => {
 });
 
 setup.post('/domain', requireAuth, requireWeb, async (c) => {
-  const body = await parseJson(c, DomainSchema);
-  const domain = normalizeMailDomain(body.domain);
-  if (!domain) throw new ApiError(400, 'invalid_domain', 'Enter a valid domain you control');
+  const domain = requireValidDomain((await parseJson(c, DomainSchema)).domain);
   const mx = await checkCloudflareEmailRouting(domain);
-  await doRpcJson<SetupStateDTO>('account.setDomain', () => getAccountStub(c.env).setDomainRpc(JSON.stringify({ domain, mxOk: mx.cloudflare })));
+  await doRpcJson<SetupStateDTO>('account.setDomain', () =>
+    getAccountStub(c.env).setDomainRpc(JSON.stringify({ domain, mxOk: mx.cloudflare })),
+  );
   const { setup: setupState } = await getAccountState(c.env, c.req.url);
   return c.json({ setup: setupState, mx });
 });
 
 setup.post('/verify-domain', requireAuth, requireWeb, async (c) => {
-  const body = await parseJson(c, DomainSchema);
-  const domain = normalizeMailDomain(body.domain);
-  if (!domain) throw new ApiError(400, 'invalid_domain', 'Enter a valid domain you control');
+  const domain = requireValidDomain((await parseJson(c, DomainSchema)).domain);
   return c.json({ mx: await checkCloudflareEmailRouting(domain) });
 });
 
 setup.post('/vault', requireAuth, requireWeb, async (c) => {
   const body = await parseJson(c, VaultSetupSchema);
-  assertValidVaultKdf(body.kdf);
-  assertValidVaultBlob(body.check, 'invalid_vault_blob');
-  const state = await doRpcJson<SetupStateDTO & { ownerId?: string | null }>(
-    'account.setVaultKey',
-    () =>
-      getAccountStub(c.env).setVaultKeyRpc(
-        JSON.stringify({ kdf: body.kdf, check: body.check }),
-      ),
-  );
-  await doRpcJson('vault.setNativeVaultKey', () =>
-    getVaultStub(c.env).setNativeVaultKeyRpc(
-      JSON.stringify({
-        accountId: state.ownerId ?? undefined,
-        kdf: body.kdf,
-        check: body.check,
-        seedIfMissing: true,
-      }),
-    ),
-  );
+  assertValidVaultSetup(body);
+  await persistVaultKey(c.env, body);
   const { setup: setupState } = await getAccountState(c.env, c.req.url);
   return c.json({ setup: setupState });
 });
