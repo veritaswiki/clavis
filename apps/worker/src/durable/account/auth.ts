@@ -1,16 +1,12 @@
 import {
   SESSION_TTL_SECONDS,
+  timingSafeEqual,
+  timingSafeEqualAsync,
   type VaultBlobDTO,
   type VaultKdf,
 } from '@clavis/shared';
 import { internalError, internalJson } from '../../lib/do';
-import {
-  futureIso,
-  normalizeEmail,
-  nowIso,
-  randomToken,
-  sha256Hex,
-} from '../../lib/ids';
+import { futureIso, normalizeEmail, nowIso, randomToken, sha256Hex } from '../../lib/ids';
 import { burnPasswordCheck, hashPassword, verifyPassword } from '../../lib/owner-auth';
 import {
   isOwnerAuthProofShape,
@@ -31,6 +27,52 @@ import {
   type AccountStore,
   type VaultKeyRow,
 } from './types';
+
+const OWNER_AUTH_PROOF_META_KEY = 'owner_auth_proof_key_v1';
+const PASSKEY_OPTIONS_LIMIT = 20;
+
+interface PreparedWebSession {
+  token: string;
+  tokenHash: string;
+  sessionId: string;
+  now: string;
+  expiresAt: string;
+  ip: string | null;
+  userAgent: string | null;
+}
+
+function isExpiredTimestamp(iso: string | null | undefined, nowMs: number): boolean {
+  const ms = iso ? Date.parse(iso) : Number.NaN;
+  return !Number.isFinite(ms) || ms <= nowMs;
+}
+
+function rateLimitedError(retryAfter: number, noun: 'attempts' | 'requests' = 'attempts'): Response {
+  return internalError(429, 'rate_limited', `Too many ${noun}. Try again in ${retryAfter} seconds.`);
+}
+
+async function prepareWebSession(
+  ip: string | null,
+  userAgent: string | null | undefined,
+): Promise<PreparedWebSession> {
+  const token = randomToken();
+  return {
+    token,
+    tokenHash: await sha256Hex(token),
+    sessionId: crypto.randomUUID(),
+    now: nowIso(),
+    expiresAt: futureIso(SESSION_TTL_SECONDS),
+    ip,
+    userAgent: sanitizeUserAgent(userAgent),
+  };
+}
+
+function insertWebSession(store: AccountStore, s: PreparedWebSession): void {
+  store.db.exec(
+    `INSERT INTO sessions (token_hash, id, scope, created_at, expires_at, last_used_at, ip, user_agent, reauthenticated_at)
+     VALUES (?, ?, 'web', ?, ?, ?, ?, ?, ?)`,
+    s.tokenHash, s.sessionId, s.now, s.expiresAt, s.now, s.ip, s.userAgent, s.now,
+  );
+}
 
 export function getAccountStateSnapshot(store: AccountStore): AccountState {
   const owner = getOwner(store);
@@ -61,14 +103,9 @@ export async function setupOwner(
   }
   const ownerId = crypto.randomUUID();
   const passwordHash = await hashPassword(secret);
-  const token = randomToken();
-  const tokenHash = await sha256Hex(token);
-  const sessionId = crypto.randomUUID();
   const webauthnUserId = randomToken(24);
-  const now = nowIso();
-  const expiresAt = futureIso(SESSION_TTL_SECONDS);
   const ip = typeof body.ip === 'string' ? body.ip : null;
-  const userAgent = sanitizeUserAgent(body.userAgent);
+  const session = await prepareWebSession(ip, body.userAgent);
   let alreadySetup = false;
   try {
     store.storage.transactionSync(() => {
@@ -77,35 +114,18 @@ export async function setupOwner(
         return;
       }
       store.db.exec(
-        `INSERT INTO owner (id, email, password_hash, created_at, webauthn_user_id) VALUES (?, ?, ?, ?, ?)`,
-        ownerId,
-        email,
-        passwordHash,
-        now,
-        webauthnUserId,
+        'INSERT INTO owner (id, email, password_hash, created_at, webauthn_user_id) VALUES (?, ?, ?, ?, ?)',
+        ownerId, email, passwordHash, session.now, webauthnUserId,
       );
-      store.db.exec(
-        `INSERT INTO sessions (token_hash, id, scope, created_at, expires_at, last_used_at, ip, user_agent, reauthenticated_at)
-         VALUES (?, ?, 'web', ?, ?, ?, ?, ?, ?)`,
-        tokenHash,
-        sessionId,
-        now,
-        expiresAt,
-        now,
-        ip,
-        userAgent,
-        now,
-      );
+      insertWebSession(store, session);
     });
   } catch (error) {
     if (getOwner(store)) return internalError(409, 'already_setup', 'Owner account already exists');
     throw error;
   }
-  if (alreadySetup) {
-    return internalError(409, 'already_setup', 'Owner account already exists');
-  }
+  if (alreadySetup) return internalError(409, 'already_setup', 'Owner account already exists');
   await recordAudit(store, 'setup.owner_created', 'owner', { email }, ip);
-  return internalJson({ token, expiresAt, email, ownerId });
+  return internalJson({ token: session.token, expiresAt: session.expiresAt, email, ownerId });
 }
 
 export async function setDomain(
@@ -116,9 +136,12 @@ export async function setDomain(
   if (!domain || domain.length > 253) {
     return internalError(400, 'invalid_domain', 'Enter a valid email domain');
   }
-  setMeta(store, 'domain', domain);
-  setMeta(store, 'domain_mx_ok', body.mxOk === true ? '1' : '0');
-  await recordAudit(store, 'setup.domain_configured', 'owner', { domain, mxOk: body.mxOk === true }, null);
+  const mxOk = body.mxOk === true;
+  store.storage.transactionSync(() => {
+    setMeta(store, 'domain', domain);
+    setMeta(store, 'domain_mx_ok', mxOk ? '1' : '0');
+  });
+  await recordAudit(store, 'setup.domain_configured', 'owner', { domain, mxOk }, null);
   return internalJson(getAccountStateSnapshot(store));
 }
 
@@ -126,19 +149,21 @@ export async function setVaultKey(
   store: AccountStore,
   body: { kdf?: VaultKdf; check?: VaultBlobDTO },
 ): Promise<Response> {
-  if (store.db.all<{ count: number }>('SELECT COUNT(*) AS count FROM vault_key')[0]?.count) {
-    return internalError(409, 'vault_key_exists', 'The vault key is already configured');
-  }
   if (!body.kdf || !body.check) {
     return internalError(400, 'invalid_vault_key', 'Vault key material is incomplete');
   }
+  const kdfJson = JSON.stringify(body.kdf);
+  const checkJson = JSON.stringify(body.check);
   const now = nowIso();
-  store.db.exec(
-    `INSERT INTO vault_key (id, kdf_json, check_json, created_at) VALUES (1, ?, ?, ?)`,
-    JSON.stringify(body.kdf),
-    JSON.stringify(body.check),
-    now,
-  );
+  const inserted = store.storage.transactionSync(() => {
+    if (store.db.all<{ count: number }>('SELECT COUNT(*) AS count FROM vault_key')[0]?.count) return false;
+    store.db.exec(
+      'INSERT INTO vault_key (id, kdf_json, check_json, created_at) VALUES (1, ?, ?, ?)',
+      kdfJson, checkJson, now,
+    );
+    return true;
+  });
+  if (!inserted) return internalError(409, 'vault_key_exists', 'The vault key is already configured');
   await recordAudit(store, 'setup.vault_configured', 'owner', { kdf: body.kdf.name }, null);
   return internalJson(getAccountStateSnapshot(store));
 }
@@ -146,9 +171,8 @@ export async function setVaultKey(
 export function getVaultKey(store: AccountStore): Response {
   const row = store.db.all<VaultKeyRow>('SELECT * FROM vault_key WHERE id = 1')[0];
   if (!row) return internalError(404, 'vault_key_missing', 'Vault key has not been configured');
-  const owner = getOwner(store);
   return internalJson({
-    accountId: owner?.id,
+    accountId: getOwner(store)?.id,
     kdf: JSON.parse(row.kdf_json) as VaultKdf,
     check: JSON.parse(row.check_json) as VaultBlobDTO,
     createdAt: row.created_at,
@@ -156,14 +180,17 @@ export function getVaultKey(store: AccountStore): Response {
 }
 
 export async function completeSetup(store: AccountStore): Promise<Response> {
-  const state = getAccountStateSnapshot(store);
-  if (!state.ownerCreated || !state.domain || !state.vaultConfigured) {
-    return internalError(409, 'setup_incomplete', 'Finish the owner, domain, and vault steps first');
-  }
-  if (!state.completed) {
-    setMeta(store, 'completed_at', nowIso());
-    await recordAudit(store, 'setup.completed', 'owner', {}, null);
-  }
+  const result = store.storage.transactionSync(() => {
+    const state = getAccountStateSnapshot(store);
+    if (!state.ownerCreated || !state.domain || !state.vaultConfigured) return { ok: false, newlyCompleted: false };
+    if (!state.completed) {
+      setMeta(store, 'completed_at', nowIso());
+      return { ok: true, newlyCompleted: true };
+    }
+    return { ok: true, newlyCompleted: false };
+  });
+  if (!result.ok) return internalError(409, 'setup_incomplete', 'Finish the owner, domain, and vault steps first');
+  if (result.newlyCompleted) await recordAudit(store, 'setup.completed', 'owner', {}, null);
   return internalJson(getAccountStateSnapshot(store));
 }
 
@@ -173,18 +200,14 @@ export async function loginOwner(
 ): Promise<Response> {
   const ip = body.ip ?? 'unknown';
   const rate = store.rateLimiter.check(`login:${ip}`, SESSION_LIMIT);
-  if (!rate.allowed) {
-    return internalError(429, 'rate_limited', `Too many attempts. Try again in ${rate.retryAfter} seconds.`);
-  }
+  if (!rate.allowed) return rateLimitedError(rate.retryAfter);
   const email = normalizeEmail(body.email);
   const secret = typeof body.secret === 'string' ? body.secret : '';
   const owner = getOwner(store);
-  let valid = false;
-  if (owner && email === owner.email) {
-    valid = await verifyPassword(secret, owner.password_hash);
-  } else {
-    await burnPasswordCheck(secret);
-  }
+  const valid =
+    owner && email === owner.email
+      ? await verifyPassword(secret, owner.password_hash)
+      : (await burnPasswordCheck(secret), false);
   if (!valid || !owner) {
     store.rateLimiter.recordFailure(`login:${ip}`, SESSION_LIMIT);
     await recordAudit(store, 'auth.login_failed', 'anonymous', { email: email ?? 'invalid' }, ip);
@@ -199,39 +222,23 @@ export async function loginOwner(
     return internalError(401, 'invalid_credentials', 'Invalid email or passphrase');
   }
 
-  store.rateLimiter.clear(`login:${ip}`);
-  const token = randomToken();
-  const tokenHash = await sha256Hex(token);
-  const sessionId = crypto.randomUUID();
-  const now = nowIso();
-  const expiresAt = futureIso(SESSION_TTL_SECONDS);
-  const ua = sanitizeUserAgent(body.userAgent);
-  store.db.exec(
-    `INSERT INTO sessions (token_hash, id, scope, created_at, expires_at, last_used_at, ip, user_agent, reauthenticated_at)
-     VALUES (?, ?, 'web', ?, ?, ?, ?, ?, ?)`,
-    tokenHash,
-    sessionId,
-    now,
-    expiresAt,
-    now,
-    ip,
-    ua,
-    now,
-  );
+  const session = await prepareWebSession(ip, body.userAgent);
+  store.storage.transactionSync(() => {
+    store.rateLimiter.clear(`login:${ip}`);
+    insertWebSession(store, session);
+  });
   await recordAudit(store, 'auth.login', 'owner', {}, ip);
   await observeAccountAnomaly(store, {
     actorId: owner.id,
     eventType: 'auth.login',
     outcome: 'success',
     ip,
-    userAgent: ua,
-    tokenId: sessionId,
+    userAgent: session.userAgent,
+    tokenId: session.sessionId,
     timestampMs: Date.now(),
   });
-  return internalJson({ token, expiresAt, email: owner.email, ownerId: owner.id });
+  return internalJson({ token: session.token, expiresAt: session.expiresAt, email: owner.email, ownerId: owner.id });
 }
-
-const OWNER_AUTH_PROOF_META_KEY = 'owner_auth_proof_key_v1';
 
 function getOrCreateAccountProofSecret(store: AccountStore): string {
   return store.storage.transactionSync(() => {
@@ -250,34 +257,27 @@ export async function verifyOwnerPassphrase(
   const ip = body.ip ?? 'unknown';
   const rateKey = `reauth:${ip}`;
   const rate = store.rateLimiter.check(rateKey, SESSION_LIMIT);
-  if (!rate.allowed) {
-    return internalError(429, 'rate_limited', `Too many attempts. Try again in ${rate.retryAfter} seconds.`);
-  }
+  if (!rate.allowed) return rateLimitedError(rate.retryAfter);
   const owner = getOwner(store);
   const secret = typeof body.secret === 'string' ? body.secret : '';
   if (!owner) {
     await burnPasswordCheck(secret);
     return internalError(403, 'reauth_failed', 'Owner account not initialized');
   }
-  const valid = await verifyPassword(secret, owner.password_hash);
-  if (!valid) {
+  if (!(await verifyPassword(secret, owner.password_hash))) {
     store.rateLimiter.recordFailure(rateKey, SESSION_LIMIT);
     await recordAudit(store, 'auth.reauth_failed', 'owner', {}, ip);
     return internalError(403, 'invalid_passphrase', 'Owner master passphrase verification failed');
   }
-  store.rateLimiter.clear(rateKey);
-  if (typeof body.sessionId === 'string' && body.sessionId.trim()) {
-    store.db.exec(
-      'UPDATE sessions SET reauthenticated_at = ? WHERE id = ?',
-      nowIso(),
-      body.sessionId.trim(),
-    );
-  }
+  const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+  const reauthNow = nowIso();
+  store.storage.transactionSync(() => {
+    store.rateLimiter.clear(rateKey);
+    if (sessionId) store.db.exec('UPDATE sessions SET reauthenticated_at = ? WHERE id = ?', reauthNow, sessionId);
+  });
 
   const credentialId = typeof body.credentialId === 'string' ? body.credentialId.trim() : '';
-  if (!credentialId) {
-    return internalJson({ valid: true });
-  }
+  if (!credentialId) return internalJson({ valid: true });
 
   const expiresAt = futureIso(PASSKEY_DELETE_PROOF_TTL_SECONDS);
   let ownerAuthProof = await signPasskeyDeleteProof(store.env, credentialId, expiresAt);
@@ -290,9 +290,7 @@ export async function verifyOwnerPassphrase(
       store.db.exec('DELETE FROM owner_auth_proofs WHERE expires_at <= ?', now);
       store.db.exec(
         'INSERT INTO owner_auth_proofs (sig_hash, credential_id, expires_at) VALUES (?, ?, ?)',
-        sigHash,
-        credentialId,
-        expiresAt,
+        sigHash, credentialId, expiresAt,
       );
     });
   }
@@ -303,15 +301,9 @@ export async function consumeOwnerAuthProofResult(
   store: AccountStore,
   body: unknown,
 ): Promise<{ valid: boolean }> {
-  if (!isOwnerAuthProofShape(body)) {
-    return { valid: false };
-  }
+  if (!isOwnerAuthProofShape(body)) return { valid: false };
   const accountSecret = getMeta(store, OWNER_AUTH_PROOF_META_KEY);
-  if (!accountSecret) {
-    return { valid: false };
-  }
-  const sigOk = await verifyPasskeyDeleteProofWithSecret(accountSecret, body.credentialId, body);
-  if (!sigOk) {
+  if (!accountSecret || !(await verifyPasskeyDeleteProofWithSecret(accountSecret, body.credentialId, body))) {
     return { valid: false };
   }
   const sigHash = await sha256Hex(body.sig);
@@ -323,7 +315,12 @@ export async function consumeOwnerAuthProofResult(
       'SELECT * FROM owner_auth_proofs WHERE sig_hash = ?',
       sigHash,
     );
-    if (!row || row.credential_id !== body.credentialId || Date.parse(row.expires_at) <= nowMs) {
+    if (
+      !row ||
+      !timingSafeEqual(row.sig_hash, sigHash) ||
+      !timingSafeEqual(row.credential_id, body.credentialId) ||
+      isExpiredTimestamp(row.expires_at, nowMs)
+    ) {
       return false;
     }
     store.db.exec('DELETE FROM owner_auth_proofs WHERE sig_hash = ?', sigHash);
@@ -332,132 +329,72 @@ export async function consumeOwnerAuthProofResult(
   return { valid };
 }
 
-export async function consumeOwnerAuthProof(
-  store: AccountStore,
-  body: unknown,
-): Promise<Response> {
+export async function consumeOwnerAuthProof(store: AccountStore, body: unknown): Promise<Response> {
   return internalJson(await consumeOwnerAuthProofResult(store, body));
 }
 
 export async function changeOwnerPassword(
   store: AccountStore,
-  body: {
-    currentSecret?: string;
-    newSecret?: string;
-    ip?: string;
-    userAgent?: string | null;
-  },
+  body: { currentSecret?: string; newSecret?: string; ip?: string; userAgent?: string | null },
 ): Promise<Response> {
   const ip = body.ip ?? 'unknown';
   const rateKey = `login:${ip}`;
   const rate = store.rateLimiter.check(rateKey, SESSION_LIMIT);
-  if (!rate.allowed) {
-    return internalError(
-      429,
-      'rate_limited',
-      `Too many attempts. Try again in ${rate.retryAfter} seconds.`,
-    );
-  }
+  if (!rate.allowed) return rateLimitedError(rate.retryAfter);
 
   const currentSecret = typeof body.currentSecret === 'string' ? body.currentSecret : '';
   const newSecret = typeof body.newSecret === 'string' ? body.newSecret : '';
   if (newSecret.length < 12 || newSecret.length > 200) {
     return internalError(400, 'weak_secret', 'Use a passphrase between 12 and 200 characters');
   }
-
   const owner = getOwner(store);
   if (!owner) {
     await burnPasswordCheck(currentSecret);
     return internalError(404, 'owner_not_found', 'Owner account not initialized');
   }
-
-  const valid = await verifyPassword(currentSecret, owner.password_hash);
-  if (!valid) {
+  if (!(await verifyPassword(currentSecret, owner.password_hash))) {
     store.rateLimiter.recordFailure(rateKey, SESSION_LIMIT);
     await recordAudit(store, 'auth.password_change_failed', 'owner', {}, ip);
     return internalError(401, 'invalid_credentials', 'Current passphrase is incorrect');
   }
-
-  if (newSecret === currentSecret) {
-    return internalError(
-      400,
-      'same_password',
-      'New passphrase must be different from your current passphrase',
-    );
+  if (await timingSafeEqualAsync(newSecret, currentSecret)) {
+    return internalError(400, 'same_password', 'New passphrase must be different from your current passphrase');
   }
 
   const nextHash = await hashPassword(newSecret);
-  const token = randomToken();
-  const tokenHash = await sha256Hex(token);
-  const sessionId = crypto.randomUUID();
-  const now = nowIso();
-  const expiresAt = futureIso(SESSION_TTL_SECONDS);
-
+  const session = await prepareWebSession(ip, body.userAgent);
   store.storage.transactionSync(() => {
     store.db.exec('UPDATE owner SET password_hash = ? WHERE id = ?', nextHash, owner.id);
     store.db.exec('DELETE FROM sessions');
-    store.db.exec(
-      `INSERT INTO sessions (token_hash, id, scope, created_at, expires_at, last_used_at, ip, user_agent, reauthenticated_at)
-       VALUES (?, ?, 'web', ?, ?, ?, ?, ?, ?)`,
-      tokenHash,
-      sessionId,
-      now,
-      expiresAt,
-      now,
-      ip,
-      sanitizeUserAgent(body.userAgent),
-      now,
-    );
+    insertWebSession(store, session);
+    store.rateLimiter.clear(rateKey);
   });
-
   await recordAudit(store, 'auth.password_changed', 'owner', { sessionsRotated: true }, ip);
-  store.rateLimiter.clear(rateKey);
-  return internalJson({ token, expiresAt, email: owner.email, ownerId: owner.id });
+  return internalJson({ token: session.token, expiresAt: session.expiresAt, email: owner.email, ownerId: owner.id });
 }
 
 export function ensureOwnerWebAuthnUserId(store: AccountStore): Response {
-  const owner = getOwner(store);
-  if (!owner) return internalError(404, 'owner_not_found', 'Owner account not initialized');
-  let webauthnUserId = owner.webauthn_user_id;
-  if (!webauthnUserId) {
-    webauthnUserId = randomToken(24);
-    store.db.exec('UPDATE owner SET webauthn_user_id = ? WHERE id = ?', webauthnUserId, owner.id);
-  }
-  return internalJson({ webauthnUserId, email: owner.email });
+  const result = store.storage.transactionSync(() => {
+    const owner = getOwner(store);
+    if (!owner) return null;
+    const webauthnUserId = owner.webauthn_user_id || randomToken(24);
+    if (!owner.webauthn_user_id) {
+      store.db.exec('UPDATE owner SET webauthn_user_id = ? WHERE id = ?', webauthnUserId, owner.id);
+    }
+    return { webauthnUserId, email: owner.email };
+  });
+  if (!result) return internalError(404, 'owner_not_found', 'Owner account not initialized');
+  return internalJson(result);
 }
 
-const PASSKEY_OPTIONS_LIMIT = 20;
-
-export function checkPasskeyOptionsRateLimit(
-  store: AccountStore,
-  body: { ip?: string },
-): Response {
-  const ip = body.ip ?? 'unknown';
-  const rate = store.rateLimiter.consume(`passkey_opts:${ip}`, PASSKEY_OPTIONS_LIMIT);
-  if (!rate.allowed) {
-    return internalError(
-      429,
-      'rate_limited',
-      `Too many requests. Try again in ${rate.retryAfter} seconds.`,
-    );
-  }
-  return internalJson({ allowed: true });
+export function checkPasskeyOptionsRateLimit(store: AccountStore, body: { ip?: string }): Response {
+  const rate = store.rateLimiter.consume(`passkey_opts:${body.ip ?? 'unknown'}`, PASSKEY_OPTIONS_LIMIT);
+  return rate.allowed ? internalJson({ allowed: true }) : rateLimitedError(rate.retryAfter, 'requests');
 }
 
-export function checkLoginRateLimit(
-  store: AccountStore,
-  body: { ip?: string },
-): Response {
-  const ip = body.ip ?? 'unknown';
-  const rate = store.rateLimiter.check(`login:${ip}`, SESSION_LIMIT);
-  if (!rate.allowed) {
-    return internalError(
-      429,
-      'rate_limited',
-      `Too many attempts. Try again in ${rate.retryAfter} seconds.`,
-    );
-  }
-  return internalJson({ allowed: true });
+export function checkLoginRateLimit(store: AccountStore, body: { ip?: string }): Response {
+  const rate = store.rateLimiter.check(`login:${body.ip ?? 'unknown'}`, SESSION_LIMIT);
+  return rate.allowed ? internalJson({ allowed: true }) : rateLimitedError(rate.retryAfter);
 }
 
 export async function recordPasskeyLoginFailure(
@@ -482,35 +419,14 @@ export async function loginOwnerByPasskey(
 ): Promise<Response> {
   const ip = body.ip ?? 'unknown';
   const rate = store.rateLimiter.check(`login:${ip}`, SESSION_LIMIT);
-  if (!rate.allowed) {
-    return internalError(
-      429,
-      'rate_limited',
-      `Too many attempts. Try again in ${rate.retryAfter} seconds.`,
-    );
-  }
+  if (!rate.allowed) return rateLimitedError(rate.retryAfter);
   const owner = getOwner(store);
-  if (!owner) {
-    return internalError(404, 'owner_not_found', 'Owner account not initialized');
-  }
-  store.rateLimiter.clear(`login:${ip}`);
-  const token = randomToken();
-  const tokenHash = await sha256Hex(token);
-  const sessionId = crypto.randomUUID();
-  const now = nowIso();
-  const expiresAt = futureIso(SESSION_TTL_SECONDS);
-  store.db.exec(
-    `INSERT INTO sessions (token_hash, id, scope, created_at, expires_at, last_used_at, ip, user_agent, reauthenticated_at)
-     VALUES (?, ?, 'web', ?, ?, ?, ?, ?, ?)`,
-    tokenHash,
-    sessionId,
-    now,
-    expiresAt,
-    now,
-    ip,
-    sanitizeUserAgent(body.userAgent),
-    now,
-  );
+  if (!owner) return internalError(404, 'owner_not_found', 'Owner account not initialized');
+  const session = await prepareWebSession(ip, body.userAgent);
+  store.storage.transactionSync(() => {
+    store.rateLimiter.clear(`login:${ip}`);
+    insertWebSession(store, session);
+  });
   await recordAudit(
     store,
     'auth.passkey_login',
@@ -518,5 +434,5 @@ export async function loginOwnerByPasskey(
     { passkeyId: body.passkeyId ?? null, label: body.label ?? null },
     ip,
   );
-  return internalJson({ token, expiresAt, email: owner.email, ownerId: owner.id });
+  return internalJson({ token: session.token, expiresAt: session.expiresAt, email: owner.email, ownerId: owner.id });
 }
