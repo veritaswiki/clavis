@@ -1,19 +1,11 @@
 #!/usr/bin/env node
-/**
- * Clavis Turnkey Guided Deployment (`pnpm run deploy`)
- *
- * Interactive + non-interactive deployment flow that:
- * 1. Runs preflight checks (Node/pnpm/wrangler/Cloudflare auth + Account ID discovery)
- * 2. Accepts optional custom app domain (`--domain`) & mail domain (`--mail-domain`)
- * 3. Generates an ephemeral gitignored Wrangler config (never modifies wrangler.jsonc)
- * 4. Provisions missing R2 bucket & missing Worker secrets (NEVER overwrites existing secrets)
- * 5. Builds, deploys, and runs post-deploy `/healthz` + `/api/v1/setup/status` checks
- */
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { stdin as inputStream, stdout as outputStream } from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { formatDeployHelp, parseDeployArgs } from './deploy/args.mjs';
 import { runAutoBootstrapAndHandover } from './deploy/bootstrap.mjs';
+import { resolveEffectiveDeployMailDomain } from './deploy/domain.mjs';
 import {
   DeployAbortError,
   c,
@@ -37,28 +29,22 @@ import {
   runDryRunDeploy,
   smokeCheckLiveUrl,
 } from './deploy/provision.mjs';
+import { isWorkersCi } from './deploy/secrets-plan.mjs';
 import {
   buildEphemeralWranglerConfig,
+  parseAccountsFromWhoami,
+} from './deploy/wrangler-config.mjs';
+import {
   fetchActiveCloudflareZones,
   fetchEmailDestinations,
-  formatDeployHelp,
-  isWorkersCi,
-  parseAccountsFromWhoami,
-  parseDeployArgs,
-  parseJsonc,
-  resolveEffectiveDeployMailDomain,
-} from './deploy-lib.mjs';
+} from './lib/cloudflare-api.mjs';
+import { parseJsonc } from './lib/jsonc.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BASE_WRANGLER_PATH = join(ROOT, 'wrangler.jsonc');
 const EPHEMERAL_CONFIG_PATH = join(ROOT, '.wrangler.deploy.jsonc');
 const DRY_RUN_OUTDIR = join(ROOT, '.wrangler', 'deploy-dry-run');
 
-/**
- * Evaluate `wrangler whoami` output across Wrangler 3.x and 4.x.
- * Wrangler 4.x exits with status 0 even when unauthenticated ("You are not authenticated..."),
- * so authentication MUST be verified from both output text and parsed account IDs.
- */
 export function evaluateWranglerWhoami(whoamiRes) {
   const combined = `${whoamiRes?.stdout ?? ''}\n${whoamiRes?.stderr ?? ''}`;
   const accounts = parseAccountsFromWhoami(combined);

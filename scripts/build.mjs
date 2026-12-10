@@ -1,16 +1,8 @@
 #!/usr/bin/env node
-/**
- * Monorepo build orchestrator (`pnpm run build`).
- *
- * Inside Cloudflare Workers Builds (`WORKERS_CI=1`, e.g. one-click "Deploy to
- * Cloudflare" button), only the Web Console assets (`apps/web/dist`) are needed
- * before `wrangler deploy`, skipping unnecessary browser extension, CLI, and
- * dry-run bundle work. Outside Workers Builds, builds every workspace.
- */
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isWorkersCi } from './deploy-lib.mjs';
+import { isWorkersCi } from './deploy/secrets-plan.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const pnpmCmd = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';

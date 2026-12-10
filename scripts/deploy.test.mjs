@@ -5,46 +5,52 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { findCycles, parseModuleAst, relPath, walkFiles } from './arch/graph.mjs';
 import { resolveBuildSteps } from './build.mjs';
 import { evaluateWranglerWhoami } from './deploy.mjs';
+import { parseDeployArgs } from './deploy/args.mjs';
+import {
+  deriveMailDomainFromCustomDomain,
+  resolveEffectiveDeployMailDomain,
+  suggestSubdomainPrefixForZone,
+  validateDeployDomain,
+} from './deploy/domain.mjs';
+import {
+  formatGitHubStepSummary,
+  formatHandoverFailureRecovery,
+} from './deploy/format.mjs';
 import { DeployAbortError, withEphemeralWranglerConfig } from './deploy/io.mjs';
+import {
+  buildGitHubMaskLines,
+  computeMissingSecrets,
+  generateInitialAdminPassword,
+  generateVapidKeyPair,
+  isGitHubActions,
+  isWorkersCi,
+  parseSecretNames,
+  resolveBootstrapAdminEmail,
+  resolveExistingSecretNames,
+  resolveNotifyDestinationPlan,
+} from './deploy/secrets-plan.mjs';
+import {
+  CLOUDFLARE_R2_DASHBOARD_URL,
+  buildEphemeralWranglerConfig,
+  formatR2ActivationGuide,
+  isR2NotEnabledError,
+  parseAccountsFromWhoami,
+  parseR2BucketNames,
+  parseWorkersDevUrl,
+} from './deploy/wrangler-config.mjs';
 import {
   cloudflareApiFetch,
   fetchEmailDestinations,
   lookupActiveZoneByName,
+  parseActiveZonesResponse,
+  parseEmailDestinationsResponse,
   registerEmailDestination,
 } from './lib/cloudflare-api.mjs';
-import { stripJsonc } from './lib/jsonc.mjs';
+import { parseJsonc, stripJsonc } from './lib/jsonc.mjs';
 import { verifyReleaseTag } from './verify-release-tag.mjs';
-import {
-  CLOUDFLARE_R2_DASHBOARD_URL,
-  buildEphemeralWranglerConfig,
-  buildGitHubMaskLines,
-  computeMissingSecrets,
-  deriveMailDomainFromCustomDomain,
-  formatGitHubStepSummary,
-  formatHandoverFailureRecovery,
-  formatR2ActivationGuide,
-  generateInitialAdminPassword,
-  generateVapidKeyPair,
-  isGitHubActions,
-  isR2NotEnabledError,
-  isWorkersCi,
-  parseAccountsFromWhoami,
-  parseActiveZonesResponse,
-  parseDeployArgs,
-  parseEmailDestinationsResponse,
-  parseJsonc,
-  parseR2BucketNames,
-  parseSecretNames,
-  parseWorkersDevUrl,
-  resolveBootstrapAdminEmail,
-  resolveEffectiveDeployMailDomain,
-  resolveExistingSecretNames,
-  resolveNotifyDestinationPlan,
-  suggestSubdomainPrefixForZone,
-  validateDeployDomain,
-} from './deploy-lib.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -1042,4 +1048,62 @@ test('release-extension workflow and package-cli.mjs enforce CLI tarball + SHA25
   const packSrc = readFileSync(join(ROOT, 'scripts/package-cli.mjs'), 'utf8');
   assert.match(packSrc, /clavis-cli-v\$\{version\}\.tar\.gz/);
   assert.match(packSrc, /SHA256SUMS/);
+});
+
+test('scripts/deploy* forms a strict acyclic DAG with zero reverse edges into scripts/deploy/', () => {
+  assert.equal(
+    existsSync(join(ROOT, 'scripts/deploy-lib.mjs')),
+    false,
+    'legacy cyclic barrel scripts/deploy-lib.mjs must remain deleted',
+  );
+
+  const deployFiles = [
+    join(ROOT, 'scripts/deploy.mjs'),
+    ...walkFiles(join(ROOT, 'scripts/deploy'), (f) => f.endsWith('.mjs') && !f.endsWith('.test.mjs')),
+    ...walkFiles(join(ROOT, 'scripts/lib'), (f) => f.endsWith('.mjs') && !f.endsWith('.test.mjs')),
+  ].sort();
+
+  assert.ok(deployFiles.length >= 10, 'expected scripts/deploy.mjs, scripts/deploy/*, and scripts/lib/*');
+
+  const adj = new Map();
+  for (const absPath of deployFiles) {
+    const from = relPath(ROOT, absPath);
+    const parsed = parseModuleAst(absPath, ROOT);
+    const targets = parsed.edges.filter((edge) => edge.target).map((edge) => edge.target);
+    adj.set(from, targets);
+
+    if (from.startsWith('scripts/deploy/')) {
+      for (const target of targets) {
+        assert.notEqual(
+          target,
+          'scripts/deploy.mjs',
+          `Reverse edge forbidden: ${from} -> ${target}`,
+        );
+        assert.notEqual(
+          target,
+          'scripts/deploy-lib.mjs',
+          `Legacy barrel edge forbidden: ${from} -> ${target}`,
+        );
+      }
+    }
+
+    if (from.startsWith('scripts/lib/')) {
+      for (const target of targets) {
+        assert.equal(
+          target.startsWith('scripts/deploy'),
+          false,
+          `Leaf library must not depend on deploy modules: ${from} -> ${target}`,
+        );
+      }
+    }
+  }
+
+  assert.deepEqual(findCycles(adj), [], 'scripts/deploy* graph must contain zero cycles');
+
+  const syntheticCycle = new Map([
+    ['scripts/deploy.mjs', ['scripts/deploy-lib.mjs']],
+    ['scripts/deploy-lib.mjs', ['scripts/deploy/domain.mjs']],
+    ['scripts/deploy/domain.mjs', ['scripts/deploy.mjs']],
+  ]);
+  assert.equal(findCycles(syntheticCycle).length, 1, 'cycle detector must catch synthetic cycles');
 });
