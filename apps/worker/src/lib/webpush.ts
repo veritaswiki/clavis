@@ -53,13 +53,15 @@ const ALLOWED_PUSH_DOMAINS: readonly string[] = [
 const MAX_WEBPUSH_PLAINTEXT_BYTES = 3993;
 const MAX_WEBPUSH_ERROR_BYTES = 4096;
 const WEBPUSH_CONCURRENCY = 6;
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 
 export function validatePushEndpoint(
   endpoint: string,
 ): { ok: true; url: URL; host: string } | { ok: false; error: string } {
   const trimmed = endpoint.trim();
-  if (!trimmed || trimmed.length > 2048) {
-    return { ok: false, error: 'Push endpoint URL is missing or too long' };
+  if (!trimmed || trimmed.length > 2048) return { ok: false, error: 'Push endpoint URL is missing or too long' };
+  if (CONTROL_CHAR_RE.test(trimmed) || trimmed.includes('\\')) {
+    return { ok: false, error: 'Push endpoint contains invalid characters' };
   }
   let parsed: URL;
   try {
@@ -67,17 +69,17 @@ export function validatePushEndpoint(
   } catch {
     return { ok: false, error: 'Push endpoint is not a valid URL' };
   }
-  if (parsed.protocol !== 'https:') {
-    return { ok: false, error: 'Push endpoint must use HTTPS' };
-  }
-  if (parsed.username || parsed.password) {
-    return { ok: false, error: 'Push endpoint must not include credentials' };
-  }
+  if (parsed.protocol !== 'https:') return { ok: false, error: 'Push endpoint must use HTTPS' };
+  if (parsed.username || parsed.password) return { ok: false, error: 'Push endpoint must not include credentials' };
   if (parsed.port !== '' && parsed.port !== '443') {
     return { ok: false, error: 'Push endpoint must use standard HTTPS port 443' };
   }
+  if (parsed.hash) return { ok: false, error: 'Push endpoint must not include a URL fragment' };
   const rawHost = parsed.hostname.toLowerCase();
-  const unbracketed = rawHost.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!rawHost || rawHost.includes('..') || rawHost.endsWith('.')) {
+    return { ok: false, error: 'Push endpoint hostname is malformed' };
+  }
+  const unbracketed = rawHost.replace(/^\[|\]$/g, '');
   if (
     !unbracketed ||
     rawHost.startsWith('[') ||
@@ -85,15 +87,13 @@ export function validatePushEndpoint(
     isIpAddress(rawHost) ||
     isIpAddress(unbracketed) ||
     isPrivateOrReservedHost(rawHost) ||
+    isPrivateOrReservedHost(unbracketed) ||
     /^\d+(\.\d+)*$/.test(unbracketed)
   ) {
     return { ok: false, error: 'Push endpoint must use a public push-provider hostname, not an IP address' };
   }
   if (!matchesDomainWhitelist(unbracketed, ALLOWED_PUSH_DOMAINS)) {
-    return {
-      ok: false,
-      error: 'Push endpoint host is not a supported browser Web Push provider',
-    };
+    return { ok: false, error: 'Push endpoint host is not a supported browser Web Push provider' };
   }
   return { ok: true, url: parsed, host: unbracketed };
 }
@@ -117,8 +117,7 @@ export function normalizeVapidOrigin(raw: string | null | undefined): string | n
     return null;
   }
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
-  if (!normalizeVapidDomain(parsed.hostname)) return null;
-  return parsed.origin;
+  return normalizeVapidDomain(parsed.hostname) ? parsed.origin : null;
 }
 
 export function resolveVapidSubject(input: {
@@ -130,12 +129,9 @@ export function resolveVapidSubject(input: {
 }): string {
   const explicit = input.env?.VAPID_SUBJECT?.trim();
   if (explicit) {
-    return explicit.startsWith('mailto:') || explicit.startsWith('https://')
-      ? explicit
-      : `mailto:${explicit}`;
+    return explicit.startsWith('mailto:') || explicit.startsWith('https://') ? explicit : `mailto:${explicit}`;
   }
-  const mailDomain =
-    normalizeVapidDomain(input.storedMailDomain) || normalizeVapidDomain(input.env?.MAIL_DOMAIN);
+  const mailDomain = normalizeVapidDomain(input.storedMailDomain) || normalizeVapidDomain(input.env?.MAIL_DOMAIN);
   if (mailDomain) return `mailto:noreply@${mailDomain}`;
 
   const effectiveCustom = resolveEffectiveCustomDomain(input.env ?? {}, {
@@ -144,10 +140,7 @@ export function resolveVapidSubject(input: {
   }).customDomain;
   const customDomain = normalizeVapidDomain(effectiveCustom);
   if (customDomain) return `https://${customDomain}`;
-
-  const origin = normalizeVapidOrigin(input.requestOrigin);
-  if (origin) return origin;
-  return DEFAULT_VAPID_SUBJECT;
+  return normalizeVapidOrigin(input.requestOrigin) ?? DEFAULT_VAPID_SUBJECT;
 }
 
 export function getVapidConfig(
@@ -169,10 +162,7 @@ export function getVapidConfig(
   return { publicKey, privateKey, subject: resolveVapidSubject({ env }) };
 }
 
-export async function resolveVapidConfig(
-  env: Env,
-  requestOrigin?: string | null,
-): Promise<VapidConfig | null> {
+export async function resolveVapidConfig(env: Env, requestOrigin?: string | null): Promise<VapidConfig | null> {
   const fromEnv = getVapidConfig(env);
   if (fromEnv) return fromEnv;
   try {
@@ -189,36 +179,42 @@ export async function resolveVapidConfig(
   }
 }
 
-export async function resolveVapidPublicKey(
-  env: Env,
-  requestOrigin?: string | null,
-): Promise<string | null> {
+export async function resolveVapidPublicKey(env: Env, requestOrigin?: string | null): Promise<string | null> {
   const fromEnv = getVapidConfig(env);
   if (fromEnv) return fromEnv.publicKey;
   try {
     const managed = await doRpc('account.getVapidPublic', () =>
       getAccountStub(env).getVapidPublicRpc(requestOrigin ?? null),
     );
-    return typeof managed.publicKey === 'string' && managed.publicKey.length > 0
-      ? managed.publicKey
-      : null;
+    return typeof managed.publicKey === 'string' && managed.publicKey.length > 0 ? managed.publicKey : null;
   } catch {
     return null;
   }
 }
 
-async function hkdfExtract(salt: Uint8Array, ikm: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
-  return hmacSha256(salt, ikm);
-}
-
-async function hkdfExpand(
-  prk: Uint8Array,
-  info: Uint8Array,
-  length: number,
-): Promise<Uint8Array<ArrayBuffer>> {
+async function hkdfExpand(prk: Uint8Array, info: Uint8Array, length: number): Promise<Uint8Array<ArrayBuffer>> {
   if (length > 32) throw new Error('HKDF expand length exceeds 32 bytes');
   const full = await hmacSha256(prk, concatBytes(info, new Uint8Array([0x01])));
   return toByteView(full.subarray(0, length));
+}
+
+async function deriveWebPushKeyMaterial(
+  authSecret: Uint8Array,
+  ecdhSecret: Uint8Array,
+  uaPub: Uint8Array,
+  asPub: Uint8Array,
+  salt: Uint8Array,
+  usage: 'encrypt' | 'decrypt',
+): Promise<{ aesKey: CryptoKey; nonce: Uint8Array<ArrayBuffer> }> {
+  const prkKey = await hmacSha256(authSecret, ecdhSecret);
+  const ikm = await hkdfExpand(prkKey, concatBytes(utf8('WebPush: info\0'), uaPub, asPub), 32);
+  const prk = await hmacSha256(salt, ikm);
+  const [cek, nonce] = await Promise.all([
+    hkdfExpand(prk, utf8('Content-Encoding: aes128gcm\0'), 16),
+    hkdfExpand(prk, utf8('Content-Encoding: nonce\0'), 12),
+  ]);
+  const aesKey = await crypto.subtle.importKey('raw', cek, { name: 'AES-GCM' }, false, [usage]);
+  return { aesKey, nonce };
 }
 
 export async function buildVapidAuthorization(
@@ -226,18 +222,16 @@ export async function buildVapidAuthorization(
   vapid: VapidConfig,
   nowSec = Math.floor(Date.now() / 1000),
 ): Promise<string> {
+  const safeNow = Number.isFinite(nowSec) ? Math.floor(nowSec) : Math.floor(Date.now() / 1000);
   const audience = new URL(endpoint).origin;
   const pubBytes = base64UrlToBytes(vapid.publicKey);
-  const x = bytesToBase64Url(pubBytes.subarray(1, 33));
-  const y = bytesToBase64Url(pubBytes.subarray(33, 65));
-
   const signingKey = await crypto.subtle.importKey(
     'jwk',
     {
       kty: 'EC',
       crv: 'P-256',
-      x,
-      y,
+      x: bytesToBase64Url(pubBytes.subarray(1, 33)),
+      y: bytesToBase64Url(pubBytes.subarray(33, 65)),
       d: vapid.privateKey,
       ext: false,
     },
@@ -245,25 +239,13 @@ export async function buildVapidAuthorization(
     false,
     ['sign'],
   );
-
   const headerB64 = bytesToBase64Url(utf8(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
   const payloadB64 = bytesToBase64Url(
-    utf8(
-      JSON.stringify({
-        aud: audience,
-        exp: nowSec + 12 * 60 * 60,
-        sub: vapid.subject,
-      }),
-    ),
+    utf8(JSON.stringify({ aud: audience, exp: safeNow + 12 * 60 * 60, sub: vapid.subject })),
   );
   const signingInput = `${headerB64}.${payloadB64}`;
-  const sigBuf = await crypto.subtle.sign(
-    { name: 'ECDSA', hash: 'SHA-256' },
-    signingKey,
-    utf8(signingInput),
-  );
-  const jwt = `${signingInput}.${bytesToBase64Url(new Uint8Array(sigBuf))}`;
-  return `vapid t=${jwt}, k=${vapid.publicKey}`;
+  const sigBuf = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, signingKey, utf8(signingInput));
+  return `vapid t=${signingInput}.${bytesToBase64Url(new Uint8Array(sigBuf))}, k=${vapid.publicKey}`;
 }
 
 export async function encryptWebPushPayload(
@@ -273,67 +255,31 @@ export async function encryptWebPushPayload(
 ): Promise<Uint8Array<ArrayBuffer>> {
   const uaPub = base64UrlToBytes(subscriberP256dhB64Url);
   const authSecret = base64UrlToBytes(subscriberAuthB64Url);
-  if (uaPub.length !== 65 || uaPub[0] !== 0x04) {
-    throw new Error('Invalid subscriber p256dh key');
-  }
-  if (authSecret.length !== 16) {
-    throw new Error('Invalid subscriber auth secret');
-  }
+  if (uaPub.length !== 65 || uaPub[0] !== 0x04) throw new Error('Invalid subscriber p256dh key');
+  if (authSecret.length !== 16) throw new Error('Invalid subscriber auth secret');
 
   const payloadBytes = utf8(JSON.stringify(payload));
   const plaintextRecord = concatBytes(payloadBytes, new Uint8Array([0x02]));
-  if (
-    payloadBytes.byteLength > MAX_WEBPUSH_PLAINTEXT_BYTES ||
-    plaintextRecord.byteLength + 16 > 4096
-  ) {
+  if (payloadBytes.byteLength > MAX_WEBPUSH_PLAINTEXT_BYTES || plaintextRecord.byteLength + 16 > 4096) {
     throw new Error('Web Push payload exceeds RFC 8291 single-record limit');
   }
 
-  const uaPubKey = await crypto.subtle.importKey(
-    'raw',
-    uaPub,
-    { name: 'ECDH', namedCurve: 'P-256' },
-    false,
-    [],
-  );
-
-  const ephemeral = (await crypto.subtle.generateKey(
-    { name: 'ECDH', namedCurve: 'P-256' },
-    true,
-    ['deriveBits'],
-  )) as CryptoKeyPair;
-  const asPub = new Uint8Array(
-    (await crypto.subtle.exportKey('raw', ephemeral.publicKey)) as ArrayBuffer,
-  );
+  const uaPubKey = await crypto.subtle.importKey('raw', uaPub, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const ephemeral = (await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])) as CryptoKeyPair;
+  const asPub = new Uint8Array((await crypto.subtle.exportKey('raw', ephemeral.publicKey)) as ArrayBuffer);
   const ecdhBits = await crypto.subtle.deriveBits(
     { name: 'ECDH', public: uaPubKey } as unknown as SubtleCryptoDeriveKeyAlgorithm,
     ephemeral.privateKey,
     256,
   );
-  const ecdhSecret = new Uint8Array(ecdhBits);
-
-  const prkKey = await hkdfExtract(authSecret, ecdhSecret);
-  const keyInfo = concatBytes(utf8('WebPush: info\0'), uaPub, asPub);
-  const ikm = await hkdfExpand(prkKey, keyInfo, 32);
-
   const salt = randomBytes(16);
-  const prk = await hkdfExtract(salt, ikm);
-  const cek = await hkdfExpand(prk, utf8('Content-Encoding: aes128gcm\0'), 16);
-  const nonce = await hkdfExpand(prk, utf8('Content-Encoding: nonce\0'), 12);
-
-  const aesKey = await crypto.subtle.importKey('raw', cek, { name: 'AES-GCM' }, false, ['encrypt']);
+  const { aesKey, nonce } = await deriveWebPushKeyMaterial(authSecret, new Uint8Array(ecdhBits), uaPub, asPub, salt, 'encrypt');
   const ciphertext = new Uint8Array(
-    await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv: nonce, tagLength: 128 },
-      aesKey,
-      plaintextRecord,
-    ),
+    await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, tagLength: 128 }, aesKey, plaintextRecord),
   );
-
   const rsBytes = new Uint8Array(4);
   new DataView(rsBytes.buffer).setUint32(0, 4096, false);
-  const header = concatBytes(salt, rsBytes, new Uint8Array([asPub.length]), asPub);
-  return concatBytes(header, ciphertext);
+  return concatBytes(salt, rsBytes, new Uint8Array([asPub.length]), asPub, ciphertext);
 }
 
 export async function decryptWebPushPayload(
@@ -342,47 +288,28 @@ export async function decryptWebPushPayload(
   subscriberPublicKeyRaw: Uint8Array,
   subscriberAuthSecret: Uint8Array,
 ): Promise<WebPushPayload> {
-  if (encryptedBody.length < 86 + 17) {
-    throw new Error('Encrypted Web Push payload is too short');
-  }
+  if (encryptedBody.length < 86 + 17) throw new Error('Encrypted Web Push payload is too short');
   const salt = encryptedBody.subarray(0, 16);
   const idLen = encryptedBody[20]!;
   if (idLen !== 65) throw new Error('Unexpected sender public key length');
   const asPub = encryptedBody.subarray(21, 21 + idLen);
   const ciphertext = encryptedBody.subarray(21 + idLen);
 
-  const asPubKey = await crypto.subtle.importKey(
-    'raw',
-    toByteView(asPub),
-    { name: 'ECDH', namedCurve: 'P-256' },
-    false,
-    [],
-  );
+  const asPubKey = await crypto.subtle.importKey('raw', toByteView(asPub), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
   const ecdhBits = await crypto.subtle.deriveBits(
     { name: 'ECDH', public: asPubKey } as unknown as SubtleCryptoDeriveKeyAlgorithm,
     subscriberPrivateKey,
     256,
   );
-  const prkKey = await hkdfExtract(subscriberAuthSecret, new Uint8Array(ecdhBits));
-  const keyInfo = concatBytes(utf8('WebPush: info\0'), subscriberPublicKeyRaw, asPub);
-  const ikm = await hkdfExpand(prkKey, keyInfo, 32);
-
-  const prk = await hkdfExtract(salt, ikm);
-  const cek = await hkdfExpand(prk, utf8('Content-Encoding: aes128gcm\0'), 16);
-  const nonce = await hkdfExpand(prk, utf8('Content-Encoding: nonce\0'), 12);
-
-  const aesKey = await crypto.subtle.importKey('raw', cek, { name: 'AES-GCM' }, false, ['decrypt']);
-  const plainBuf = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: nonce, tagLength: 128 },
-    aesKey,
-    toByteView(ciphertext),
+  const { aesKey, nonce } = await deriveWebPushKeyMaterial(
+    subscriberAuthSecret, new Uint8Array(ecdhBits), subscriberPublicKeyRaw, asPub, salt, 'decrypt',
   );
-  const plain = new Uint8Array(plainBuf);
+  const plain = new Uint8Array(
+    await crypto.subtle.decrypt({ name: 'AES-GCM', iv: nonce, tagLength: 128 }, aesKey, toByteView(ciphertext)),
+  );
   let end = plain.length;
   while (end > 0 && plain[end - 1] === 0x00) end -= 1;
-  if (end === 0 || plain[end - 1] !== 0x02) {
-    throw new Error('Invalid RFC 8188 record delimiter');
-  }
+  if (end === 0 || plain[end - 1] !== 0x02) throw new Error('Invalid RFC 8188 record delimiter');
   return JSON.parse(new TextDecoder().decode(plain.subarray(0, end - 1))) as WebPushPayload;
 }
 
@@ -393,9 +320,7 @@ export async function sendWebPush(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: boolean; status: number; expired: boolean; error: string | null }> {
   const endpointCheck = validatePushEndpoint(sub.endpoint);
-  if (!endpointCheck.ok) {
-    return { ok: false, status: 400, expired: false, error: endpointCheck.error };
-  }
+  if (!endpointCheck.ok) return { ok: false, status: 400, expired: false, error: endpointCheck.error };
   const [authorization, body] = await Promise.all([
     buildVapidAuthorization(endpointCheck.url.toString(), vapid),
     encryptWebPushPayload(payload, sub.p256dh, sub.auth),
@@ -413,14 +338,10 @@ export async function sendWebPush(
     body,
     fetchImpl,
   });
-  if (response.status >= 300 && response.status < 400) {
+  if (String(response.type) === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
     await response.body?.cancel().catch(() => undefined);
-    return {
-      ok: false,
-      status: response.status,
-      expired: false,
-      error: `Push service redirect rejected (HTTP ${response.status})`,
-    };
+    const status = response.status || 302;
+    return { ok: false, status, expired: false, error: `Push service redirect rejected (HTTP ${status})` };
   }
   if (response.status >= 200 && response.status < 300) {
     await response.body?.cancel().catch(() => undefined);
@@ -428,12 +349,7 @@ export async function sendWebPush(
   }
   const expired = response.status === 404 || response.status === 410;
   const text = await readBoundedResponseText(response, MAX_WEBPUSH_ERROR_BYTES);
-  return {
-    ok: false,
-    status: response.status,
-    expired,
-    error: `HTTP ${response.status}${text ? `: ${text.slice(0, 120)}` : ''}`,
-  };
+  return { ok: false, status: response.status, expired, error: `HTTP ${response.status}${text ? `: ${text.slice(0, 120)}` : ''}` };
 }
 
 export async function deliverWebPushToOwner(
@@ -443,63 +359,41 @@ export async function deliverWebPushToOwner(
   requestOrigin?: string | null,
 ): Promise<PushTestResultDTO> {
   const account = getAccountStub(env);
-  const subs = await doRpc('account.listPushSubscriptionsInternal', () =>
-    account.listPushSubscriptionsInternalRpc(),
-  );
-  if (subs.length === 0) {
-    return {
-      attempted: 0,
-      delivered: 0,
-      removedExpired: 0,
-      errors: [],
-    };
-  }
+  const subs = await doRpc('account.listPushSubscriptionsInternal', () => account.listPushSubscriptionsInternalRpc());
+  if (subs.length === 0) return { attempted: 0, delivered: 0, removedExpired: 0, errors: [] };
   const vapid = await resolveVapidConfig(env, requestOrigin);
-  if (!vapid) {
-    return {
-      attempted: 0,
-      delivered: 0,
-      removedExpired: 0,
-      errors: ['VAPID keys could not be initialized'],
-    };
-  }
+  if (!vapid) return { attempted: 0, delivered: 0, removedExpired: 0, errors: ['VAPID keys could not be initialized'] };
   let delivered = 0;
   let removedExpired = 0;
   const errors: string[] = [];
   let nextIndex = 0;
+
+  const recordDelivery = (id: string, input: { ok: boolean; error?: string | null }) =>
+    doRpc('account.recordPushDelivery', () => account.recordPushDeliveryRpc(id, input)).catch(() => undefined);
 
   const deliverOne = async (sub: StoredPushSubscription): Promise<void> => {
     try {
       const result = await sendWebPush(sub, payload, vapid, fetchImpl);
       if (result.ok) {
         delivered += 1;
-        await doRpc('account.recordPushDelivery', () =>
-          account.recordPushDeliveryRpc(sub.id, { ok: true }),
-        ).catch(() => undefined);
+        await recordDelivery(sub.id, { ok: true });
       } else if (result.expired) {
         removedExpired += 1;
-        await doRpc('account.deletePushSubscription', () =>
-          account.deletePushSubscriptionRpc(sub.id),
-        ).catch(() => undefined);
+        await doRpc('account.deletePushSubscription', () => account.deletePushSubscriptionRpc(sub.id)).catch(() => undefined);
         errors.push(`${sub.endpointHost}: expired (${result.status}), removed`);
       } else {
         errors.push(`${sub.endpointHost}: ${result.error ?? `HTTP ${result.status}`}`);
-        await doRpc('account.recordPushDelivery', () =>
-          account.recordPushDeliveryRpc(sub.id, { ok: false, error: result.error }),
-        ).catch(() => undefined);
+        await recordDelivery(sub.id, { ok: false, error: result.error });
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Push network error';
       errors.push(`${sub.endpointHost}: ${message}`);
-      await doRpc('account.recordPushDelivery', () =>
-        account.recordPushDeliveryRpc(sub.id, { ok: false, error: message }),
-      ).catch(() => undefined);
+      await recordDelivery(sub.id, { ok: false, error: message });
     }
   };
 
-  const workerCount = Math.min(WEBPUSH_CONCURRENCY, subs.length);
   await Promise.all(
-    Array.from({ length: workerCount }, async () => {
+    Array.from({ length: Math.min(WEBPUSH_CONCURRENCY, subs.length) }, async () => {
       while (nextIndex < subs.length) {
         const current = subs[nextIndex]!;
         nextIndex += 1;
@@ -507,11 +401,5 @@ export async function deliverWebPushToOwner(
       }
     }),
   );
-
-  return {
-    attempted: subs.length,
-    delivered,
-    removedExpired,
-    errors,
-  };
+  return { attempted: subs.length, delivered, removedExpired, errors };
 }

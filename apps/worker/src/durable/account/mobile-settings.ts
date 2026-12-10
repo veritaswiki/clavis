@@ -1,6 +1,7 @@
 import {
   base64UrlToBytes,
   parseCustomDomain,
+  timingSafeEqualAsync,
   type AliasKeyCreatedDTO,
   type AliasKeyDTO,
   type MailRetentionSettingsDTO,
@@ -20,11 +21,63 @@ import {
   type PushSubRow,
 } from './types';
 
-// ---------------------------------------------------------------- alias keys (alias_gen scope)
+const MAX_ALIAS_KEYS = 100;
+const MAX_PUSH_SUBSCRIPTIONS = 32;
+
+function asObject(raw: unknown): Record<string, unknown> {
+  return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+}
+
+function fail400(code: string, error: string): { ok: false; status: 400; code: string; error: string } {
+  return { ok: false, status: 400, code, error };
+}
+
+function unwrapResult<T>(
+  res: { ok: boolean; status?: number; code?: string; error?: string },
+  value: T | undefined,
+  fallbackCode: string,
+  fallbackError: string,
+  status = 200,
+): Response {
+  if (!res.ok || value === undefined) {
+    return internalError(res.status ?? 400, res.code ?? fallbackCode, res.error ?? fallbackError);
+  }
+  return internalJson(value, status);
+}
+
+function safeIsoTimestamp(raw: unknown): string {
+  return typeof raw === 'string' && raw.length <= 64 && Number.isFinite(Date.parse(raw)) ? raw : nowIso();
+}
+
+function toPushSummary(row: {
+  id: string;
+  endpoint_host: string;
+  user_agent: string | null;
+  created_at: string;
+  last_attempt_at?: string | null;
+  last_success_at?: string | null;
+  last_error?: string | null;
+}): PushSubscriptionSummaryDTO {
+  const accepted = Boolean(row.last_success_at && !row.last_error);
+  return {
+    id: row.id,
+    endpointHost: row.endpoint_host,
+    userAgent: row.user_agent,
+    createdAt: row.created_at,
+    lastPushAttemptAt: row.last_attempt_at ?? null,
+    lastPushSuccessAt: row.last_success_at ?? null,
+    lastPushError: row.last_error ?? null,
+    pushServiceAccepted: accepted,
+    deliveryVerified: accepted,
+  };
+}
 
 export function listAliasKeys(store: AccountStore): AliasKeyDTO[] {
   return store.db
-    .all<AliasKeyRow>('SELECT * FROM alias_keys WHERE revoked_at IS NULL ORDER BY created_at DESC')
+    .all<AliasKeyRow>(
+      'SELECT * FROM alias_keys WHERE revoked_at IS NULL ORDER BY created_at DESC LIMIT ?',
+      MAX_ALIAS_KEYS,
+    )
     .map((row) => ({
       id: row.id,
       label: row.label,
@@ -39,40 +92,22 @@ export async function createAliasKeyResult(
   store: AccountStore,
   rawBody?: { label?: unknown; expiresInDays?: unknown } | null,
 ): Promise<AliasKeyCreatedDTO> {
-  const body = rawBody && typeof rawBody === 'object' ? rawBody : {};
+  const body = asObject(rawBody);
   const label = sanitizeLabel(body.label) ?? 'Bitwarden Mobile Alias Generator';
   const id = crypto.randomUUID();
   const token = `clv_ag_${randomToken(28)}`;
   const tokenHash = await sha256Hex(`alias_gen:${token}`);
   const now = nowIso();
-  let expiresAt: string | null = null;
-  if (
-    typeof body.expiresInDays === 'number' &&
-    Number.isFinite(body.expiresInDays) &&
-    body.expiresInDays > 0
-  ) {
-    const clampedDays = Math.min(3650, Math.max(1, Math.trunc(body.expiresInDays)));
-    expiresAt = futureIso(clampedDays * 24 * 60 * 60);
-  }
+  const expiresAt =
+    typeof body.expiresInDays === 'number' && Number.isFinite(body.expiresInDays) && body.expiresInDays > 0
+      ? futureIso(Math.min(3650, Math.max(1, Math.trunc(body.expiresInDays))) * 86_400)
+      : null;
   store.db.exec(
-    `INSERT INTO alias_keys (id, token_hash, label, created_at, expires_at)
-     VALUES (?, ?, ?, ?, ?)`,
-    id,
-    tokenHash,
-    label,
-    now,
-    expiresAt,
+    'INSERT INTO alias_keys (id, token_hash, label, created_at, expires_at) VALUES (?, ?, ?, ?, ?)',
+    id, tokenHash, label, now, expiresAt,
   );
   await recordAudit(store, 'auth.alias_key_created', 'owner', { id, label, scope: 'alias_gen' }, null);
-  return {
-    id,
-    label,
-    scope: 'alias_gen',
-    token,
-    createdAt: now,
-    lastUsedAt: null,
-    expiresAt,
-  };
+  return { id, label, scope: 'alias_gen', token, createdAt: now, lastUsedAt: null, expiresAt };
 }
 
 export async function createAliasKey(
@@ -87,7 +122,7 @@ export async function validateAliasKeyResult(
   rawToken: unknown,
 ): Promise<{ valid: boolean; id?: string; label?: string; scope?: 'alias_gen' }> {
   const token = typeof rawToken === 'string' ? rawToken.trim() : '';
-  if (!token || !token.startsWith('clv_ag_') || token.length > 256) {
+  if (!token || !token.startsWith('clv_ag_') || token.length > 256 || /[\u0000-\u001f\u007f]/.test(token)) {
     return { valid: false };
   }
   const tokenHash = await sha256Hex(`alias_gen:${token}`);
@@ -95,18 +130,16 @@ export async function validateAliasKeyResult(
     'SELECT * FROM alias_keys WHERE token_hash = ? AND revoked_at IS NULL',
     tokenHash,
   )[0];
-  if (!row) return { valid: false };
-  if (row.expires_at && Date.parse(row.expires_at) <= Date.now()) {
-    return { valid: false };
+  if (!row || !(await timingSafeEqualAsync(row.token_hash, tokenHash))) return { valid: false };
+  if (row.expires_at !== null) {
+    const expiresMs = Date.parse(row.expires_at);
+    if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) return { valid: false };
   }
   store.db.exec('UPDATE alias_keys SET last_used_at = ? WHERE id = ?', nowIso(), row.id);
   return { valid: true, id: row.id, label: row.label, scope: 'alias_gen' };
 }
 
-export async function validateAliasKey(
-  store: AccountStore,
-  body: { token?: string },
-): Promise<Response> {
+export async function validateAliasKey(store: AccountStore, body: { token?: string }): Promise<Response> {
   return internalJson(await validateAliasKeyResult(store, body?.token));
 }
 
@@ -115,7 +148,7 @@ export async function revokeAliasKeyResult(
   rawId: unknown,
 ): Promise<{ ok: boolean; status?: 400; code?: string; error?: string }> {
   const id = typeof rawId === 'string' ? rawId.trim() : '';
-  if (!id) return { ok: false, status: 400, code: 'invalid_request', error: 'Alias key id is required' };
+  if (!id) return fail400('invalid_request', 'Alias key id is required');
   store.db.exec('UPDATE alias_keys SET revoked_at = ? WHERE id = ?', nowIso(), id);
   await recordAudit(store, 'auth.alias_key_revoked', 'owner', { id }, null);
   return { ok: true };
@@ -123,11 +156,8 @@ export async function revokeAliasKeyResult(
 
 export async function revokeAliasKey(store: AccountStore, body: { id?: string }): Promise<Response> {
   const res = await revokeAliasKeyResult(store, body?.id);
-  if (!res.ok) return internalError(res.status ?? 400, res.code ?? 'invalid_request', res.error ?? 'Alias key id is required');
-  return internalJson({ ok: true });
+  return unwrapResult(res, res.ok ? { ok: true } : undefined, 'invalid_request', 'Alias key id is required');
 }
-
-// ---------------------------------------------------------------- OTP forwarding & Web Push
 
 export function getOtpForwarding(store: AccountStore): OtpForwardingSettingsDTO {
   return {
@@ -139,44 +169,21 @@ export function getOtpForwarding(store: AccountStore): OtpForwardingSettingsDTO 
 export async function setOtpForwardingResult(
   store: AccountStore,
   rawBody: unknown,
-): Promise<{
-  ok: boolean;
-  status?: 400;
-  code?: string;
-  error?: string;
-  settings?: OtpForwardingSettingsDTO;
-}> {
-  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as {
-    enabled?: unknown;
-    destination?: unknown;
-  };
+): Promise<{ ok: boolean; status?: 400; code?: string; error?: string; settings?: OtpForwardingSettingsDTO }> {
+  const body = asObject(rawBody);
   const enabled = Boolean(body.enabled);
   const rawDest = typeof body.destination === 'string' ? body.destination.trim() : '';
   const destination = rawDest ? normalizeEmail(rawDest) : null;
   if (enabled && !destination) {
-    return {
-      ok: false,
-      status: 400,
-      code: 'invalid_destination',
-      error: 'Enter a valid destination email address before enabling OTP forwarding',
-    };
+    return fail400('invalid_destination', 'Enter a valid destination email address before enabling OTP forwarding');
   }
-  if (rawDest && !destination) {
-    return { ok: false, status: 400, code: 'invalid_destination', error: 'Enter a valid email address' };
-  }
-  setMeta(store, 'otp_forward_enabled', enabled ? '1' : '0');
-  if (destination) {
-    setMeta(store, 'otp_forward_destination', destination);
-  } else {
-    store.db.exec("DELETE FROM meta WHERE key = 'otp_forward_destination'");
-  }
-  await recordAudit(
-    store,
-    'settings.otp_forwarding_updated',
-    'owner',
-    { enabled, hasDestination: Boolean(destination) },
-    null,
-  );
+  if (rawDest && !destination) return fail400('invalid_destination', 'Enter a valid email address');
+  store.storage.transactionSync(() => {
+    setMeta(store, 'otp_forward_enabled', enabled ? '1' : '0');
+    if (destination) setMeta(store, 'otp_forward_destination', destination);
+    else store.db.exec("DELETE FROM meta WHERE key = 'otp_forward_destination'");
+  });
+  await recordAudit(store, 'settings.otp_forwarding_updated', 'owner', { enabled, hasDestination: Boolean(destination) }, null);
   return { ok: true, settings: getOtpForwarding(store) };
 }
 
@@ -185,29 +192,13 @@ export async function setOtpForwarding(
   body: { enabled?: boolean; destination?: string | null },
 ): Promise<Response> {
   const res = await setOtpForwardingResult(store, body);
-  if (!res.ok || !res.settings) {
-    return internalError(res.status ?? 400, res.code ?? 'invalid_destination', res.error ?? 'Invalid OTP forwarding settings');
-  }
-  return internalJson(res.settings);
+  return unwrapResult(res, res.settings, 'invalid_destination', 'Invalid OTP forwarding settings');
 }
 
 export function listPushSubscriptions(store: AccountStore): PushSubscriptionSummaryDTO[] {
   return store.db
-    .all<PushSubRow>('SELECT * FROM push_subscriptions ORDER BY created_at DESC LIMIT 32')
-    .map((row) => {
-      const accepted = Boolean(row.last_success_at && !row.last_error);
-      return {
-        id: row.id,
-        endpointHost: row.endpoint_host,
-        userAgent: row.user_agent,
-        createdAt: row.created_at,
-        lastPushAttemptAt: row.last_attempt_at ?? null,
-        lastPushSuccessAt: row.last_success_at ?? null,
-        lastPushError: row.last_error ?? null,
-        pushServiceAccepted: accepted,
-        deliveryVerified: accepted,
-      };
-    });
+    .all<PushSubRow>('SELECT * FROM push_subscriptions ORDER BY created_at DESC LIMIT ?', MAX_PUSH_SUBSCRIPTIONS)
+    .map(toPushSummary);
 }
 
 export function listPushSubscriptionsInternal(store: AccountStore): Array<{
@@ -218,7 +209,7 @@ export function listPushSubscriptionsInternal(store: AccountStore): Array<{
   auth: string;
 }> {
   return store.db
-    .all<PushSubRow>('SELECT * FROM push_subscriptions ORDER BY created_at DESC LIMIT 32')
+    .all<PushSubRow>('SELECT * FROM push_subscriptions ORDER BY created_at DESC LIMIT ?', MAX_PUSH_SUBSCRIPTIONS)
     .map((row) => ({
       id: row.id,
       endpoint: row.endpoint,
@@ -231,98 +222,51 @@ export function listPushSubscriptionsInternal(store: AccountStore): Array<{
 export function savePushSubscriptionResult(
   store: AccountStore,
   rawBody: unknown,
-): {
-  ok: boolean;
-  status?: 400;
-  code?: string;
-  error?: string;
-  subscription?: PushSubscriptionSummaryDTO;
-} {
-  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as {
-    endpoint?: unknown;
-    p256dh?: unknown;
-    auth?: unknown;
-    userAgent?: unknown;
-  };
+): { ok: boolean; status?: 400; code?: string; error?: string; subscription?: PushSubscriptionSummaryDTO } {
+  const body = asObject(rawBody);
   const endpoint = typeof body.endpoint === 'string' ? body.endpoint.trim() : '';
   const p256dh = typeof body.p256dh === 'string' ? body.p256dh.trim() : '';
   const auth = typeof body.auth === 'string' ? body.auth.trim() : '';
   if (!endpoint || !p256dh || !auth || endpoint.length > 2048) {
-    return {
-      ok: false,
-      status: 400,
-      code: 'invalid_subscription',
-      error: 'Push subscription fields are incomplete',
-    };
+    return fail400('invalid_subscription', 'Push subscription fields are incomplete');
   }
   const endpointCheck = validatePushEndpoint(endpoint);
-  if (!endpointCheck.ok) {
-    return { ok: false, status: 400, code: 'invalid_subscription', error: endpointCheck.error };
-  }
-  const endpointHost = endpointCheck.host;
-  const canonicalEndpoint = endpointCheck.url.toString();
+  if (!endpointCheck.ok) return fail400('invalid_subscription', endpointCheck.error);
   try {
     const p256Bytes = base64UrlToBytes(p256dh);
     const authBytes = base64UrlToBytes(auth);
     if (p256Bytes.length !== 65 || p256Bytes[0] !== 0x04) {
-      return {
-        ok: false,
-        status: 400,
-        code: 'invalid_subscription',
-        error: 'Push p256dh key must be an uncompressed 65-byte P-256 public key',
-      };
+      return fail400('invalid_subscription', 'Push p256dh key must be an uncompressed 65-byte P-256 public key');
     }
-    if (authBytes.length !== 16) {
-      return {
-        ok: false,
-        status: 400,
-        code: 'invalid_subscription',
-        error: 'Push auth secret must be 16 bytes',
-      };
-    }
+    if (authBytes.length !== 16) return fail400('invalid_subscription', 'Push auth secret must be 16 bytes');
   } catch {
-    return {
-      ok: false,
-      status: 400,
-      code: 'invalid_subscription',
-      error: 'Push subscription keys are not valid base64url',
-    };
+    return fail400('invalid_subscription', 'Push subscription keys are not valid base64url');
   }
 
-  const existing = store.db.all<PushSubRow>(
-    'SELECT * FROM push_subscriptions WHERE endpoint = ?',
-    canonicalEndpoint,
-  )[0];
+  const endpointHost = endpointCheck.host;
+  const canonicalEndpoint = endpointCheck.url.toString();
   const now = nowIso();
-  const id = existing?.id ?? crypto.randomUUID();
   const userAgent = typeof body.userAgent === 'string' ? body.userAgent.slice(0, 200) : null;
-  store.db.exec(
-    `INSERT INTO push_subscriptions (id, endpoint, endpoint_host, p256dh, auth, user_agent, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, user_agent = excluded.user_agent`,
-    id,
-    canonicalEndpoint,
-    endpointHost,
-    p256dh,
-    auth,
-    userAgent,
-    now,
-  );
-  const accepted = Boolean(existing?.last_success_at && !existing?.last_error);
-  return {
-    ok: true,
-    subscription: {
+  const subscription = store.storage.transactionSync(() => {
+    const existing = store.db.all<PushSubRow>('SELECT * FROM push_subscriptions WHERE endpoint = ?', canonicalEndpoint)[0];
+    const id = existing?.id ?? crypto.randomUUID();
+    store.db.exec(
+      `INSERT INTO push_subscriptions (id, endpoint, endpoint_host, p256dh, auth, user_agent, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, user_agent = excluded.user_agent`,
+      id, canonicalEndpoint, endpointHost, p256dh, auth, userAgent, now,
+    );
+    return toPushSummary({
       id,
-      endpointHost,
-      userAgent,
-      createdAt: existing?.created_at ?? now,
-      lastPushAttemptAt: existing?.last_attempt_at ?? null,
-      lastPushSuccessAt: existing?.last_success_at ?? null,
-      lastPushError: existing?.last_error ?? null,
-      pushServiceAccepted: accepted,
-      deliveryVerified: accepted,
-    },
-  };
+      endpoint_host: endpointHost,
+      user_agent: userAgent,
+      created_at: existing?.created_at ?? now,
+      last_attempt_at: existing?.last_attempt_at ?? null,
+      last_success_at: existing?.last_success_at ?? null,
+      last_error: existing?.last_error ?? null,
+    });
+  });
+  return { ok: true, subscription };
 }
 
 export function savePushSubscription(
@@ -330,14 +274,7 @@ export function savePushSubscription(
   body: { endpoint?: string; p256dh?: string; auth?: string; userAgent?: string | null },
 ): Response {
   const res = savePushSubscriptionResult(store, body);
-  if (!res.ok || !res.subscription) {
-    return internalError(
-      res.status ?? 400,
-      res.code ?? 'invalid_subscription',
-      res.error ?? 'Invalid push subscription',
-    );
-  }
-  return internalJson(res.subscription, 201);
+  return unwrapResult(res, res.subscription, 'invalid_subscription', 'Invalid push subscription', 201);
 }
 
 export function recordPushDeliveryResult(
@@ -347,25 +284,17 @@ export function recordPushDeliveryResult(
 ): { ok: boolean } {
   const id = typeof rawId === 'string' ? rawId.trim() : '';
   if (!id) return { ok: false };
-  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as {
-    ok?: unknown;
-    error?: unknown;
-    at?: unknown;
-  };
-  const at = typeof body.at === 'string' ? body.at : nowIso();
+  const body = asObject(rawBody);
+  const at = safeIsoTimestamp(body.at);
   if (body.ok) {
     store.db.exec(
       'UPDATE push_subscriptions SET last_attempt_at = ?, last_success_at = ?, last_error = NULL WHERE id = ?',
-      at,
-      at,
-      id,
+      at, at, id,
     );
   } else {
     store.db.exec(
       'UPDATE push_subscriptions SET last_attempt_at = ?, last_error = ? WHERE id = ?',
-      at,
-      typeof body.error === 'string' ? body.error.slice(0, 240) : 'Push delivery failed',
-      id,
+      at, typeof body.error === 'string' ? body.error.slice(0, 240) : 'Push delivery failed', id,
     );
   }
   return { ok: true };
@@ -390,8 +319,6 @@ export function deletePushSubscription(store: AccountStore, id: string): Respons
   return internalJson(deletePushSubscriptionResult(store, id));
 }
 
-// ---------------------------------------------------------------- Custom App Domain
-
 export function getCustomDomainState(store: AccountStore): {
   customDomain: string | null;
   customDomainClearedEnv: string | null;
@@ -409,57 +336,31 @@ export function getCustomDomainState(store: AccountStore): {
 export async function setCustomDomainStateResult(
   store: AccountStore,
   rawBody: unknown,
-): Promise<{
-  ok: boolean;
-  status?: 400;
-  code?: string;
-  error?: string;
-  state?: ReturnType<typeof getCustomDomainState>;
-}> {
-  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as {
-    customDomain?: unknown;
-    envDomain?: unknown;
-    ip?: unknown;
-  };
+): Promise<{ ok: boolean; status?: 400; code?: string; error?: string; state?: ReturnType<typeof getCustomDomainState> }> {
+  const body = asObject(rawBody);
   const raw = typeof body.customDomain === 'string' ? body.customDomain.trim() : '';
   const ip = typeof body.ip === 'string' ? body.ip : null;
 
   if (!raw) {
-    const previous = getMeta(store, 'custom_domain');
-    store.db.exec("DELETE FROM meta WHERE key = 'custom_domain'");
-    const envDomain =
-      typeof body.envDomain === 'string' && body.envDomain.trim()
-        ? body.envDomain.trim().toLowerCase()
-        : null;
-    if (envDomain) {
-      setMeta(store, 'custom_domain_cleared_env', envDomain);
-    } else {
-      store.db.exec("DELETE FROM meta WHERE key = 'custom_domain_cleared_env'");
-    }
-    await recordAudit(
-      store,
-      'settings.custom_domain_cleared',
-      'owner',
-      { previous: previous ?? envDomain ?? null },
-      ip,
-    );
+    const envDomain = typeof body.envDomain === 'string' && body.envDomain.trim() ? body.envDomain.trim().toLowerCase() : null;
+    const previous = store.storage.transactionSync(() => {
+      const prev = getMeta(store, 'custom_domain');
+      store.db.exec("DELETE FROM meta WHERE key = 'custom_domain'");
+      if (envDomain) setMeta(store, 'custom_domain_cleared_env', envDomain);
+      else store.db.exec("DELETE FROM meta WHERE key = 'custom_domain_cleared_env'");
+      return prev;
+    });
+    await recordAudit(store, 'settings.custom_domain_cleared', 'owner', { previous: previous ?? envDomain ?? null }, ip);
     return { ok: true, state: getCustomDomainState(store) };
   }
 
   const parsed = parseCustomDomain(raw);
-  if (!parsed.ok) {
-    return { ok: false, status: 400, code: 'invalid_custom_domain', error: parsed.error };
-  }
-
-  setMeta(store, 'custom_domain', parsed.value.hostname);
-  store.db.exec("DELETE FROM meta WHERE key = 'custom_domain_cleared_env'");
-  await recordAudit(
-    store,
-    'settings.custom_domain_updated',
-    'owner',
-    { customDomain: parsed.value.hostname },
-    ip,
-  );
+  if (!parsed.ok) return fail400('invalid_custom_domain', parsed.error);
+  store.storage.transactionSync(() => {
+    setMeta(store, 'custom_domain', parsed.value.hostname);
+    store.db.exec("DELETE FROM meta WHERE key = 'custom_domain_cleared_env'");
+  });
+  await recordAudit(store, 'settings.custom_domain_updated', 'owner', { customDomain: parsed.value.hostname }, ip);
   return { ok: true, state: getCustomDomainState(store) };
 }
 
@@ -468,53 +369,27 @@ export async function setCustomDomainState(
   body: { customDomain?: string | null; envDomain?: string | null; ip?: string | null },
 ): Promise<Response> {
   const result = await setCustomDomainStateResult(store, body);
-  if (!result.ok || !result.state) {
-    return internalError(
-      result.status ?? 400,
-      result.code ?? 'invalid_custom_domain',
-      result.error ?? 'Invalid custom domain',
-    );
-  }
-  return internalJson(result.state);
+  return unwrapResult(result, result.state, 'invalid_custom_domain', 'Invalid custom domain');
 }
-
-// ---------------------------------------------------------------- Mail Retention Policy
 
 export function getMailRetention(store: AccountStore): MailRetentionSettingsDTO {
   const rawDays = Number(getMeta(store, 'mail_retention_days') ?? '0');
-  const retentionDays =
-    Number.isInteger(rawDays) && rawDays >= 0 && rawDays <= 3650 ? rawDays : 0;
   const rawDeleted = Number(getMeta(store, 'mail_retention_last_deleted') ?? '0');
   return {
-    retentionDays,
+    retentionDays: Number.isInteger(rawDays) && rawDays >= 0 && rawDays <= 3650 ? rawDays : 0,
     lastPurgeAt: getMeta(store, 'mail_retention_last_purge_at'),
-    lastPurgeDeletedCount:
-      Number.isInteger(rawDeleted) && rawDeleted >= 0 ? rawDeleted : 0,
+    lastPurgeDeletedCount: Number.isInteger(rawDeleted) && rawDeleted >= 0 ? rawDeleted : 0,
   };
 }
 
 export async function setMailRetentionResult(
   store: AccountStore,
   rawBody: unknown,
-): Promise<{
-  ok: boolean;
-  status?: 400;
-  code?: string;
-  error?: string;
-  settings?: MailRetentionSettingsDTO;
-}> {
-  const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as {
-    retentionDays?: unknown;
-    ip?: unknown;
-  };
+): Promise<{ ok: boolean; status?: 400; code?: string; error?: string; settings?: MailRetentionSettingsDTO }> {
+  const body = asObject(rawBody);
   const days = body.retentionDays;
   if (typeof days !== 'number' || !Number.isInteger(days) || days < 0 || days > 3650) {
-    return {
-      ok: false,
-      status: 400,
-      code: 'invalid_retention_days',
-      error: 'Retention days must be an integer between 0 (keep forever) and 3650',
-    };
+    return fail400('invalid_retention_days', 'Retention days must be an integer between 0 (keep forever) and 3650');
   }
   setMeta(store, 'mail_retention_days', String(days));
   await recordAudit(
@@ -532,14 +407,7 @@ export async function setMailRetention(
   body: { retentionDays?: number; ip?: string | null },
 ): Promise<Response> {
   const res = await setMailRetentionResult(store, body);
-  if (!res.ok || !res.settings) {
-    return internalError(
-      res.status ?? 400,
-      res.code ?? 'invalid_retention_days',
-      res.error ?? 'Invalid mail retention settings',
-    );
-  }
-  return internalJson(res.settings);
+  return unwrapResult(res, res.settings, 'invalid_retention_days', 'Invalid mail retention settings');
 }
 
 export function recordMailRetentionPurge(
@@ -550,8 +418,10 @@ export function recordMailRetentionPurge(
     typeof body.deletedCount === 'number' && Number.isInteger(body.deletedCount) && body.deletedCount >= 0
       ? body.deletedCount
       : 0;
-  const at = typeof body.at === 'string' ? body.at : nowIso();
-  setMeta(store, 'mail_retention_last_purge_at', at);
-  setMeta(store, 'mail_retention_last_deleted', String(count));
+  const at = safeIsoTimestamp(body.at);
+  store.storage.transactionSync(() => {
+    setMeta(store, 'mail_retention_last_purge_at', at);
+    setMeta(store, 'mail_retention_last_deleted', String(count));
+  });
   return internalJson(getMailRetention(store));
 }
