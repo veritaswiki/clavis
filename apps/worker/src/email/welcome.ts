@@ -21,34 +21,72 @@ export interface WelcomeEmailResult {
   error?: string;
 }
 
+const MONO = 'ui-monospace,SFMono-Regular,Menlo,monospace';
+const DIVIDER = '========================================';
+
+const TEXT_FEATURES = [
+  'Per-site email aliases on your own domain with origin binding, leak attribution, and SPF/DKIM/DMARC verification.',
+  'Zero-knowledge encrypted vault (Argon2id + AES-256-GCM) with Bitwarden-compatible mobile sync.',
+  'Console Passkey (WebAuthn) sign-in and native OIDC Identity Provider (PKCE S256 + ES256).',
+  'Sandboxed inbox with safe attachment previews, archival/deletion, and configurable retention policies.',
+  'AI credential custody gateway with Remote MCP (/mcp) and zero-plaintext draft sending.',
+  'Chrome & Firefox MV3 browser extensions with multi-language console support.',
+] as const;
+
+const HTML_FEATURES: readonly (readonly [string, string])[] = [
+  ['Per-site email aliases:', 'Own-domain aliases bound by origin, with Cloudflare SPF/DKIM/DMARC checks and leak attribution.'],
+  ['Zero-knowledge vault &amp; mobile sync:', 'Client-side Argon2id + AES-256-GCM encryption with Bitwarden-compatible mobile sync.'],
+  ['Passkeys &amp; native OIDC IdP:', 'Sign in with Touch ID / Face ID and issue PKCE S256 + ES256 tokens for self-hosted apps.'],
+  ['Sandboxed inbox &amp; AI custody gateway:', 'Safe attachment previews, retention policies, Remote MCP (<code>/mcp</code>), and zero-plaintext draft sending.'],
+];
+
 function encodeRfc2047Utf8(value: string): string {
   return `=?UTF-8?B?${bytesToBase64(utf8(value))}?=`;
 }
 
 function toBase64MimeBody(content: string): string {
-  const b64 = bytesToBase64(utf8(content));
-  return b64.replace(/.{1,76}/g, '$&\r\n').trimEnd();
+  return bytesToBase64(utf8(content)).replace(/.{1,76}/g, '$&\r\n').trimEnd();
 }
 
-/**
- * Builds a clean, self-contained RFC 5322 `multipart/alternative` handover email
- * containing the newly deployed Clavis console URL, initial admin credentials,
- * project overview, and post-deploy quick-start steps.
- */
-export function buildWelcomeHandoverEmail(input: WelcomeHandoverInput): {
-  from: string;
-  to: string;
-  subject: string;
-  raw: string;
-} {
-  const safeFromDomain = sanitizeHeaderValue(input.fromDomain, 'strip').toLowerCase();
+function sanitizeAddrToken(value: string): string {
+  return sanitizeHeaderValue(value, 'strip').replace(/[<>\s]/g, '');
+}
+
+function toSafeHttpHref(rawUrl: string, suffix = ''): string {
+  try {
+    const { protocol } = new URL(rawUrl);
+    return protocol === 'http:' || protocol === 'https:' ? `${rawUrl}${suffix}` : '#';
+  } catch {
+    return '#';
+  }
+}
+
+function toErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  try {
+    return JSON.stringify(error) ?? String(error);
+  } catch {
+    return 'Unknown email delivery error';
+  }
+}
+
+function renderTextSection(title: string, lines: readonly string[]): string[] {
+  return ['', DIVIDER, title, DIVIDER, ...lines];
+}
+
+function renderMimePart(boundary: string, contentType: string, body: string): string[] {
+  return [`--${boundary}`, `Content-Type: ${contentType}; charset="utf-8"`, 'Content-Transfer-Encoding: base64', '', toBase64MimeBody(body)];
+}
+
+export function buildWelcomeHandoverEmail(input: WelcomeHandoverInput): { from: string; to: string; subject: string; raw: string } {
+  const safeFromDomain = sanitizeAddrToken(input.fromDomain).toLowerCase();
   const from = `noreply@${safeFromDomain}`;
-  const to = sanitizeHeaderValue(input.to, 'strip');
+  const to = sanitizeAddrToken(input.to);
   const consoleUrl = sanitizeHeaderValue(input.consoleUrl, 'strip');
   const adminEmail = sanitizeHeaderValue(input.adminEmail, 'strip');
-  const mailDomain = input.mailDomain
-    ? sanitizeHeaderValue(input.mailDomain, 'strip')
-    : safeFromDomain;
+  const cleanedMailDomain = input.mailDomain ? sanitizeHeaderValue(input.mailDomain, 'strip') : '';
+  const mailDomain = cleanedMailDomain || safeFromDomain;
   const subject = `Clavis Deployed — Admin Credentials & Quick Start (${mailDomain})`;
   const boundary = `clavis-handover-${crypto.randomUUID().replace(/-/g, '')}`;
   const messageId = `<welcome-${crypto.randomUUID()}@${safeFromDomain}>`;
@@ -60,38 +98,54 @@ export function buildWelcomeHandoverEmail(input: WelcomeHandoverInput): {
 
   const textBody = [
     `Clavis v${CLAVIS_VERSION} is live on your Cloudflare account.`,
-    '',
-    '========================================',
-    'Admin Credentials',
-    '========================================',
-    `Console URL:      ${consoleUrl}`,
-    `Admin Email:      ${adminEmail}`,
-    `Initial Password: ${input.initialPassword}`,
-    `Mail Domain:      ${mailDomain}`,
+    ...renderTextSection('Admin Credentials', [
+      `Console URL:      ${consoleUrl}`,
+      `Admin Email:      ${adminEmail}`,
+      `Initial Password: ${input.initialPassword}`,
+      `Mail Domain:      ${mailDomain}`,
+    ]),
     '',
     vaultNoteText,
-    '',
-    '========================================',
-    'What Clavis Gives You',
-    '========================================',
-    '- Per-site email aliases on your own domain with origin binding, leak attribution, and SPF/DKIM/DMARC verification.',
-    '- Zero-knowledge encrypted vault (Argon2id + AES-256-GCM) with Bitwarden-compatible mobile sync.',
-    '- Console Passkey (WebAuthn) sign-in and native OIDC Identity Provider (PKCE S256 + ES256).',
-    '- Sandboxed inbox with safe attachment previews, archival/deletion, and configurable retention policies.',
-    '- AI credential custody gateway with Remote MCP (/mcp) and zero-plaintext draft sending.',
-    '- Chrome & Firefox MV3 browser extensions with multi-language console support.',
-    '',
-    '========================================',
-    'Quick Start (3 Steps)',
-    '========================================',
-    `1. Open ${consoleUrl}/login and sign in with the admin email and initial password above.`,
-    input.vaultInitialized
-      ? '2. Open Settings to rotate your admin login password and optionally register a Passkey.'
-      : '2. Follow the prompt to create your local zero-knowledge Vault passphrase, then rotate your admin login password in Settings and optionally register a Passkey.',
-    '3. Pair the Chrome / Firefox extension from the Extensions page, or configure Bitwarden sync and OIDC apps in Settings.',
+    ...renderTextSection('What Clavis Gives You', TEXT_FEATURES.map((item) => `- ${item}`)),
+    ...renderTextSection('Quick Start (3 Steps)', [
+      `1. Open ${consoleUrl}/login and sign in with the admin email and initial password above.`,
+      input.vaultInitialized
+        ? '2. Open Settings to rotate your admin login password and optionally register a Passkey.'
+        : '2. Follow the prompt to create your local zero-knowledge Vault passphrase, then rotate your admin login password in Settings and optionally register a Passkey.',
+      '3. Pair the Chrome / Firefox extension from the Extensions page, or configure Bitwarden sync and OIDC apps in Settings.',
+    ]),
     '',
     '— Clavis Self-Hosted Identity Layer (Zero-cost Cloudflare Email Routing)',
   ].join('\n');
+
+  const safeConsoleText = escapeHtml(consoleUrl);
+  const safeConsoleHref = escapeHtml(toSafeHttpHref(consoleUrl));
+  const safeLoginHref = escapeHtml(toSafeHttpHref(consoleUrl, '/login'));
+
+  const credRows: readonly (readonly [string, string, string?])[] = [
+    ['Console URL', `<a href="${safeConsoleHref}" style="color:#7dd3fc;text-decoration:none;font-family:${MONO};">${safeConsoleText}</a>`],
+    ['Admin Email', escapeHtml(adminEmail), `color:#f8fafc;font-family:${MONO};`],
+    ['Initial Password', `<code style="background:#1c2433;border:1px solid #334155;border-radius:6px;padding:3px 8px;color:#fde68a;font-family:${MONO};font-size:13px;">${escapeHtml(input.initialPassword)}</code>`],
+    ['Mail Domain', escapeHtml(mailDomain), `color:#cbd5e1;font-family:${MONO};`],
+  ];
+
+  const credRowsHtml = credRows
+    .map(([label, value, style], i) => `<tr><td style="padding:5px 0;color:#8e9bb0;${i === 0 ? 'width:130px;' : ''}">${label}</td><td style="padding:5px 0;${style ?? ''}">${value}</td></tr>`)
+    .join('');
+
+  const featuresHtml = HTML_FEATURES
+    .map(([title, detail]) => `<li style="margin-bottom:6px;"><strong>${title}</strong> ${detail}</li>`)
+    .join('');
+
+  const stepsHtml = [
+    `Open <a href="${safeLoginHref}" style="color:#7dd3fc;">${safeConsoleText}/login</a> and sign in with the email and initial password above.`,
+    input.vaultInitialized
+      ? 'Go to Settings to rotate your admin login password and optionally register a Passkey.'
+      : 'Create your local zero-knowledge Vault passphrase when prompted, then rotate your admin login password in Settings.',
+    'Pair the Chrome / Firefox MV3 extension from Extensions, or configure Bitwarden sync and OIDC clients in Settings.',
+  ]
+    .map((step, i, arr) => `<li${i < arr.length - 1 ? ' style="margin-bottom:6px;"' : ''}>${step}</li>`)
+    .join('');
 
   const htmlBody = `<!doctype html>
 <html lang="en">
@@ -101,39 +155,16 @@ export function buildWelcomeHandoverEmail(input: WelcomeHandoverInput): {
     <div style="font-size:12px;letter-spacing:0.18em;text-transform:uppercase;color:#d6b26e;font-weight:600;">CLAVIS v${escapeHtml(CLAVIS_VERSION)} · SELF-HOSTED</div>
     <h1 style="margin:10px 0 6px;font-size:24px;color:#f8fafc;">Your Clavis instance is live</h1>
     <p style="margin:0 0 20px;font-size:14px;color:#9aa7bd;">Your Cloudflare-native email identity, zero-knowledge vault, OIDC IdP &amp; AI custody gateway is ready.</p>
-
     <div style="background:#0d1118;border:1px solid #2a3447;border-radius:12px;padding:16px 18px;margin-bottom:18px;">
       <div style="font-size:12px;color:#d6b26e;font-weight:600;margin-bottom:10px;">Admin Credentials</div>
-      <table style="width:100%;border-collapse:collapse;font-size:13px;">
-        <tr><td style="padding:5px 0;color:#8e9bb0;width:130px;">Console URL</td><td style="padding:5px 0;"><a href="${escapeHtml(consoleUrl)}" style="color:#7dd3fc;text-decoration:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${escapeHtml(consoleUrl)}</a></td></tr>
-        <tr><td style="padding:5px 0;color:#8e9bb0;">Admin Email</td><td style="padding:5px 0;color:#f8fafc;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${escapeHtml(adminEmail)}</td></tr>
-        <tr><td style="padding:5px 0;color:#8e9bb0;">Initial Password</td><td style="padding:5px 0;"><code style="background:#1c2433;border:1px solid #334155;border-radius:6px;padding:3px 8px;color:#fde68a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;">${escapeHtml(input.initialPassword)}</code></td></tr>
-        <tr><td style="padding:5px 0;color:#8e9bb0;">Mail Domain</td><td style="padding:5px 0;color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${escapeHtml(mailDomain)}</td></tr>
-      </table>
+      <table style="width:100%;border-collapse:collapse;font-size:13px;">${credRowsHtml}</table>
     </div>
-
-    <div style="background:#241c0d;border:1px solid #6b4e16;border-radius:10px;padding:12px 14px;margin-bottom:20px;font-size:12.5px;color:#f5d08a;">
-      ${escapeHtml(vaultNoteText)}
-    </div>
-
+    <div style="background:#241c0d;border:1px solid #6b4e16;border-radius:10px;padding:12px 14px;margin-bottom:20px;font-size:12.5px;color:#f5d08a;">${escapeHtml(vaultNoteText)}</div>
     <h2 style="margin:0 0 10px;font-size:15px;color:#f8fafc;">What Clavis Gives You</h2>
-    <ul style="margin:0 0 20px;padding-left:18px;font-size:13px;color:#b8c4d9;">
-      <li style="margin-bottom:6px;"><strong>Per-site email aliases:</strong> Own-domain aliases bound by origin, with Cloudflare SPF/DKIM/DMARC checks and leak attribution.</li>
-      <li style="margin-bottom:6px;"><strong>Zero-knowledge vault &amp; mobile sync:</strong> Client-side Argon2id + AES-256-GCM encryption with Bitwarden-compatible mobile sync.</li>
-      <li style="margin-bottom:6px;"><strong>Passkeys &amp; native OIDC IdP:</strong> Sign in with Touch ID / Face ID and issue PKCE S256 + ES256 tokens for self-hosted apps.</li>
-      <li style="margin-bottom:6px;"><strong>Sandboxed inbox &amp; AI custody gateway:</strong> Safe attachment previews, retention policies, Remote MCP (<code>/mcp</code>), and zero-plaintext draft sending.</li>
-    </ul>
-
+    <ul style="margin:0 0 20px;padding-left:18px;font-size:13px;color:#b8c4d9;">${featuresHtml}</ul>
     <h2 style="margin:0 0 10px;font-size:15px;color:#f8fafc;">Quick Start</h2>
-    <ol style="margin:0 0 22px;padding-left:18px;font-size:13px;color:#b8c4d9;">
-      <li style="margin-bottom:6px;">Open <a href="${escapeHtml(consoleUrl)}/login" style="color:#7dd3fc;">${escapeHtml(consoleUrl)}/login</a> and sign in with the email and initial password above.</li>
-      <li style="margin-bottom:6px;">${input.vaultInitialized ? 'Go to Settings to rotate your admin login password and optionally register a Passkey.' : 'Create your local zero-knowledge Vault passphrase when prompted, then rotate your admin login password in Settings.'}</li>
-      <li>Pair the Chrome / Firefox MV3 extension from Extensions, or configure Bitwarden sync and OIDC clients in Settings.</li>
-    </ol>
-
-    <div style="border-top:1px solid #262f3f;padding-top:14px;font-size:11px;color:#64748b;">
-      Sent automatically by your self-hosted Clavis Worker via zero-cost Cloudflare Email Routing. Save your credentials and delete this email once setup is complete.
-    </div>
+    <ol style="margin:0 0 22px;padding-left:18px;font-size:13px;color:#b8c4d9;">${stepsHtml}</ol>
+    <div style="border-top:1px solid #262f3f;padding-top:14px;font-size:11px;color:#64748b;">Sent automatically by your self-hosted Clavis Worker via zero-cost Cloudflare Email Routing. Save your credentials and delete this email once setup is complete.</div>
   </div>
 </body>
 </html>`;
@@ -147,16 +178,8 @@ export function buildWelcomeHandoverEmail(input: WelcomeHandoverInput): {
     'MIME-Version: 1.0',
     `Content-Type: multipart/alternative; boundary="${boundary}"`,
     '',
-    `--${boundary}`,
-    'Content-Type: text/plain; charset="utf-8"',
-    'Content-Transfer-Encoding: base64',
-    '',
-    toBase64MimeBody(textBody),
-    `--${boundary}`,
-    'Content-Type: text/html; charset="utf-8"',
-    'Content-Transfer-Encoding: base64',
-    '',
-    toBase64MimeBody(htmlBody),
+    ...renderMimePart(boundary, 'text/plain', textBody),
+    ...renderMimePart(boundary, 'text/html', htmlBody),
     `--${boundary}--`,
     '',
   ].join('\r\n');
@@ -164,40 +187,19 @@ export function buildWelcomeHandoverEmail(input: WelcomeHandoverInput): {
   return { from, to, subject, raw };
 }
 
-/**
- * Dispatches the one-time deployment handover email via Cloudflare's zero-cost
- * native `SEND_EMAIL` binding. Never throws so owner setup remains atomic.
- */
 export async function sendWelcomeHandoverEmail(
   env: Pick<Env, 'SEND_EMAIL'>,
   input: WelcomeHandoverInput,
 ): Promise<WelcomeEmailResult> {
   const built = buildWelcomeHandoverEmail(input);
+  const base = { attempted: true, to: built.to, from: built.from };
   if (!env.SEND_EMAIL) {
-    return {
-      attempted: true,
-      sent: false,
-      to: built.to,
-      from: built.from,
-      error: 'SEND_EMAIL Cloudflare Worker binding is not configured',
-    };
+    return { ...base, sent: false, error: 'SEND_EMAIL Cloudflare Worker binding is not configured' };
   }
   try {
-    const message = new EmailMessage(built.from, built.to, built.raw);
-    await env.SEND_EMAIL.send(message);
-    return {
-      attempted: true,
-      sent: true,
-      to: built.to,
-      from: built.from,
-    };
+    await env.SEND_EMAIL.send(new EmailMessage(built.from, built.to, built.raw));
+    return { ...base, sent: true };
   } catch (error) {
-    return {
-      attempted: true,
-      sent: false,
-      to: built.to,
-      from: built.from,
-      error: error instanceof Error ? error.message : String(error),
-    };
+    return { ...base, sent: false, error: toErrorMessage(error) };
   }
 }
